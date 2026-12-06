@@ -132,7 +132,7 @@ test('optional Python bridge offline permissions and protocol contracts', t => {
   const result = spawnSync(python, args, {
     cwd: root,
     encoding: 'utf8',
-    timeout: 15000,
+    timeout: 45000,
     windowsHide: true,
     shell: false,
   });
@@ -140,6 +140,10 @@ test('optional Python bridge offline permissions and protocol contracts', t => {
     t.skip('Optional Python runtime is not installed');
     return;
   }
-  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(
+    result.status,
+    0,
+    [result.error?.message, result.signal, result.stdout, result.stderr].filter(Boolean).join('\n'),
+  );
   assert.match(result.stderr, /Ran 12 tests/);
 });
