@@ -22,6 +22,7 @@ export async function connectMcpSession({
   cwd = process.cwd(),
   env = process.env,
   requestTimeoutMs = 5000,
+  initializeTimeoutMs = requestTimeoutMs,
   lifetimeMs = 60000,
   closeTimeoutMs = 5000,
   spawnProcess = spawn,
@@ -116,7 +117,7 @@ export async function connectMcpSession({
       unregister();
     }
   };
-  const request = (method, params = {}) =>
+  const request = (method, params = {}, timeoutMs = requestTimeoutMs) =>
     new Promise((resolveRequest, reject) => {
       if (closed || exited) {
         reject(Error(stderr || 'Server exited'));
@@ -130,7 +131,7 @@ export async function connectMcpSession({
             err.termination = outcome;
             reject(err);
           });
-        }, requestTimeoutMs);
+        }, timeoutMs);
       requests.set(id, { resolve: resolveRequest, reject, timer });
       try {
         child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
@@ -170,11 +171,15 @@ export async function connectMcpSession({
     assert.equal(result.code, 0, stderr);
   };
   try {
-    await request('initialize', {
-      protocolVersion: '2025-11-25',
-      capabilities: {},
-      clientInfo: { name: 'CHALKO isolated test', version: '1' },
-    });
+    await request(
+      'initialize',
+      {
+        protocolVersion: '2025-11-25',
+        capabilities: {},
+        clientInfo: { name: 'CHALKO isolated test', version: '1' },
+      },
+      initializeTimeoutMs,
+    );
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
   } catch (error) {
     await terminate();

@@ -678,7 +678,7 @@ test('qa/project-integration connectMcpSession: timeout, failed initialize, clos
   assert.equal(typeof projIntMod.connectMcpSession, 'function', 'qa/project-integration must export connectMcpSession');
   const dir = await tempDir(t, 'chalko-spawn-project-int-');
   // Fake MCP server that answers initialize, spawns a detached descendant, and hangs on tools/call.
-  const fakeServerScript = pidFile => {
+  const fakeServerScript = (pidFile, initializeDelayMs = 0) => {
     const opts = process.platform === 'win32' ? "{stdio:'ignore',detached:true}" : "{stdio:'ignore'}";
     return (
       "const {spawn}=require('node:child_process');const fs=require('node:fs');const rl=require('node:readline').createInterface({input:process.stdin});" +
@@ -687,7 +687,9 @@ test('qa/project-integration connectMcpSession: timeout, failed initialize, clos
       ');fs.writeFileSync(' +
       JSON.stringify(pidFile) +
       ',String(g.pid));' +
-      "rl.on('line',l=>{const m=JSON.parse(l);if(m.method==='initialize')process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{serverInfo:{name:'chalko'}}})+'\\n');});" +
+      "rl.on('line',l=>{const m=JSON.parse(l);if(m.method==='initialize')setTimeout(()=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{serverInfo:{name:'chalko'}}})+'\\n')," +
+      initializeDelayMs +
+      ');});' +
       'setInterval(()=>{},1000);'
     );
   };
@@ -697,8 +699,11 @@ test('qa/project-integration connectMcpSession: timeout, failed initialize, clos
     let descPid = null;
     try {
       const session = await projIntMod.connectMcpSession({
-        command: [process.execPath, '-e', fakeServerScript(pidFile)],
+        // A cold server may spend more than 600 ms initializing. This fixture deterministically crosses that boundary
+        // before the tool call, whose own 600 ms timeout still has to stop the server and its descendant.
+        command: [process.execPath, '-e', fakeServerScript(pidFile, 750)],
         cwd: dir,
+        initializeTimeoutMs: 5000,
         requestTimeoutMs: 600,
         lifetimeMs: 15000,
       });

@@ -543,6 +543,9 @@ test('OpenCode rejects linked session databases without reading the target', asy
 });
 
 test('OpenCode deadline and containment timeout override quota while cancellation wins', async t => {
+  const timeoutMs = 150;
+  // Keep setup time fixed so every case reaches dispatch before it tests timeout and cancellation precedence.
+  t.mock.timers.enable({ apis: ['Date'], now: epoch });
   const { EventEmitter } = await import('node:events');
   const { PassThrough, Writable } = await import('node:stream');
   for (const mode of [
@@ -551,6 +554,7 @@ test('OpenCode deadline and containment timeout override quota while cancellatio
     ...(process.platform === 'win32' ? ['quota-containment'] : []),
     'cancelled-deadline',
   ]) {
+    t.mock.timers.setTime(epoch);
     const f = await fixture(t, [start, textEvent, done]);
     const controller = new AbortController();
     const child = new EventEmitter();
@@ -566,19 +570,17 @@ test('OpenCode deadline and containment timeout override quota while cancellatio
         queueMicrotask(() => {
           const events = mode.includes('quota') ? [start, rate({ 'retry-after': '30' })] : [start, textEvent, done];
           for (const event of events) child.stdout.write(JSON.stringify(event) + '\n');
-          if (mode !== 'quota-containment') {
-            const until = Date.now() + 180;
-            while (Date.now() < until) {}
-          }
+          if (mode !== 'quota-containment') t.mock.timers.setTime(epoch + timeoutMs + 1);
           if (mode === 'cancelled-deadline') controller.abort();
           child.emit('close', mode === 'quota-containment' ? 124 : 0, null);
         });
       },
     });
     const result = await runOpenCode(
-      { ...f.options, timeoutMs: 150 },
+      { ...f.options, timeoutMs },
       { ...f.deps, spawn: () => child, prepareLaunch: async () => ['fixture'], signal: controller.signal },
     );
+    assert.equal(result.providerInvoked, true, mode);
     assert.equal(result.status, 'blocked', mode);
     assert.equal(result.reason, mode === 'cancelled-deadline' ? 'opencode_interrupted' : 'timeout', mode);
     assert.equal(result.retryAt, undefined, mode);
