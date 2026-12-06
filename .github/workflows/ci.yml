@@ -5,9 +5,15 @@ on:
   pull_request:
 permissions:
   contents: read
+# A newer push to the same branch or pull request cancels the older run instead of running both.
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    # The suite takes about 10 minutes; a hung test process must not hold a runner for hours.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -37,6 +43,7 @@ jobs:
   # They launch Playwright's 'chrome' channel, so Chrome is installed (or confirmed) first.
   ui:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:

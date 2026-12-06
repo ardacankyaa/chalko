@@ -199,8 +199,16 @@ export async function startServer({
       const config = requestedConfig
         ? structuredClone(requestedConfig)
         : selfReviewConfig(project, baseUrl, { allowRepair });
-      if (config.project?.root !== project.replaceAll('\\', '/'))
-        throw Error('Local controller target must be the selected project root.');
+      // The project root is a real path; a requested root may spell the same folder another way (a Windows 8.3 short name
+      // such as RUNNER~1, or a linked folder). It must resolve to that folder, and the controller then uses the real path.
+      const requestedRoot = config.project?.root;
+      let sameRoot = requestedRoot === project.replaceAll('\\', '/');
+      if (!sameRoot && typeof requestedRoot === 'string')
+        try {
+          sameRoot = (await realpath(requestedRoot)) === project;
+        } catch {}
+      if (!sameRoot) throw Error('Local controller target must be the selected project root.');
+      config.project.root = project.replaceAll('\\', '/');
       // The panel origin and the inspected application origin are distinct.
       if (!Object.hasOwn(config.project, 'baseUrl')) config.project.baseUrl = baseUrl;
       if (allowRepair === true) config.policy = { ...config.policy, autoRepair: true };

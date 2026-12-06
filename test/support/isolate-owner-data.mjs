@@ -4,6 +4,14 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
+// Tests build expected paths from tmpdir(), while CHALKO resolves project roots to their real path. On Windows TEMP can be an 8.3
+// short name (GitHub runners use C:UsersRUNNER~1), and on macOS /var/folders is a link to /private/var, so every test process and
+// child starts from the real temp folder. Product code is tested against aliases separately.
+try {
+  const real = realpathSync.native(tmpdir());
+  if (real !== tmpdir())
+    for (const key of process.platform === 'win32' ? ['TEMP', 'TMP'] : ['TMPDIR']) process.env[key] = real;
+} catch {}
 const parent = realpathSync(tmpdir()),
   prefix = 'chalko-owner-test-';
 const testPath = p => typeof p === 'string' && dirname(p) === parent && basename(p).startsWith(prefix);

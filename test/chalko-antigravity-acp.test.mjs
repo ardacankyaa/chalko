@@ -311,6 +311,36 @@ test('private startup files cannot be changed into executable MCP or plugin inhe
   assert.equal(r.providerInvoked, false);
   assert.equal(p.launches.length, 0);
 });
+// A Windows 8.3 short name is another spelling of the repository. Before, the runtime path was compared unresolved against the real
+// root, so a runtime inside the repository passed as disjoint whenever the repository had no .git folder above it.
+test(
+  'a short-name alias of the repository cannot pass as a separate private runtime',
+  { skip: process.platform !== 'win32' },
+  async t => {
+    const project = mkdtempSync(path.join(tmpdir(), 'chalko-acp-alias-project-'));
+    t.after(() => rm(project, { recursive: true, force: true }));
+    const { execFileSync } = await import('node:child_process');
+    const short = execFileSync('cmd.exe', ['/d', '/s', '/c', '"for %I in ("' + project + '") do @echo %~sI"'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    }).trim();
+    if (!short || short.toLowerCase() === project.toLowerCase())
+      return t.skip('8.3 short names are disabled on this volume');
+    const isolationRoot = path.join(short, 'private-runtime');
+    const p = peer({ isolationRoot });
+    runtimes.delete(isolationRoot);
+    const r = await runAntigravityAcp({ ...p.options, root: project }, p.deps);
+    assert.equal(r.status, 'blocked');
+    assert.equal(r.providerInvoked, false);
+    assert.equal(p.launches.length, 0);
+    await assert.rejects(
+      access(path.join(project, 'private-runtime')),
+      { code: 'ENOENT' },
+      'nothing is created inside it',
+    );
+  },
+);
 test('all runtime and home locations are private and retained for exact-session continuation', async () => {
   const p = peer();
   const r = await runAntigravityAcp(p.options, p.deps);

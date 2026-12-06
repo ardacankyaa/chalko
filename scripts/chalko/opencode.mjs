@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { resolveHostProgram } from './host-program.mjs';
+import { realPathOfNearest } from './real-path.mjs';
 import { startOpenCodeRelay, OPENCODE_ANONYMOUS_MODELS } from './opencode-relay.mjs';
 import {
   prepareProcessLaunch,
@@ -153,15 +154,23 @@ function isolatedEnvironment(base, source, config) {
 export async function inspectOpenCodeIsolation({ root, isolationRoot, env = process.env } = {}) {
   if (process.platform === 'darwin') throw Error('macOS managed preferences are not qualified');
   const canonical = await realpath(root);
+  // The default runtime lives under the real system temp folder. A requested path is used as given, so a linked ancestor
+  // is still refused below, but the overlap test compares real paths: an alias of the task tree (a Windows 8.3 short
+  // name such as RUNNER~1, or a linked folder) must not pass as a disjoint runtime directory.
   const candidate = path.resolve(
     isolationRoot ??
-      path.join(tmpdir(), 'chalko-opencode', createHash('sha256').update(canonical).digest('hex').slice(0, 32)),
+      path.join(
+        await realpath(tmpdir()),
+        'chalko-opencode',
+        createHash('sha256').update(canonical).digest('hex').slice(0, 32),
+      ),
   );
+  const real = await realPathOfNearest(candidate);
   const contains = (parent, child) => {
     const relative = path.relative(parent, child);
     return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
   };
-  if (contains(canonical, candidate) || contains(candidate, canonical))
+  if (contains(canonical, real) || contains(real, canonical))
     throw Error('Runtime and task directories must be disjoint');
   const base = await checkedDirectory(candidate);
   // Even disabled project discovery is rejected here: custom tool imports run

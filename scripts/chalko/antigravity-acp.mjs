@@ -3,6 +3,7 @@ import { spawn as nativeSpawn } from 'node:child_process';
 import { mkdir, writeFile, readFile, lstat, readdir, realpath } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { createHash } from 'node:crypto';
+import { realPathOfNearest } from './real-path.mjs';
 import { StringDecoder } from 'node:string_decoder';
 import {
   runCommand,
@@ -275,17 +276,24 @@ export async function runAntigravityAcp(
   try {
     const canonical = await realpath(options.root),
       rootHash = createHash('sha256').update(canonical).digest('hex');
-    temp = path.resolve(options.isolationRoot ?? path.join(tmpdir(), 'chalko-antigravity', rootHash.slice(0, 32)));
+    // The default runtime lives under the real system temp folder (on macOS /var is a link to /private/var). A requested
+    // path is used as given, so the directory checks still refuse a linked ancestor, but the overlap and repository tests
+    // use its real path: an alias of the repository (8.3 short name or linked folder) cannot pass as disjoint.
+    temp = path.resolve(
+      options.isolationRoot ?? path.join(await realpath(tmpdir()), 'chalko-antigravity', rootHash.slice(0, 32)),
+    );
+    const real = await realPathOfNearest(temp);
     const contains = (a, b) => {
       const r = path.relative(a, b);
       return !path.isAbsolute(r) && r !== '..' && !r.startsWith('..' + path.sep);
     };
-    if (contains(canonical, temp) || contains(temp, canonical)) throw Error('Runtime overlaps repository');
+    if (contains(canonical, real) || contains(real, canonical)) throw Error('Runtime overlaps repository');
     await checkedDirectory(temp);
-    for (let ancestor = temp; ; ancestor = path.dirname(ancestor)) {
-      if (await stat(path.join(ancestor, '.git'))) throw Error('Private runtime is inside a repository');
-      if (ancestor === path.dirname(ancestor)) break;
-    }
+    for (const start of new Set([temp, real]))
+      for (let ancestor = start; ; ancestor = path.dirname(ancestor)) {
+        if (await stat(path.join(ancestor, '.git'))) throw Error('Private runtime is inside a repository');
+        if (ancestor === path.dirname(ancestor)) break;
+      }
     const contract =
       JSON.stringify({
         schema: 2,

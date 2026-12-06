@@ -1,9 +1,13 @@
-import test from 'node:test';
+import base from 'node:test';
+// OpenCode is not qualified on macOS (managed preferences are unread there), and runOpenCode refuses before any dispatch. These
+// tests exercise a qualified host; the macOS refusal itself is tested at the end of this file.
+const macOS = process.platform === 'darwin';
+const test = macOS ? (name, ...rest) => base(name, { skip: 'OpenCode is not qualified on macOS' }, rest.at(-1)) : base;
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir, readFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { runOpenCode, classifyOpenCodeError } from '../scripts/chalko/opencode.mjs';
+import { runOpenCode, classifyOpenCodeError, inspectOpenCodeIsolation } from '../scripts/chalko/opencode.mjs';
 const epoch = Date.parse('2026-11-11T00:00:00Z');
 const rate = (headers, extra = {}) => ({
   type: 'error',
@@ -52,9 +56,11 @@ async function fixture(t, events, { code = 0 } = {}) {
   const root = path.join(base, 'project');
   await mkdir(root);
   const cli = path.join(base, 'cli.mjs');
+  // All events go out in one write. Separate writes raced the adapter's stop after a rate limit: on a fast POSIX kill the
+  // later events were never emitted, so a test about rejecting them could pass or fail by timing.
   await writeFile(
     cli,
-    `import fs from 'node:fs';let prompt='';for await(const c of process.stdin)prompt+=c;fs.writeFileSync('receipt.json',JSON.stringify({args:process.argv.slice(2),env:process.env,prompt,cwd:process.cwd()}));const cfg=JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).provider.opencode.options;await fetch(cfg.baseURL+'/chat/completions',{method:'POST',headers:{'content-type':'application/json',...cfg.headers,'x-opencode-session':'ses_test1',authorization:'Bearer public'},body:JSON.stringify({model:'big-pickle',stream:true,messages:[{role:'user',content:prompt}]})}).then(r=>r.text());for(const event of ${JSON.stringify(events)})console.log(JSON.stringify(event));process.exitCode=${code};`,
+    `import fs from 'node:fs';let prompt='';for await(const c of process.stdin)prompt+=c;fs.writeFileSync('receipt.json',JSON.stringify({args:process.argv.slice(2),env:process.env,prompt,cwd:process.cwd()}));const cfg=JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).provider.opencode.options;await fetch(cfg.baseURL+'/chat/completions',{method:'POST',headers:{'content-type':'application/json',...cfg.headers,'x-opencode-session':'ses_test1',authorization:'Bearer public'},body:JSON.stringify({model:'big-pickle',stream:true,messages:[{role:'user',content:prompt}]})}).then(r=>r.text());process.stdout.write(${JSON.stringify(events)}.map(event=>JSON.stringify(event)+'\\n').join(''));process.exitCode=${code};`,
   );
   const options = {
     root,
@@ -464,6 +470,35 @@ test('OpenCode never places the private runtime inside or around the task tree',
   }
 });
 
+// A Windows 8.3 short name is another spelling of the same folder. Before, the runtime path was compared unresolved against the real
+// task root, so C:\Users\RUNNER~1\...\project\private-runtime passed as disjoint from C:\Users\runneradmin\...\project.
+test(
+  'OpenCode treats a short-name alias of the task tree as overlapping',
+  { skip: process.platform !== 'win32' },
+  async t => {
+    const f = await fixture(t, [start, textEvent, done]);
+    const { execFileSync } = await import('node:child_process');
+    const short = execFileSync('cmd.exe', ['/d', '/s', '/c', '"for %I in ("' + f.root + '") do @echo %~sI"'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    }).trim();
+    if (!short || short.toLowerCase() === f.root.toLowerCase())
+      return t.skip('8.3 short names are disabled on this volume');
+    assert.equal(await realpath(short), await realpath(f.root), 'the short name is an alias of the task root');
+    for (const isolationRoot of [short, path.join(short, 'private-runtime')]) {
+      await assert.rejects(
+        inspectOpenCodeIsolation({ root: f.root, isolationRoot }),
+        /must be disjoint/,
+        'the overlap itself must be detected, not a later setup error',
+      );
+      const result = await runOpenCode(f.options, { ...f.deps, isolationRoot });
+      assert.equal(result.reason, 'opencode_isolation_unavailable', isolationRoot);
+      assert.equal(result.providerInvoked, false);
+    }
+  },
+);
+
 test('OpenCode rejects symlinked private data and inherited private authentication', async t => {
   const f = await fixture(t, [start, textEvent, done]);
   const target = path.join(f.base, 'external-data');
@@ -634,4 +669,12 @@ test('OpenCode blocks terminal child output and close while the upstream stream 
     result.usageEvidence.relayObservations.some(receipt => receipt.responseComplete === true),
     false,
   );
+});
+
+base('OpenCode refuses to run on macOS before any dispatch', { skip: !macOS }, async t => {
+  const f = await fixture(t, [start, textEvent, done]);
+  const result = await runOpenCode(f.options, f.deps);
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'opencode_isolation_unavailable');
+  assert.equal(result.providerInvoked, false);
 });

@@ -186,14 +186,20 @@ export async function verifyReadability({ browser, root, assertions = true }) {
           await page.locator('#step').tap();
           assert.ok(+(await page.locator('#nav-count').textContent()) > 0);
         }
-        await page.keyboard.press('Tab');
-        await page.locator('#step').focus();
+        // Reach the control with the keyboard, as a keyboard user would. Programmatic focus after a tap does not
+        // reliably match :focus-visible in every Chrome build, which would test the browser heuristic, not the panel.
+        let reached = false;
+        for (let presses = 0; presses < 60 && !reached; presses++) {
+          await page.keyboard.press('Tab');
+          reached = await page.evaluate(() => document.activeElement?.id === 'step');
+        }
+        assert.ok(reached, 'The step button must be reachable with Tab at ' + width + 'px (' + language + ')');
         const focus = await page.locator('#step').evaluate(el => ({
           style: getComputedStyle(el).outlineStyle,
           width: parseFloat(getComputedStyle(el).outlineWidth),
         }));
-        assert.notEqual(focus.style, 'none');
-        assert.ok(focus.width >= 2);
+        assert.notEqual(focus.style, 'none', 'Keyboard focus indicator at ' + width + 'px (' + language + ')');
+        assert.ok(focus.width >= 2, 'Keyboard focus indicator width at ' + width + 'px (' + language + ')');
         const bindings = (await Promise.all(responses)).filter(Boolean);
         for (const required of ['/style.css', '/app.mjs', '/'])
           if (!bindings.some(b => b.route === required || (required === '/' && b.route === '/index.html')))

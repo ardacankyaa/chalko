@@ -271,62 +271,65 @@ test('non-Claude runners enforce signal abort, unconfirmed termination receipts 
   assert.equal(abortedSdk.status, 'blocked');
   assert.equal(abortedSdk.reason, 'interrupted');
 
-  // OpenCode surfaces unconfirmed termination outcomes when child kill leaves unconfirmed descendants
-  const ocRoot = await realpath(await mkdtemp(join(tmpdir(), 'chalko-oc-abort-')));
-  const ocIso = await realpath(await mkdtemp(join(tmpdir(), 'chalko-oc-iso-')));
-  t.after(async () => {
-    await rm(ocRoot, { recursive: true, force: true });
-    await rm(ocIso, { recursive: true, force: true });
-  });
-  let childRef;
-  const fakeOcSpawn = () => {
-    const child = new EventEmitter();
-    child.pid = 424242;
-    child.stdout = new PassThrough();
-    child.stderr = new PassThrough();
-    child.stdin = new Writable({
-      write(c, e, cb) {
-        cb();
-      },
+  // OpenCode surfaces unconfirmed termination outcomes when child kill leaves unconfirmed descendants. OpenCode is not qualified
+  // on macOS, where it refuses before launch; that refusal is tested in chalko-opencode.test.mjs.
+  if (process.platform !== 'darwin') {
+    const ocRoot = await realpath(await mkdtemp(join(tmpdir(), 'chalko-oc-abort-')));
+    const ocIso = await realpath(await mkdtemp(join(tmpdir(), 'chalko-oc-iso-')));
+    t.after(async () => {
+      await rm(ocRoot, { recursive: true, force: true });
+      await rm(ocIso, { recursive: true, force: true });
     });
-    child.kill = () => {
-      queueMicrotask(() => child.emit('close', null, 'SIGKILL'));
+    let childRef;
+    const fakeOcSpawn = () => {
+      const child = new EventEmitter();
+      child.pid = 424242;
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      child.stdin = new Writable({
+        write(c, e, cb) {
+          cb();
+        },
+      });
+      child.kill = () => {
+        queueMicrotask(() => child.emit('close', null, 'SIGKILL'));
+      };
+      childRef = child;
+      queueMicrotask(() => ocController.abort());
+      return child;
     };
-    childRef = child;
-    queueMicrotask(() => ocController.abort());
-    return child;
-  };
-  const fakeOcTerminate = async child => ({
-    pid: child.pid,
-    confirmed: false,
-    scope: 'process-tree',
-    reason: 'descendants_unverified',
-  });
-  const ocController = new AbortController();
-  const pendingOc = runOpenCode(
-    { root: ocRoot, prompt: 'Inspect', purpose: 'inline-review', model: 'opencode/' + OPENCODE_ANONYMOUS_MODELS[0] },
-    {
-      command: ['opencode'],
-      isolationRoot: ocIso,
-      prepareLaunch: async command => command,
-      inspectVersion: async () => ({ status: 'passed', exitCode: 0, output: OPENCODE_VERSION + '\n' }),
-      spawn: fakeOcSpawn,
-      terminateProcessTree: async child => {
-        const res = await fakeOcTerminate(child);
-        child.kill('SIGKILL');
-        return res;
+    const fakeOcTerminate = async child => ({
+      pid: child.pid,
+      confirmed: false,
+      scope: 'process-tree',
+      reason: 'descendants_unverified',
+    });
+    const ocController = new AbortController();
+    const pendingOc = runOpenCode(
+      { root: ocRoot, prompt: 'Inspect', purpose: 'inline-review', model: 'opencode/' + OPENCODE_ANONYMOUS_MODELS[0] },
+      {
+        command: ['opencode'],
+        isolationRoot: ocIso,
+        prepareLaunch: async command => command,
+        inspectVersion: async () => ({ status: 'passed', exitCode: 0, output: OPENCODE_VERSION + '\n' }),
+        spawn: fakeOcSpawn,
+        terminateProcessTree: async child => {
+          const res = await fakeOcTerminate(child);
+          child.kill('SIGKILL');
+          return res;
+        },
+        signal: ocController.signal,
+        fetchApi: async () => {
+          throw Error('offline');
+        },
       },
-      signal: ocController.signal,
-      fetchApi: async () => {
-        throw Error('offline');
-      },
-    },
-  );
-  const ocRes = await pendingOc;
-  assert.equal(ocRes.status, 'blocked');
-  assert.equal(ocRes.reason, 'opencode_interrupted');
-  assert.equal(ocRes.termination?.confirmed, false);
-  assert.equal(childRef?.pid, 424242);
+    );
+    const ocRes = await pendingOc;
+    assert.equal(ocRes.status, 'blocked');
+    assert.equal(ocRes.reason, 'opencode_interrupted');
+    assert.equal(ocRes.termination?.confirmed, false);
+    assert.equal(childRef?.pid, 424242);
+  }
 
   // Quota wait + user pause across non-Claude adapters preserves checkpoint/budget and never replays while paused
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-nonclaude-pause-')));

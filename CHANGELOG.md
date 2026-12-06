@@ -17,6 +17,8 @@
 - **`install-hooks --uninstall`** deletes a hook file that held only CHALKO entries instead of leaving `{}` behind.
 - **CI** also runs on macOS.
 - **Linux and macOS process cleanup is now confirmed.** The POSIX guardian records its target's process group in a receipt, and CHALKO confirms termination once that group is empty. Before, every stopped check on Linux and macOS stayed `guardian_cleanup_unverified`, so an interrupted task needed `resume --reconcile` and a quota stop could not wait for the reset.
+- **Private runtime folders of OpenCode and Antigravity are compared by their real path.** A Windows 8.3 short name (`C:UsersRUNNER~1`) or a linked folder could name the task folder itself and still pass as a separate runtime. The default runtime now sits under the real system temp folder, so Antigravity also works on macOS, where `/var` is a link to `/private/var` and every call was refused before. A runtime path given through a link is still refused.
+- **CI** cancels a superseded run and limits each job to 30 minutes (15 for the panel checks).
 - **Linux fixes found by the first Linux run:** a recursive delete of a drive-letter or UNC path is denied on every platform, and interruption records list process ids in one shape.
 - **Development skills** for agents working on this repository are now original Chalko skills (`chalko-command-design`, `chalko-browser-qa`, `chalko-security-review`); the earlier third-party skill copies were removed.
 - **README** lists every check Chalko can run, the supported agents and platforms, the clone address, and states that Chalko is independent of the companies whose tools it supports.

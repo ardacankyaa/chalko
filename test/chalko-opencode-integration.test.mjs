@@ -125,30 +125,33 @@ test('OpenCode keeps the exact assigned prompt, model, and native session across
   assert.equal(resumed.usage.unknownCalls, 2);
 });
 
-test('synthetic local OpenCode quota resumes a saved repair proposal through the supervisor and verifies the host-applied edit', async t => {
-  const base = await mkdtemp(join(tmpdir(), 'chalko-opencode-repair-'));
-  t.after(() => removeTemp(base, 'chalko-opencode-repair-'));
-  const root = join(base, 'project'),
-    checks = join(root, 'checks');
-  await mkdir(checks, { recursive: true });
-  const original = 'export const answer = 42;\n',
-    replacement = 'export const answer = 43;\n';
-  const digest = source => createHash('sha256').update(source).digest('hex');
-  await writeFile(join(root, 'app.mjs'), original);
-  await writeFile(
-    join(checks, 'contract.mjs'),
-    `import assert from 'node:assert/strict';import{answer}from'../app.mjs';assert.equal(answer,43);\n`,
-  );
-  await writeFile(join(root, 'package.json'), JSON.stringify({ type: 'module' }));
-  await writeFile(
-    join(root, 'chalko.config.json'),
-    JSON.stringify({ checks: [{ id: 'contract', command: [process.execPath, 'checks/contract.mjs'] }] }),
-  );
-  const counter = join(base, 'calls.txt'),
-    receiptPrefix = join(base, 'receipt-'),
-    cli = join(base, 'fixture-opencode.mjs'),
-    expectedHash = digest(original);
-  const cliSource = `import{readFile,writeFile}from'node:fs/promises';
+test(
+  'synthetic local OpenCode quota resumes a saved repair proposal through the supervisor and verifies the host-applied edit',
+  { skip: process.platform === 'darwin' && 'OpenCode is not qualified on macOS' },
+  async t => {
+    const base = await mkdtemp(join(tmpdir(), 'chalko-opencode-repair-'));
+    t.after(() => removeTemp(base, 'chalko-opencode-repair-'));
+    const root = join(base, 'project'),
+      checks = join(root, 'checks');
+    await mkdir(checks, { recursive: true });
+    const original = 'export const answer = 42;\n',
+      replacement = 'export const answer = 43;\n';
+    const digest = source => createHash('sha256').update(source).digest('hex');
+    await writeFile(join(root, 'app.mjs'), original);
+    await writeFile(
+      join(checks, 'contract.mjs'),
+      `import assert from 'node:assert/strict';import{answer}from'../app.mjs';assert.equal(answer,43);\n`,
+    );
+    await writeFile(join(root, 'package.json'), JSON.stringify({ type: 'module' }));
+    await writeFile(
+      join(root, 'chalko.config.json'),
+      JSON.stringify({ checks: [{ id: 'contract', command: [process.execPath, 'checks/contract.mjs'] }] }),
+    );
+    const counter = join(base, 'calls.txt'),
+      receiptPrefix = join(base, 'receipt-'),
+      cli = join(base, 'fixture-opencode.mjs'),
+      expectedHash = digest(original);
+    const cliSource = `import{readFile,writeFile}from'node:fs/promises';
 const counter=${JSON.stringify(counter)},receiptPrefix=${JSON.stringify(receiptPrefix)},project=${JSON.stringify(root)},expectedHash=${JSON.stringify(expectedHash)},replacement=${JSON.stringify(replacement)};
 const index=Number(await readFile(counter,'utf8').catch(()=> '0'));await writeFile(counter,String(index+1));
 let prompt='';for await(const chunk of process.stdin)prompt+=chunk;
@@ -176,147 +179,152 @@ if(index!==1&&response?.status>=200&&response?.status<300){
  emit({type:'step_finish',sessionID:session,part:{id:'step-finish',type:'step-finish',reason:'stop',tokens:{input:17,output:4,reasoning:0,cache:{read:0,write:0}}}});
 }
 `;
-  await writeFile(cli, cliSource);
-  const model = 'opencode/big-pickle',
-    state = await createTask(root, 'fix', {
-      adapter: 'opencode',
-      models: { standard: { model } },
-      trustChecks: true,
-      repairStrategy: 'proposal',
-      concurrency: 1,
-      maxAgentCalls: 8,
-      maxMinutes: 2,
-    });
-  assert.equal(state.options.maxTokens, null);
-  const protectedPaths = await protectedValidationFiles(state.manifest);
-  assert.ok(protectedPaths.includes('checks/contract.mjs'));
-  const protectedBefore = Object.fromEntries(
-    await Promise.all(protectedPaths.map(async path => [path, digest(await readFile(join(root, path)))])),
-  );
-  const relayCalls = [],
-    invocations = [],
-    deps = {
-      command: [process.execPath, cli],
-      isolationRoot: join(base, 'private-runtime'),
-      relayUpstream: 'http://127.0.0.1:4147/v1/chat/completions',
-      inspectVersion: async () => ({ status: 'passed', output: '1.18.31' }),
-      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ProgramData: join(base, 'managed-opencode') },
-      now: () => Date.now(),
-      fetchApi: async (url, init) => {
-        relayCalls.push({ url, init, body: JSON.parse(Buffer.from(init.body).toString('utf8')) });
-        if (relayCalls.length === 2)
-          return new Response(JSON.stringify({ error: { code: 'rate_limit_exceeded' } }), {
-            status: 429,
-            headers: { 'content-type': 'application/json', 'Retry-After': '1' },
-          });
-        return new Response('data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
-      },
+    await writeFile(cli, cliSource);
+    const model = 'opencode/big-pickle',
+      state = await createTask(root, 'fix', {
+        adapter: 'opencode',
+        models: { standard: { model } },
+        trustChecks: true,
+        repairStrategy: 'proposal',
+        concurrency: 1,
+        maxAgentCalls: 8,
+        maxMinutes: 2,
+      });
+    assert.equal(state.options.maxTokens, null);
+    const protectedPaths = await protectedValidationFiles(state.manifest);
+    assert.ok(protectedPaths.includes('checks/contract.mjs'));
+    const protectedBefore = Object.fromEntries(
+      await Promise.all(protectedPaths.map(async path => [path, digest(await readFile(join(root, path)))])),
+    );
+    const relayCalls = [],
+      invocations = [],
+      deps = {
+        command: [process.execPath, cli],
+        isolationRoot: join(base, 'private-runtime'),
+        relayUpstream: 'http://127.0.0.1:4147/v1/chat/completions',
+        inspectVersion: async () => ({ status: 'passed', output: '1.18.31' }),
+        env: {
+          PATH: process.env.PATH,
+          SystemRoot: process.env.SystemRoot,
+          ProgramData: join(base, 'managed-opencode'),
+        },
+        now: () => Date.now(),
+        fetchApi: async (url, init) => {
+          relayCalls.push({ url, init, body: JSON.parse(Buffer.from(init.body).toString('utf8')) });
+          if (relayCalls.length === 2)
+            return new Response(JSON.stringify({ error: { code: 'rate_limit_exceeded' } }), {
+              status: 429,
+              headers: { 'content-type': 'application/json', 'Retry-After': '1' },
+            });
+          return new Response('data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+        },
+      };
+    const invokeAgent = async options => {
+      invocations.push({
+        purpose: options.purpose,
+        model: options.model,
+        tier: options.tier,
+        effort: options.effort,
+        prompt: options.prompt,
+        sessionId: options.sessionId,
+      });
+      const result = await runAgent(options, deps);
+      if (options.purpose === 'inline-review' && result.status === 'completed') {
+        const broken = (await readFile(join(root, 'app.mjs'), 'utf8')).includes('answer = 42');
+        return withVerdicts(options.prompt, result, () => broken);
+      }
+      return result;
     };
-  const invokeAgent = async options => {
-    invocations.push({
-      purpose: options.purpose,
-      model: options.model,
-      tier: options.tier,
-      effort: options.effort,
-      prompt: options.prompt,
-      sessionId: options.sessionId,
+    await runTask(state, { invokeAgent });
+    assert.equal(state.status, 'waiting_limit', state.stopReason);
+    assert.equal(state.pendingMutation, false);
+    assert.equal(state.iterations, 0);
+    assert.equal(state.repairs.length, 0);
+    assert.ok(state.findings.some(f => f.path === 'app.mjs' && f.status !== 'resolved'));
+    assert.equal(state.reviewJobs[0].sessionId, 'ses_review01');
+    assert.equal(state.repairPlanJob.sessionId, 'ses_plan01');
+    assert.equal(state.repairPlanJob.quotaRoute.model, model);
+    assert.equal(state.usage.unknownCalls, 2);
+    const saved = await loadTask(root);
+    assert.equal(saved.status, 'waiting_limit');
+    assert.equal(saved.repairPlanJob.sessionId, 'ses_plan01');
+    assert.equal(saved.options.maxTokens, null);
+    const remaining = Math.max(0, Date.parse(saved.retryAt) - Date.now());
+    assert.ok(remaining <= 1500, 'the local fixture must use only a short bounded Retry-After');
+    if (remaining) await new Promise(resolve => setTimeout(resolve, remaining + 20));
+    let resumedState;
+    const supervisor = await runSupervisor(root, {
+      maxRestarts: 0,
+      invoke: async resumeRoot => {
+        assert.equal(resumeRoot, root);
+        resumedState = await loadTask(root);
+        await runTask(resumedState, { invokeAgent });
+        return { code: resumedState.status === 'verified' ? 0 : resumedState.status === 'needs_review' ? 2 : 3 };
+      },
     });
-    const result = await runAgent(options, deps);
-    if (options.purpose === 'inline-review' && result.status === 'completed') {
-      const broken = (await readFile(join(root, 'app.mjs'), 'utf8')).includes('answer = 42');
-      return withVerdicts(options.prompt, result, () => broken);
-    }
-    return result;
-  };
-  await runTask(state, { invokeAgent });
-  assert.equal(state.status, 'waiting_limit', state.stopReason);
-  assert.equal(state.pendingMutation, false);
-  assert.equal(state.iterations, 0);
-  assert.equal(state.repairs.length, 0);
-  assert.ok(state.findings.some(f => f.path === 'app.mjs' && f.status !== 'resolved'));
-  assert.equal(state.reviewJobs[0].sessionId, 'ses_review01');
-  assert.equal(state.repairPlanJob.sessionId, 'ses_plan01');
-  assert.equal(state.repairPlanJob.quotaRoute.model, model);
-  assert.equal(state.usage.unknownCalls, 2);
-  const saved = await loadTask(root);
-  assert.equal(saved.status, 'waiting_limit');
-  assert.equal(saved.repairPlanJob.sessionId, 'ses_plan01');
-  assert.equal(saved.options.maxTokens, null);
-  const remaining = Math.max(0, Date.parse(saved.retryAt) - Date.now());
-  assert.ok(remaining <= 1500, 'the local fixture must use only a short bounded Retry-After');
-  if (remaining) await new Promise(resolve => setTimeout(resolve, remaining + 20));
-  let resumedState;
-  const supervisor = await runSupervisor(root, {
-    maxRestarts: 0,
-    invoke: async resumeRoot => {
-      assert.equal(resumeRoot, root);
-      resumedState = await loadTask(root);
-      await runTask(resumedState, { invokeAgent });
-      return { code: resumedState.status === 'verified' ? 0 : resumedState.status === 'needs_review' ? 2 : 3 };
-    },
-  });
-  assert.equal(supervisor.phase, 'complete', supervisor.reason);
-  assert.equal(supervisor.taskId, state.id);
-  const final = await loadTask(root),
-    report = await statusReport(final);
-  assert.equal(final.status, 'verified', final.stopReason);
-  assert.equal(report.gate.status, 'Verified');
-  assert.equal(final.calls, 4);
-  assert.equal(final.usage.unknownCalls, 4);
-  assert.equal(final.repairs.length, 1);
-  assert.equal(final.repairs[0].method, 'proposal');
-  assert.equal(final.repairs[0].application.written[0].toHash, digest(replacement));
-  assert.equal(await readFile(join(root, 'app.mjs'), 'utf8'), replacement);
-  assert.ok(
-    report.checks.some(
-      check =>
-        check.id === 'contract' &&
-        check.current &&
-        check.evidence?.status === 'passed' &&
-        check.evidence.exitCode === 0,
-    ),
-  );
-  assert.ok(
-    final.reviews.some(review => review.priorVerdicts && Object.values(review.priorVerdicts).includes('resolved')),
-  );
-  const finalProtected = await protectedValidationFiles(final.manifest);
-  assert.deepEqual(finalProtected, protectedPaths);
-  const protectedAfter = Object.fromEntries(
-    await Promise.all(finalProtected.map(async path => [path, digest(await readFile(join(root, path)))])),
-  );
-  assert.deepEqual(protectedAfter, protectedBefore);
-  const records = await Promise.all(
-    [1, 2].map(index => readFile(receiptPrefix + index + '.json', 'utf8').then(JSON.parse)),
-  );
-  assert.equal(records[0].prompt, records[1].prompt);
-  assert.equal(records[0].model, model);
-  assert.equal(records[1].model, model);
-  assert.equal(records[0].sessionArg, null);
-  assert.equal(records[1].sessionArg, 'ses_plan01');
-  assert.equal(records[0].args.includes('--variant'), false);
-  assert.equal(records[1].args.includes('--variant'), false);
-  assert.equal(relayCalls.length, 4);
-  assert.ok(relayCalls.every(call => call.url === 'http://127.0.0.1:4147/v1/chat/completions'));
-  assert.equal(relayCalls[1].body.model, 'big-pickle');
-  assert.equal(relayCalls[1].body.stream, true);
-  assert.equal(relayCalls[1].body.tools, undefined);
-  assert.equal(relayCalls[1].body.messages[0].content, records[0].prompt);
-  assert.equal(relayCalls[2].body.messages[0].content, records[1].prompt);
-  assert.equal(relayCalls[1].init.headers['x-opencode-session'], 'ses_plan01');
-  assert.equal(relayCalls[2].init.headers['x-opencode-session'], 'ses_plan01');
-  assert.equal(relayCalls[1].init.headers.authorization, undefined);
-  assert.equal(relayCalls[2].init.headers.authorization, undefined);
-  const plans = invocations.filter(call => call.purpose === 'edit-proposal');
-  assert.equal(plans.length, 2);
-  assert.equal(plans[0].prompt, plans[1].prompt);
-  assert.equal(plans[0].model, plans[1].model);
-  assert.equal(plans[0].tier, plans[1].tier);
-  assert.equal(plans[0].effort, undefined);
-  assert.equal(plans[1].effort, undefined);
-  assert.equal(plans[0].sessionId, undefined);
-  assert.equal(plans[1].sessionId, 'ses_plan01');
-  assert.equal(Number(await readFile(counter, 'utf8')), 4);
-});
+    assert.equal(supervisor.phase, 'complete', supervisor.reason);
+    assert.equal(supervisor.taskId, state.id);
+    const final = await loadTask(root),
+      report = await statusReport(final);
+    assert.equal(final.status, 'verified', final.stopReason);
+    assert.equal(report.gate.status, 'Verified');
+    assert.equal(final.calls, 4);
+    assert.equal(final.usage.unknownCalls, 4);
+    assert.equal(final.repairs.length, 1);
+    assert.equal(final.repairs[0].method, 'proposal');
+    assert.equal(final.repairs[0].application.written[0].toHash, digest(replacement));
+    assert.equal(await readFile(join(root, 'app.mjs'), 'utf8'), replacement);
+    assert.ok(
+      report.checks.some(
+        check =>
+          check.id === 'contract' &&
+          check.current &&
+          check.evidence?.status === 'passed' &&
+          check.evidence.exitCode === 0,
+      ),
+    );
+    assert.ok(
+      final.reviews.some(review => review.priorVerdicts && Object.values(review.priorVerdicts).includes('resolved')),
+    );
+    const finalProtected = await protectedValidationFiles(final.manifest);
+    assert.deepEqual(finalProtected, protectedPaths);
+    const protectedAfter = Object.fromEntries(
+      await Promise.all(finalProtected.map(async path => [path, digest(await readFile(join(root, path)))])),
+    );
+    assert.deepEqual(protectedAfter, protectedBefore);
+    const records = await Promise.all(
+      [1, 2].map(index => readFile(receiptPrefix + index + '.json', 'utf8').then(JSON.parse)),
+    );
+    assert.equal(records[0].prompt, records[1].prompt);
+    assert.equal(records[0].model, model);
+    assert.equal(records[1].model, model);
+    assert.equal(records[0].sessionArg, null);
+    assert.equal(records[1].sessionArg, 'ses_plan01');
+    assert.equal(records[0].args.includes('--variant'), false);
+    assert.equal(records[1].args.includes('--variant'), false);
+    assert.equal(relayCalls.length, 4);
+    assert.ok(relayCalls.every(call => call.url === 'http://127.0.0.1:4147/v1/chat/completions'));
+    assert.equal(relayCalls[1].body.model, 'big-pickle');
+    assert.equal(relayCalls[1].body.stream, true);
+    assert.equal(relayCalls[1].body.tools, undefined);
+    assert.equal(relayCalls[1].body.messages[0].content, records[0].prompt);
+    assert.equal(relayCalls[2].body.messages[0].content, records[1].prompt);
+    assert.equal(relayCalls[1].init.headers['x-opencode-session'], 'ses_plan01');
+    assert.equal(relayCalls[2].init.headers['x-opencode-session'], 'ses_plan01');
+    assert.equal(relayCalls[1].init.headers.authorization, undefined);
+    assert.equal(relayCalls[2].init.headers.authorization, undefined);
+    const plans = invocations.filter(call => call.purpose === 'edit-proposal');
+    assert.equal(plans.length, 2);
+    assert.equal(plans[0].prompt, plans[1].prompt);
+    assert.equal(plans[0].model, plans[1].model);
+    assert.equal(plans[0].tier, plans[1].tier);
+    assert.equal(plans[0].effort, undefined);
+    assert.equal(plans[1].effort, undefined);
+    assert.equal(plans[0].sessionId, undefined);
+    assert.equal(plans[1].sessionId, 'ses_plan01');
+    assert.equal(Number(await readFile(counter, 'utf8')), 4);
+  },
+);
 
 test('CLI rejects OpenCode token caps, effort variants, and native repair before creating a task', async t => {
   const root = await fixture(t),
