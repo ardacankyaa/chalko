@@ -123,6 +123,10 @@ export function supervise({
     grace = setTimeout(() => force(143), 200);
   };
   const onInterrupt = () => force(130);
+  // Handlers are in place before the target starts. A stop that arrived later used the default action and ended the
+  // guardian before it recorded its receipt or could signal the target, which then outlived it.
+  signals.on?.('SIGTERM', graceful);
+  signals.on?.('SIGINT', onInterrupt);
   try {
     child = spawnProcess(command, args, { detached: true, shell: false, stdio: 'inherit' });
   } catch (error) {
@@ -139,8 +143,9 @@ export function supervise({
   // The target leads its own group (detached), so its pid is the group id. A failed write leaves the
   // owner without proof, which it reports as unconfirmed cleanup rather than guessing.
   if (receipt && Number.isInteger(child.pid) && child.pid > 0) recordTarget(receipt, child.pid);
-  signals.on?.('SIGTERM', graceful);
-  signals.on?.('SIGINT', onInterrupt);
+  // A stop requested while the target was starting reaches it now that its group exists.
+  if (stopCode !== null) signalGroup('SIGKILL');
+  else if (grace) signalGroup('SIGTERM');
   watch = setInterval(() => {
     if (getPpid() !== owner) force(125);
     else if (now() >= deadline) force(124);

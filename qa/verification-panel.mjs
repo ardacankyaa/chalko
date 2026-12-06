@@ -5,6 +5,7 @@ import { join, resolve, relative, isAbsolute, sep } from 'node:path';
 import { createRequire } from 'node:module';
 import { startServer } from '../scripts/serve.mjs';
 import { createTask, runTask } from '../scripts/chalko/harness.mjs';
+import { navigatePanel } from './panel-navigation.mjs';
 const require = createRequire(import.meta.url),
   { chromium } = require(process.env.CHALKO_PLAYWRIGHT_PATH || 'playwright');
 const root = await mkdtemp(join(tmpdir(), 'chalko-panel-')),
@@ -80,7 +81,7 @@ try {
   assert.equal(await page.locator('#step').isVisible(), false);
   assert.equal(await page.locator('#local-start').isVisible(), true);
   assert.equal(await page.locator('#verification-project').isVisible(), false);
-  await page.locator('[data-page=verification]').click();
+  await navigatePanel(page, 'verification');
   await page.locator('#verification-gate').filter({ hasText: 'No CLI task' }).waitFor();
   assert.equal(await page.locator('#verification-next-steps code').textContent(), nextCommands);
   assert.equal(

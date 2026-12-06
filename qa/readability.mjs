@@ -181,7 +181,7 @@ export async function verifyReadability({ browser, root, assertions = true }) {
             });
           }
         }
-        await page.locator('[data-page=overview]').click();
+        await navigatePanel(page, 'overview');
         if (width < 650) {
           await page.locator('#step').tap();
           assert.ok(+(await page.locator('#nav-count').textContent()) > 0);

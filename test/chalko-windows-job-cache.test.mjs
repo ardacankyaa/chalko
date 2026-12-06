@@ -163,6 +163,7 @@ test('legacy cleanup counts locked directories and preserves junctions and unrel
   const unexpected = legacy('Abc004');
   const junction = legacy('Abc005');
   const lookalike = legacy('Abc007');
+  const otherOwner = legacy('Abc008');
   const outside = join(root, 'outside');
   const unrelated = legacy('Other123');
   const otherTemp = join(outside, 'chalko-job-' + sourcePrefix + '-Abc006');
@@ -184,12 +185,39 @@ test('legacy cleanup counts locked directories and preserves junctions and unrel
   const command = `
     $ErrorActionPreference = 'Stop'
     $old = [DateTime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
-    foreach ($path in @($env:FIXTURE_STALE, $env:FIXTURE_LOCKED, $env:FIXTURE_UNEXPECTED, $env:FIXTURE_OTHER_TEMP, $env:FIXTURE_LOOKALIKE)) {
+    $caller = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $sidType = [Security.Principal.SecurityIdentifier]
+    $ownerSection = [Security.AccessControl.AccessControlSections]::Owner
+    $backdate = @($env:FIXTURE_STALE, $env:FIXTURE_LOCKED, $env:FIXTURE_UNEXPECTED, $env:FIXTURE_OTHER_TEMP, $env:FIXTURE_LOOKALIKE)
+    # Elevated runners create directories owned by Administrators. Keep one such directory and assign
+    # the caller as owner of the fixtures that must reach the deletion and lock checks.
+    $otherOwnerFixture = ![IO.Directory]::GetAccessControl($env:FIXTURE_STALE, $ownerSection).GetOwner($sidType).Equals($caller)
+    if ($otherOwnerFixture) {
+      [void][IO.Directory]::CreateDirectory($env:FIXTURE_OTHER_OWNER)
+      if ([IO.Directory]::GetAccessControl($env:FIXTURE_OTHER_OWNER, $ownerSection).GetOwner($sidType).Equals($caller)) {
+        throw 'The other-owner fixture must have a different owner.'
+      }
+      foreach ($name in @('launcher.exe', 'launcher.cs')) {
+        Copy-Item -LiteralPath (Join-Path $env:FIXTURE_STALE $name) -Destination $env:FIXTURE_OTHER_OWNER
+      }
+      $backdate += $env:FIXTURE_OTHER_OWNER
+    }
+    foreach ($path in @($env:FIXTURE_STALE, $env:FIXTURE_LOCKED)) {
+      $acl = [IO.Directory]::GetAccessControl($path, $ownerSection)
+      if (!$acl.GetOwner($sidType).Equals($caller)) {
+        $acl.SetOwner($caller)
+        [IO.Directory]::SetAccessControl($path, $acl)
+      }
+    }
+    foreach ($path in $backdate) {
       [IO.Directory]::SetCreationTimeUtc($path, $old)
       [IO.Directory]::SetLastWriteTimeUtc($path, $old)
     }
     $file = [IO.File]::Open((Join-Path $env:FIXTURE_LOCKED 'launcher.exe'), 'Open', 'Read', 'None')
-    try { & $env:FIXTURE_CLEANUP } finally { $file.Dispose() }
+    try {
+      $report = & $env:FIXTURE_CLEANUP | ConvertFrom-Json
+      @{ otherOwnerFixture = $otherOwnerFixture; report = $report } | ConvertTo-Json -Compress
+    } finally { $file.Dispose() }
   `;
   const { stdout } = await exec(powershell, ['-NoProfile', '-NonInteractive', '-Command', command], {
     env: {
@@ -200,23 +228,31 @@ test('legacy cleanup counts locked directories and preserves junctions and unrel
       FIXTURE_UNEXPECTED: unexpected,
       FIXTURE_OTHER_TEMP: otherTemp,
       FIXTURE_LOOKALIKE: lookalike,
+      FIXTURE_OTHER_OWNER: otherOwner,
       FIXTURE_CLEANUP: cleanupPath,
     },
     windowsHide: true,
     timeout: 18000,
   });
-  assert.deepEqual(JSON.parse(stdout), {
-    matched: 6,
+  const { otherOwnerFixture, report } = JSON.parse(stdout);
+  assert.equal(typeof otherOwnerFixture, 'boolean');
+  const extra = Number(otherOwnerFixture);
+  assert.deepEqual(report, {
+    matched: 6 + extra,
     removed: 1,
     eligible: 1,
     inUseOrRecent: 1,
-    unsafe: 3,
+    unsafe: 3 + extra,
     failed: 1,
     partial: 0,
-    notRemoved: 5,
+    notRemoved: 5 + extra,
     bootTimeAvailable: true,
   });
   await assert.rejects(access(stale), { code: 'ENOENT' });
+  if (otherOwnerFixture) {
+    assert.deepEqual(await readFile(join(otherOwner, 'launcher.exe')), oldLauncher);
+    assert.deepEqual(await readFile(join(otherOwner, 'launcher.cs')), launcherSource);
+  }
   for (const path of [recent, junction, outside, unrelated, lookalike]) {
     assert.equal(await readFile(join(path, 'launcher.exe'), 'utf8'), 'keep unless stale');
   }

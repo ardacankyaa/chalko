@@ -132,7 +132,8 @@ function peer({
       purpose: 'inline-review',
       readOnly: true,
       model,
-      timeoutMs: 2000,
+      // Use the adapter's default deadline for protocol tests: Windows runner file IO can spend two seconds
+      // building and checking the private profile before the mock peer receives a prompt.
       ...(checkpoint ? { onSession: checkpoint } : {}),
     },
   };
@@ -497,7 +498,9 @@ test('deadline and cancellation override a completion candidate while the native
   }
 });
 
-test('a completion candidate cannot survive nonzero, signaled, or forced native shutdown', async () => {
+test('a completion candidate cannot survive nonzero, signaled, or forced native shutdown', async t => {
+  const timeoutMs = 800;
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1700000000000 });
   for (const options of [
     { closeCode: 1 },
     { closeCode: 124 },
@@ -505,13 +508,25 @@ test('a completion candidate cannot survive nonzero, signaled, or forced native 
     { closeOnEof: false },
   ]) {
     const p = peer(options);
-    const r = await runAntigravityAcp({ ...p.options, timeoutMs: 800 }, p.deps);
+    if (options.closeOnEof === false) {
+      const spawn = p.deps.spawn;
+      p.deps.spawn = (...args) => {
+        const child = spawn(...args);
+        // Let the candidate close stdin before advancing the pending shutdown to the deadline.
+        child.stdin.once('finish', () => t.mock.timers.tick(timeoutMs + 1));
+        return child;
+      };
+    }
+    const r = await runAntigravityAcp({ ...p.options, timeoutMs }, p.deps);
     assert.equal(r.status, 'blocked');
+    assert.equal(r.reason, options.closeOnEof === false ? 'timeout' : 'antigravity_shutdown_failed');
     assert.equal(r.providerInvoked, true);
     assert.equal(r.text, '');
   }
 });
-test('throwing or hanging native cleanup returns a bounded failure and always unregisters the child', async () => {
+
+test('throwing or hanging native cleanup returns a bounded failure and always unregisters the child', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1700000000000 });
   for (const hang of [false, true]) {
     const p = peer();
     let unregistered = false;
@@ -519,18 +534,14 @@ test('throwing or hanging native cleanup returns a bounded failure and always un
       unregistered = true;
     };
     p.deps.terminateProcessTree = async () => {
-      if (hang) await new Promise(() => {});
-      else throw Error('cleanup failed');
+      if (!hang) throw Error('cleanup failed');
+      // Cleanup has armed its grace timer. Profile setup must not spend any of that allowance.
+      t.mock.timers.tick(1100);
+      await new Promise(() => {});
     };
-    let r;
-    await assert.doesNotReject(async () => {
-      r = await Promise.race([
-        runAntigravityAcp(p.options, p.deps),
-        new Promise(resolve => setTimeout(() => resolve(null), 1600)),
-      ]);
-    });
-    assert.ok(r, 'cleanup must settle within its fixed grace');
+    const r = await runAntigravityAcp(p.options, p.deps);
     assert.equal(r.status, 'blocked');
+    assert.equal(r.reason, 'antigravity_cleanup_failed');
     assert.equal(r.providerInvoked, true);
     assert.equal(unregistered, true);
   }
@@ -584,11 +595,17 @@ test('nonboolean read-only and product-check options fail before any native invo
   }
 });
 test('unknown notifications and malformed or unknown session-update variants cannot be silently accepted', async () => {
-  for (const notification of [
-    { method: 'server/execute', params: {} },
-    { method: 'session/update', params: { sessionId: sid, update: null } },
-    { method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'unknown_execution' } } },
-    { method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'plan', entries: 'malformed' } } },
+  for (const [notification, reason] of [
+    [{ method: 'server/execute', params: {} }, 'antigravity_unexpected_notification'],
+    [{ method: 'session/update', params: { sessionId: sid, update: null } }, 'antigravity_invalid_update'],
+    [
+      { method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'unknown_execution' } } },
+      'antigravity_invalid_update',
+    ],
+    [
+      { method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'plan', entries: 'malformed' } } },
+      'antigravity_invalid_update',
+    ],
   ]) {
     const p = peer({
       onRequest: (r, reply) => {
@@ -600,6 +617,7 @@ test('unknown notifications and malformed or unknown session-update variants can
     });
     const r = await runAntigravityAcp(p.options, p.deps);
     assert.equal(r.status, 'blocked');
+    assert.equal(r.reason, reason);
     assert.equal(r.providerInvoked, true);
   }
 });

@@ -66,7 +66,7 @@ try {
   assert.equal(await page.locator('#nav-count').textContent(), '1');
   await page.locator('#language').selectOption('tr');
   assert.equal(await page.locator('html').getAttribute('lang'), 'tr');
-  await page.locator('[data-page=findings]').click();
+  await navigatePanel(page, 'findings');
   assert.match(await page.locator('#findings-list').textContent(), /çift ödeme/);
   assert.match(await page.locator('#metric-calls').textContent(), /^1 /);
   await page.reload();
@@ -74,18 +74,18 @@ try {
   await page.locator('#language').selectOption('en');
   assert.match(await page.locator('#findings-list').textContent(), /duplicate payments/);
   checks.push('Turkish is optional and persistent; switching locale preserves the queue and localizes demo findings.');
-  await page.locator('[data-page=coverage]').click();
+  await navigatePanel(page, 'coverage');
   assert.equal(await page.locator('#job-rows tr').count(), 6);
   assert.equal(await page.locator('#job-rows').getByText('Repair', { exact: true }).count(), 0);
   checks.push('Finding does not end discovery; six coverage rows remain.');
-  await page.locator('[data-page=overview]').click();
+  await navigatePanel(page, 'overview');
   await page.locator('#run').click();
   await page.clock.runFor(22000);
   assert.equal(await page.locator('#status').textContent(), 'Complete');
   assert.match(await page.locator('#metric-resolved').textContent(), /^3/);
   assert.match(await page.locator('#metric-clean').textContent(), /^2/);
   checks.push('Full demo resolves three faults and completes two clean passes.');
-  await page.locator('[data-page=decisions]').click();
+  await navigatePanel(page, 'decisions');
   await page.locator('input[name=topic]').fill('Yuvarlama');
   await page.locator('textarea[name=rule]').fill('Yuvarlama farkını ödeme öncesi açıkça göster.');
   await page.locator('#decision-form button').click();
@@ -96,7 +96,7 @@ try {
   assert.match(await page.locator('#decisions-list').textContent(), /Yuvarlama/);
   await page.locator('#language').selectOption('en');
   checks.push('Decision and completed run survive reload.');
-  await page.locator('[data-page=skills]').click();
+  await navigatePanel(page, 'skills');
   const cursorFormat = page.locator('[data-format=cursor]');
   await cursorFormat.focus();
   await cursorFormat.press('Enter');
@@ -115,7 +115,7 @@ try {
   assert.equal(JSON.parse(await page.locator('#skill-code').textContent()).mcpServers.chalko.command, 'node');
   await page.screenshot({ path: 'artifacts/desktop-skills.png', fullPage: true });
   checks.push('Native export, clipboard, actual file download and MCP configuration work.');
-  await page.locator('[data-page=setup]').click();
+  await navigatePanel(page, 'setup');
   assert.equal(await page.locator('#setup-harness').inputValue(), 'claude');
   assert.deepEqual(
     await page
@@ -242,7 +242,7 @@ try {
     'A programmatically focused heading draws no focus box.',
   );
   await page.screenshot({ path: 'artifacts/desktop-help.png', fullPage: true });
-  await page.locator('[data-page=snapshots]').click();
+  await navigatePanel(page, 'snapshots');
   assert.equal(await page.locator('#github-control').isVisible(), false);
   await page.locator('#github-demo > summary').click();
   await page.locator('#github-control-block > summary').click();
@@ -327,7 +327,7 @@ try {
   await page.locator('#reset-dialog button[value=cancel]').click();
   await navigatePanel(page, 'decisions');
   assert.match(await page.locator('#decisions-list').textContent(), /Yuvarlama/);
-  await page.locator('[data-page=overview]').click();
+  await navigatePanel(page, 'overview');
   await page.locator('#reset').click();
   await page.locator('#reset-dialog button[value=reset]').click();
   await page.locator('#reset-dialog').waitFor({ state: 'hidden' });
@@ -440,9 +440,7 @@ try {
     assert.equal(migrated.goal, previousRun.goal);
     assert.match(await oldPage.title(), /^CHALKO/);
     assert.equal(await oldPage.locator('#repo').inputValue(), 'example/previous-repo');
-    await oldPage.locator('[data-page=skills]').click();
-    // The page switches on the asynchronous hashchange event, so wait for it before reading the breadcrumb.
-    await oldPage.locator('#page-skills h1').waitFor({ state: 'visible' });
+    await navigatePanel(oldPage, 'skills');
     assert.equal(
       await oldPage.locator('#breadcrumb').textContent(),
       'Dışa aktarma',

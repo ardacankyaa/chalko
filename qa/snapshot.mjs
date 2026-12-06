@@ -47,14 +47,14 @@ try {
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify(snapshot)),
     });
-    await page.locator('[data-page=overview]').click();
+    await navigatePanel(page, 'overview');
+    await page.locator('#review-context').waitFor({ state: 'visible' });
     assert.doesNotMatch(
       await page.locator('.demo-badge').textContent(),
       /DEMO/i,
       'A real imported review must not be labelled as a demo.',
     );
     assert.equal(await page.locator('.demo-notice').isVisible(), false);
-    await page.locator('#review-context').waitFor({ state: 'visible' });
     assert.equal(await page.locator('#review-target').textContent(), snapshot.project.root);
     assert.equal(await page.locator('#review-goal').textContent(), snapshot.goal);
     assert.equal(await page.locator('#review-context img').count(), 0);
@@ -64,7 +64,7 @@ try {
     await navigatePanel(page, 'decisions');
     assert.equal(await page.locator('#decision-form button').isDisabled(), true);
     await page.reload();
-    await page.locator('[data-page=overview]').click();
+    await navigatePanel(page, 'overview');
     assert.equal(await page.locator('#review-goal').textContent(), snapshot.goal);
     assert.equal(await page.locator('#run').isDisabled(), true);
     await navigatePanel(page, 'snapshots');
@@ -86,7 +86,7 @@ try {
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       'Snapshot view overflow at ' + width,
     );
-    await page.locator('[data-page=overview]').click();
+    await navigatePanel(page, 'overview');
     if (width !== 320) await page.screenshot({ path: 'artifacts/snapshot-' + width + '.png', fullPage: true });
     await page.locator('#reset').click();
     assert.equal(await page.locator('#review-context').isVisible(), false);
@@ -113,7 +113,8 @@ try {
   await page.locator('#github-demo > summary').click();
   await page.locator('#repo').fill('example/review');
   await page.locator('#fetch-github').click();
-  await page.locator('[data-page=overview]').click();
+  await navigatePanel(page, 'overview');
+  await page.locator('#review-context').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#review-goal').textContent(), 'Fetched snapshot');
   assert.match(await page.locator('#review-source').textContent(), /example\/review/);
   await page.reload();
@@ -144,7 +145,7 @@ try {
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(fetched)),
   });
-  await blockedPage.locator('[data-page=overview]').click();
+  await navigatePanel(blockedPage, 'overview');
   await blockedPage.locator('#review-context').waitFor();
   assert.match(await blockedPage.locator('#snapshot-retention').textContent(), /Temporary view/);
   assert.equal(await blockedPage.locator('#run').isDisabled(), true);

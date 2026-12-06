@@ -47,7 +47,7 @@ test('the guardian writes its receipt exclusively and never replaces an existing
   assert.equal(await readFile(file, 'utf8'), '4321', 'An existing receipt must not be overwritten');
 });
 
-test('the guardian records the detached target pid as its receipt, before it watches signals', () => {
+test('the guardian records the detached target pid in its receipt', () => {
   const written = [];
   const child = new EventEmitter();
   child.pid = 5150;
@@ -68,6 +68,41 @@ test('the guardian records the detached target pid as its receipt, before it wat
   handle.finish(0);
   assert.deepEqual(written, [['/tmp/receipt.pgid', 5150]]);
 });
+
+for (const [signal, expected] of [
+  ['SIGINT', 'SIGKILL'],
+  ['SIGTERM', 'SIGTERM'],
+])
+  test('a ' + signal + ' that arrives while the target starts still records the receipt and reaches the target', () => {
+    // Before, the handlers were installed after the spawn: a stop in between ended the guardian by the default action, so
+    // no receipt was written and the target outlived it.
+    const written = [],
+      sent = [];
+    const signals = new EventEmitter();
+    const child = new EventEmitter();
+    child.pid = 6262;
+    const handle = supervise({
+      owner: 4242,
+      deadline: Date.now() + 60000,
+      command: 'node',
+      receipt: '/tmp/receipt.pgid',
+      writeReceipt: (file, pgid) => written.push(pgid),
+      getPpid: () => 4242,
+      kill: (pid, sig) => sent.push([pid, sig]),
+      spawnProcess: () => {
+        signals.emit(signal);
+        return child;
+      },
+      signals,
+      setExitCode() {},
+    });
+    try {
+      assert.deepEqual(written, [6262]);
+      assert.deepEqual(sent[0], [-6262, expected], 'the startup signal reaches the detached target group');
+    } finally {
+      handle.finish(0);
+    }
+  });
 
 test('an empty receipt argument is refused with the containment sentinel', () => {
   let code = null,

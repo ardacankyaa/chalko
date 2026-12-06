@@ -1166,11 +1166,26 @@ test('concurrent reconcileSupervisorTermination and startSupervisor callers race
 });
 
 test('win32 exiting/denied probe, start/stop after confirmUnverifiedPid, same-ms reconcile race, orphan identity, closed onChild probe', async t => {
-  // On Windows, PID 4 yields permission_denied via Win32Exception and an exiting child never yields permission_denied
   if (process.platform === 'win32') {
-    const deniedPid4 = await inspectProcessIdentity(4);
-    assert.equal(deniedPid4.state, 'inaccessible');
-    assert.equal(deniedPid4.reason, 'permission_denied');
+    // An elevated administrator (including GitHub's Windows runners) may read the System process.
+    const { stdout } = await exec(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)',
+      ],
+      { windowsHide: true, timeout: 10000 },
+    );
+    assert.match(stdout.trim(), /^(True|False)$/);
+    const system = await inspectProcessIdentity(4);
+    if (stdout.trim() === 'True' && system.state === 'identified') {
+      assert.ok(isValidProcessIdentity(system.identity, 4));
+    } else {
+      assert.equal(system.state, 'inaccessible');
+      assert.equal(system.reason, 'permission_denied');
+    }
 
     const shortChild = spawn(process.execPath, ['-e', 'setTimeout(()=>process.exit(0),60)'], {
       windowsHide: true,
