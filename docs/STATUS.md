@@ -59,7 +59,7 @@ Use the [validation guide](VALIDATION.md) to check the current checkout.
 
 Offline fixtures cover implementation paths. General product quality, token savings and end-to-end quota recovery need separate evidence. See [product acceptance](PRODUCT-ACCEPTANCE.md).
 
-Native execution evidence, pilot results, and platform limits are recorded in [evidence](EVIDENCE.md); deferred work and 1.0 scope boundaries are in [roadmap](ROADMAP.md) and [benchmark method](BENCHMARK-METHOD.md). Public open-source release authorized on 2026-12-07 (`"private": true` removed).
+Native execution evidence, pilot results, and platform limits are recorded in [evidence](EVIDENCE.md); deferred work and 1.0 scope boundaries are in [roadmap](ROADMAP.md) and [benchmark method](BENCHMARK-METHOD.md). Chalko 1.0.0 is distributed through [GitHub Releases](https://github.com/ardacankyaa/chalko/releases) as an npm package file (owner decision, 2026-12-07). It is not published on the npm registry.
 
 ## Independent release review (1.0.0)
 

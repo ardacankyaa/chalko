@@ -20,7 +20,7 @@ Owner decisions: human waiting-time measurement is out of scope (2026-11-07); ou
 - Skills grant no tool permissions. MCP cannot browse, switch the host model or wake a stopped host.
 - Preserve checkpoint compatibility, quota deadlines, user pause and explicit repair opt-in. Keep ambiguous writes and unconfirmed process termination blocked until supported reconciliation.
 - Keep credentials/private records/local artifacts out of Git and static builds. Do not bypass trust hooks, change global settings, exhaust quota deliberately or purchase overage.
-- The license is Apache-2.0 (owner decision, 2026-11-28; see `LICENSE` and `NOTICE`). The owner authorized public open-source release on 2026-12-07 (`"private": true` removed). Preserve dependency LICENSE/NOTICE/third-party notices. Research references stay in the owner's research plan.
+- The license is Apache-2.0 (owner decision, 2026-11-28; see `LICENSE` and `NOTICE`). The owner made the GitHub repository public and authorized distribution through GitHub Releases on 2026-12-07 (`"private": true` removed; the package is installed from the release `.tgz`). Publishing to the npm registry is not set up: it needs an owner-created npm account and a separate owner decision. Preserve dependency LICENSE/NOTICE/third-party notices. Research references stay in the owner's research plan.
 - Local development/subagents/offline validation are authorized; new account-backed native smoke/product trials require the owner's go-ahead and a bounded registered profile.
 
 ## Development and validation

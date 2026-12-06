@@ -4,6 +4,7 @@
 
 ### Updates since the December 2 milestone
 
+- **Install from GitHub Releases.** `npm install -g https://github.com/ardacankyaa/chalko/releases/download/v1.0.0/chalko-1.0.0.tgz` installs the packaged CLI without cloning the repository. Chalko is not on the npm registry.
 - **First-round evidence** (`install-hooks --prompt-evidence`): the UI is measured before each prompt, and every failing element is listed for the agent's first round, together with declared sections such as slides, HTML report totals, declared `dataQuality` problems in training data and security scan findings.
 - **Measured pre-existing problems go back to the agent.** Problems found before the request are defects in the delivered output: they go back once per cycle, then stay open in the report as `preexisting_open`. Pass `--report-preexisting` to only report them. Pre-existing UI problems are compared per element.
 - **New deterministic checks** in the rendered UI check: displayed report totals against their declared data source, and slide fit (clipped text and a 14px minimum rendered font size, measured through transforms, `scale` and `zoom`).

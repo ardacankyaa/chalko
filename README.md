@@ -73,6 +73,17 @@ Native agent runs so far were recorded on Windows x64; `chalko preflight --verbo
 
 Requires Node.js 22 or newer and Git. Rendered UI checks also need Google Chrome (Playwright is installed as an optional dependency).
 
+Install the packaged release from [GitHub Releases](https://github.com/ardacankyaa/chalko/releases):
+
+```sh
+npm install -g https://github.com/ardacankyaa/chalko/releases/download/v1.0.0/chalko-1.0.0.tgz
+chalko --version
+```
+
+Chalko is not published on the npm registry: do not run `npm install -g chalko`, because a package with that name there is not this project. To update, install a newer release the same way. Before `npm uninstall -g chalko`, remove its hooks from your projects with `chalko install-hooks . --harness all --uninstall`.
+
+To work from source instead:
+
 ```sh
 git clone https://github.com/ardacankyaa/chalko.git
 cd chalko
