@@ -37,7 +37,7 @@ async function fixture(t) {
     await mkdir(join(root, path, '..'), { recursive: true });
     await writeFile(join(root, path), content(path));
   }
-  return { root, base, build: () => runCommand({ command: ['node', script], cwd: root, timeoutMs: 15000 }) };
+  return { root, base, build: () => runCommand({ command: ['node', script], cwd: root, timeoutMs: 45000 }) };
 }
 test('a rebuild removes obsolete web and documentation output instead of publishing stale files', async t => {
   const { root, build } = await fixture(t);

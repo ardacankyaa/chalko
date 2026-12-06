@@ -100,8 +100,8 @@ function walk() {
   return { files, bare, devOnly };
 }
 
-test('package.json whitelists the published files and keeps the package private', () => {
-  assert.equal(pkg.private, true, 'publishing stays an owner decision');
+test('package.json whitelists the published files for public release', () => {
+  assert.notEqual(pkg.private, true, 'public release must not mark package.json private');
   assert.ok(
     Array.isArray(pkg.files) && pkg.files.length,
     '"files" whitelist is required so npm pack cannot pick up local evidence',
@@ -225,7 +225,7 @@ test('playwright is an optional dependency in package.json and package-lock.json
     assert.equal(lock.packages['node_modules/' + name]?.optional, true, name + ' is optional in the lock');
   assert.equal(lock.packages['node_modules/playwright'].version, '1.64.1');
 });
-test('adapter guide examples are packaged and Pages workflow is manual-only while private', () => {
+test('adapter guide examples are packaged and Pages workflow stays manual-dispatch', () => {
   assert.equal(covered('examples/adapter.config.json'), true);
   assert.equal(covered('examples/demo-adapter.mjs'), true);
   const pages = readFileSync(join(repo, '.github/workflows/pages.yml'), 'utf8');

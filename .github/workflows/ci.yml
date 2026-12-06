@@ -32,7 +32,13 @@ jobs:
         run: npx playwright install --with-deps chrome
       - if: runner.os != 'Linux'
         run: npx playwright install chrome
-      - run: npm test
+      - if: runner.os == 'Windows'
+        name: Warm Windows containment launcher cache
+        run: node -e "import('./scripts/chalko/windows-job.mjs').then(m => m.windowsJobLauncher())"
+      - name: Unit tests
+        run: npm run test:unit
+      - name: Browser E2E tests
+        run: node --import ./test/support/isolate-owner-data.mjs --test --test-concurrency=2 "test/e2e/**/*.test.mjs"
       - run: npm run build
       - name: MCP project integration
         run: node qa/project-integration.mjs

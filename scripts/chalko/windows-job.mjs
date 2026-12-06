@@ -16,6 +16,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { createHash } from 'node:crypto';
 
+export const WINDOWS_LAUNCHER_COMPILE_TIMEOUT_MS = 45000;
 const pendingBuilds = new Map();
 // Fingerprints from the reviewed windows-job.cs built with Framework csc.
 // Rebuild with /nologo /target:exe /optimize+ and output name launcher.exe
@@ -202,7 +203,7 @@ async function compile(input, imagePath) {
       try {
         child.kill();
       } catch {}
-    }, 15000);
+    }, WINDOWS_LAUNCHER_COMPILE_TIMEOUT_MS);
     child.once('error', () => {
       clearTimeout(timer);
       fail(Error('Windows launcher compiler unavailable'));

@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (pending public release)
+## 1.0.0 (2026-12-07)
 
 ### Updates since the December 2 milestone
 
@@ -23,6 +23,7 @@
 - **Protocol timeout checks start in the intended phase.** The MCP integration fixture allows a slower initialization while retaining the 600 ms tool request deadline. The OpenCode test advances a controlled clock after launch so it exercises the 150 ms deadline and cancellation precedence under load.
 - **Parallel review and quota pause tests synchronize with observable state.** The ledger waits for a second review to start before releasing the first. The quota test waits until the retry is armed and advances the clock only after the pause has been persisted.
 - **Windows CI stability for the optional Python bridge and supervisor-exit tests.** The optional Python bridge test allows 45 s for cold `py -3` startup under CI load and reports `spawnSync` errors/signals on failure. The supervisor-exit test verifies exit via OS process identity (`verifyProcessOwnership`) rather than raw numeric PID, failing closed on live or unverified owners while remaining accurate under Windows PID reuse.
+- **Public open-source 1.0.0 release and cross-platform CI stability.** Removed `"private": true` for public open-source release. Raised the cold Windows containment launcher `csc.exe` compile timeout to 45 s (`WINDOWS_LAUNCHER_COMPILE_TIMEOUT_MS`) and the UI smoke probe/load budgets to 10 s / 5 s (`SMOKE_PROBE_TIMEOUT_MS` / `SMOKE_LOAD_TIMEOUT_MS`). CI now warms the Windows launcher cache and runs `test:unit` separately from `--test-concurrency=2` browser E2E tests.
 - **Private runtime folders of OpenCode and Antigravity are compared by their real path.** A Windows 8.3 short name (`C:\Users\RUNNER~1`) or a linked folder could name the task folder itself and still pass as a separate runtime. The default runtime now sits under the real system temp folder, so Antigravity also works on macOS, where `/var` is a link to `/private/var` and every call was refused before. A runtime path given through a link is still refused.
 - **CI** cancels a superseded run and limits each job to 30 minutes (15 for the panel checks).
 - **Linux fixes found by the first Linux run:** a recursive delete of a drive-letter or UNC path is denied on every platform, and interruption records list process ids in one shape.

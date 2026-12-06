@@ -4,7 +4,8 @@ const MAX_SMOKE_CHECKS = 6;
 const ACTION_TIMEOUT = 600;
 const OBSERVATION_MS = 200;
 const EXPECTATION_MS = 750;
-const PROBE_TIMEOUT = 4500;
+export const SMOKE_PROBE_TIMEOUT_MS = 10000;
+export const SMOKE_LOAD_TIMEOUT_MS = 5000;
 const SETUP_RESOURCES = new Set(['script', 'stylesheet', 'document', 'fetch', 'xhr']);
 
 function candidates(select, { only, limit }) {
@@ -177,7 +178,7 @@ async function checkControl(browser, { origin, route, viewport, control }) {
       void popup.close().catch(() => {});
     });
     page.on('download', () => noteBlocked('download'));
-    await page.goto(origin + route, { waitUntil: 'load', timeout: 2500 });
+    await page.goto(origin + route, { waitUntil: 'load', timeout: SMOKE_LOAD_TIMEOUT_MS });
     navigation = false;
     const locator = page.locator(control.selector);
     await locator.waitFor({ state: 'visible', timeout: ACTION_TIMEOUT });
@@ -227,8 +228,8 @@ async function checkControl(browser, { origin, route, viewport, control }) {
       new Promise(resolve => {
         timer = setTimeout(() => {
           expired = true;
-          resolve(inconclusive('smoke timeout after ' + PROBE_TIMEOUT + 'ms'));
-        }, PROBE_TIMEOUT);
+          resolve(inconclusive('smoke timeout after ' + SMOKE_PROBE_TIMEOUT_MS + 'ms'));
+        }, SMOKE_PROBE_TIMEOUT_MS);
       }),
     ]);
   } catch (error) {

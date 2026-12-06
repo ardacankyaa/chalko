@@ -262,3 +262,11 @@ test('legacy cleanup counts locked directories and preserves junctions and unrel
   }
   assert.equal(await readFile(join(unexpected, 'other.txt'), 'utf8'), 'keep');
 });
+
+test('cold Windows launcher compilation budget allows at least 45 seconds', async () => {
+  const { WINDOWS_LAUNCHER_COMPILE_TIMEOUT_MS } = await import(launcherUrl);
+  assert.ok(
+    Number.isInteger(WINDOWS_LAUNCHER_COMPILE_TIMEOUT_MS) && WINDOWS_LAUNCHER_COMPILE_TIMEOUT_MS >= 45000,
+    `Expected cold csc.exe compile timeout >= 45000ms, got ${WINDOWS_LAUNCHER_COMPILE_TIMEOUT_MS}`,
+  );
+});
