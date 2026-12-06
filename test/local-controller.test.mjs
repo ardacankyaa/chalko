@@ -119,18 +119,25 @@ test('quota resumes automatically after the deadline while user pause cancels re
 test('user pause persists during a quota wait', () =>
   fixture(async ({ make }) => {
     let count = 0;
+    let time = Date.now();
     const c = await make({
+      now: () => time,
       inspector: {
         inspect: async () => {
           count++;
-          return { error: { code: 'quota_exceeded', retryAt: new Date(Date.now() + 60).toISOString() } };
+          return { error: { code: 'quota_exceeded', retryAt: new Date(time + 60).toISOString() } };
         },
         close: async () => {},
       },
     });
     await c.action('start');
-    await waitFor(() => c.snapshot().state.status === 'waiting_limit');
+    await waitFor(() => {
+      const snapshot = c.snapshot();
+      return snapshot.state.status === 'waiting_limit' && snapshot.worker.status === 'waiting_limit';
+    });
+    // Keep the quota clock fixed until pause is committed, even if the runner stalls.
     await c.action('pause');
+    time += 90;
     await new Promise(r => setTimeout(r, 90));
     assert.equal(count, 1);
     assert.equal(c.snapshot().state.status, 'paused');

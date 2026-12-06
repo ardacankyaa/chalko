@@ -30,7 +30,9 @@ test('the call ledger traces each call, and editing sessions run one at a time w
   let editing = 0,
     maxEditing = 0,
     reading = 0,
-    maxReading = 0;
+    maxReading = 0,
+    firstReview = true;
+  const overlap = Promise.withResolvers();
   await runTask(s, {
     invokeAgent: async o => {
       if (o.readOnly === false) {
@@ -49,7 +51,17 @@ test('the call ledger traces each call, and editing sessions run one at a time w
       }
       reading++;
       maxReading = Math.max(maxReading, reading);
-      await new Promise(r => setTimeout(r, 30));
+      if (reading > 1) overlap.resolve();
+      if (firstReview) {
+        firstReview = false;
+        // A busy runner can take more than 30 ms to dispatch the second review. Wait for its entry.
+        let timer;
+        try {
+          await Promise.race([overlap.promise, new Promise(r => (timer = setTimeout(r, 10000)))]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
       reading--;
       const paths = JSON.parse(o.prompt.split('Assigned paths: ')[1].split('\n')[0]);
       const broken = [];
