@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRun } from '../src/engine.mjs';
+import { createBridge } from '../scripts/mcp-server.mjs';
+const request = (id, name, args = {}) => ({
+  jsonrpc: '2.0',
+  id,
+  method: 'tools/call',
+  params: { name, arguments: args },
+});
+test('MCP bridge exposes next coverage without executing work or repeating claims', async () => {
+  const state = createRun();
+  let saves = 0;
+  const handle = createBridge({
+    state,
+    save: async () => {
+      saves++;
+    },
+  });
+  const init = await handle({ id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } });
+  assert.equal(init.result.capabilities.tools !== undefined, true);
+  const claimed = JSON.parse((await handle(request(2, 'claim_review_job'))).result.content[0].text);
+  assert.equal(claimed.job.kind, 'scan');
+  assert.equal(state.calls, 1);
+  assert.ok(saves > 0);
+  const repeated = JSON.parse((await handle(request(3, 'claim_review_job'))).result.content[0].text);
+  assert.equal(repeated.job.id, claimed.job.id);
+  assert.equal(state.calls, 1);
+  await handle(request(4, 'report_review_result', { jobId: claimed.job.id, result: { findings: [] } }));
+  assert.equal(state.jobs[0].status, 'done');
+  assert.equal(state.jobs[1].status, 'pending');
+});
+test('MCP bridge rejects invented job results without changing the ledger', async () => {
+  const state = createRun();
+  const response = await createBridge({ state })(
+    request(1, 'report_review_result', { jobId: 'invented', result: { findings: [] } }),
+  );
+  assert.equal(response.result.isError, true);
+  assert.equal(state.calls, 0);
+});
+test('a quota checkpoint through MCP does not claim more work before retry', async () => {
+  const state = createRun();
+  const now = 100000;
+  const handle = createBridge({ state, now: () => now });
+  const j = JSON.parse((await handle(request(1, 'claim_review_job'))).result.content[0].text).job;
+  await handle(request(2, 'report_review_quota', { jobId: j.id, retryAt: new Date(now + 60000).toISOString() }));
+  const result = JSON.parse((await handle(request(3, 'claim_review_job'))).result.content[0].text);
+  assert.equal(result.job, null);
+  assert.equal(state.calls, 1);
+});
+
+test('a late quota report cannot undo user pause, including after its reset deadline', async () => {
+  const state = createRun({}, 100000);
+  let time = 100000;
+  const handle = createBridge({ state, now: () => time });
+  const j = JSON.parse((await handle(request(1, 'claim_review_job'))).result.content[0].text).job;
+  await handle(request(2, 'set_review_paused', { paused: true }));
+  await handle(request(3, 'report_review_quota', { jobId: j.id, retryAt: new Date(160000).toISOString() }));
+  assert.equal(state.status, 'paused');
+  assert.equal(state.beforePause, 'waiting_limit');
+  time = 170000;
+  const result = JSON.parse((await handle(request(4, 'claim_review_job'))).result.content[0].text);
+  assert.equal(result.job, null);
+  assert.equal(state.calls, 1);
+  await handle(request(5, 'set_review_paused', { paused: false }));
+  const resumed = JSON.parse((await handle(request(6, 'claim_review_job'))).result.content[0].text);
+  assert.equal(resumed.job.id, j.id);
+});
+test('repeated pause keeps the provider wait when explicit resume happens before reset', async () => {
+  const state = createRun({}, 100000);
+  let time = 100000;
+  const handle = createBridge({ state, now: () => time }),
+    j = JSON.parse((await handle(request(1, 'claim_review_job'))).result.content[0].text).job;
+  await handle(request(2, 'report_review_quota', { jobId: j.id, retryAt: new Date(160000).toISOString() }));
+  await handle(request(3, 'set_review_paused', { paused: true }));
+  await handle(request(4, 'set_review_paused', { paused: true }));
+  await handle(request(5, 'set_review_paused', { paused: false }));
+  assert.equal(state.status, 'waiting_limit');
+  assert.equal(JSON.parse((await handle(request(6, 'claim_review_job'))).result.content[0].text).job, null);
+  time = 160001;
+  assert.equal(JSON.parse((await handle(request(7, 'claim_review_job'))).result.content[0].text).job.id, j.id);
+});
+test('failed persistence rolls back in-memory state so get_review_state and later writes stay clean', async () => {
+  const state = createRun({}, 100000);
+  let failSave = true;
+  const persisted = [];
+  const handle = createBridge({
+    state,
+    now: () => 100000,
+    save: async s => {
+      if (failSave) throw Error('disk full');
+      persisted.push(structuredClone(s));
+    },
+  });
+  const pausedRes = await handle(request(1, 'set_review_paused', { paused: true }));
+  assert.equal(pausedRes.result.isError, true);
+  assert.match(pausedRes.result.content[0].text, /disk full/);
+  const afterPauseFail = JSON.parse((await handle(request(2, 'get_review_state'))).result.content[0].text);
+  assert.equal(afterPauseFail.status, 'active');
+
+  const claimFail = await handle(request(3, 'claim_review_job'));
+  assert.equal(claimFail.result.isError, true);
+  assert.equal(state.calls, 0);
+  assert.equal(state.jobs[0].status, 'pending');
+
+  failSave = false;
+  const claimOk = await handle(request(4, 'claim_review_job'));
+  assert.equal(claimOk.result.isError, undefined);
+  assert.equal(persisted.length, 1);
+  assert.equal(persisted[0].status, 'active');
+  assert.equal(persisted[0].calls, 1);
+});

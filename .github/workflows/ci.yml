@@ -1,0 +1,59 @@
+name: Verify
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node-version: [22.x, 24.x]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node-version }}
+          package-manager-cache: false
+      - run: npm ci
+      - if: runner.os == 'Linux' && matrix.node-version == '24.x'
+        run: npm run format:check
+      - if: runner.os == 'Linux'
+        run: npx playwright install --with-deps chrome
+      - if: runner.os != 'Linux'
+        run: npx playwright install chrome
+      - run: npm test
+      - run: npm run build
+      - name: MCP project integration
+        run: node qa/project-integration.mjs
+      # The scan exits 0 by default; --fail-on low fails on any active finding of any severity, and --fail-on-limits fails when a scan limit cut coverage.
+      - name: Security scan (any active finding fails)
+        run: node scripts/chalko.mjs scan . --fail-on low --fail-on-limits
+  # Optional CHALKO local panel checks (`PANEL_CHECKS` in qa/bench/readiness.mjs), separate from core pilot readiness (`LOCAL_CHECKS`).
+  # They launch Playwright's 'chrome' channel, so Chrome is installed (or confirmed) first.
+  ui:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node-version: [22.x, 24.x]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node-version }}
+          package-manager-cache: false
+      - run: npm ci
+      - if: runner.os == 'Linux'
+        run: npx playwright install --with-deps chrome
+      - if: runner.os != 'Linux'
+        run: npx playwright install chrome
+      - run: npm run build
+      - run: node qa/browser.mjs
+      - run: node qa/snapshot.mjs
+      - run: node qa/verification-panel.mjs

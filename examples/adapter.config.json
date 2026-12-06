@@ -1,0 +1,79 @@
+{
+  "mode": "adapter",
+  "goal": "Replace with the authorized review scope.",
+  "areas": [
+    {
+      "id": "example-screen",
+      "label": "Define route, role, viewport and state",
+      "risk": "medium",
+      "path": "/",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "role": "configured test user",
+      "acceptance": [
+        "Replace this example with a project-specific observable criterion."
+      ]
+    }
+  ],
+  "policy": {
+    "cleanPasses": 2,
+    "maxPasses": 6,
+    "maxCalls": 80,
+    "maxRepairAttempts": 2,
+    "autoRepair": false
+  },
+  "adapter": {
+    "command": [
+      "node",
+      "path/to/your-trusted-adapter.mjs"
+    ]
+  },
+  "models": [
+    {
+      "id": "YOUR_FAST_MODEL_ID",
+      "tier": 0,
+      "efforts": [
+        "low"
+      ],
+      "kinds": [
+        "scan"
+      ]
+    },
+    {
+      "id": "YOUR_STANDARD_MODEL_ID",
+      "tier": 1,
+      "efforts": [
+        "low",
+        "medium"
+      ],
+      "kinds": [
+        "scan",
+        "confirm",
+        "verify"
+      ]
+    },
+    {
+      "id": "YOUR_DEEP_MODEL_ID",
+      "tier": 2,
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "kinds": [
+        "scan",
+        "confirm",
+        "repair",
+        "verify",
+        "reconcile"
+      ]
+    }
+  ],
+  "timeoutMs": 120000,
+  "project": {
+    "root": "/absolute/path/to/existing-app",
+    "baseUrl": "http://localhost:3000/"
+  }
+}

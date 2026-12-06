@@ -1,0 +1,30 @@
+{
+  "visualReview": {
+    "packet": ".chalko/captures/review.json",
+    "views": ["overview-desktop", "overview-mobile"],
+    "criteria": "Inspect the English overview in desktop and mobile layouts. Check navigation, action separation, readable hierarchy, text legibility and clear demo/verification status. Report demonstrated defects; separate optional taste preferences. Other routes, languages, empty/error states and live interactions are outside this static review."
+  },
+  "checks": [
+    {
+      "id": "runtime-ui",
+      "command": [
+        "node",
+        "qa/browser.mjs"
+      ]
+    },
+    {
+      "id": "snapshot-ui",
+      "command": [
+        "node",
+        "qa/snapshot.mjs"
+      ]
+    },
+    {
+      "id": "cli-panel",
+      "command": [
+        "node",
+        "qa/verification-panel.mjs"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+# Format scripts select JavaScript, panel assets, documentation Markdown and package.json.
+*.html
+*.css
+!web/**/*.html
+!web/**/*.css
+*.py
+*.cs
+*.ps1
+node_modules/
+dist/
+artifacts/
+.chalko/
+.harness/
+.agents/
+.claude/
+.codex/

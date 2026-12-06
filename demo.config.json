@@ -1,0 +1,23 @@
+{
+  "mode": "demo",
+  "goal": "Independent demo: complete discovery before repairs, then verify changes.",
+  "areas": [
+    {
+      "id": "checkout",
+      "label": "Checkout · mobile / error",
+      "risk": "high"
+    },
+    {
+      "id": "profile",
+      "label": "Profile · desktop / empty",
+      "risk": "low"
+    }
+  ],
+  "policy": {
+    "cleanPasses": 2,
+    "maxPasses": 6,
+    "maxCalls": 80,
+    "maxRepairAttempts": 2,
+    "autoRepair": true
+  }
+}

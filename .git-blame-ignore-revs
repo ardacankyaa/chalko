@@ -1,0 +1,7 @@
+# Formatting-only commits. Use with: git config blame.ignoreRevsFile .git-blame-ignore-revs
+# Format all JavaScript with Prettier
+59a08bbb0af6fcd88f63be79a7b1242549990466
+# Format the panel CSS and HTML with Prettier
+59f6b0cb9a3e01febf594bc7c0341766fd14d9ff
+# Format the documentation with Prettier
+397895f3e7992385a62b3217e5b1b720db1690ef

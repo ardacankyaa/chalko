@@ -1,0 +1,37 @@
+# Changelog
+
+## 1.0.0 (pending public release)
+
+### Updates since the December 2 milestone
+
+- **First-round evidence** (`install-hooks --prompt-evidence`): the UI is measured before each prompt, and every failing element is listed for the agent's first round, together with declared sections such as slides, HTML report totals, declared `dataQuality` problems in training data and security scan findings.
+- **Measured pre-existing problems go back to the agent.** Problems found before the request are defects in the delivered output: they go back once per cycle, then stay open in the report as `preexisting_open`. Pass `--report-preexisting` to only report them. Pre-existing UI problems are compared per element.
+- **New deterministic checks** in the rendered UI check: displayed report totals against their declared data source, and slide fit (clipped text and a 14px minimum rendered font size, measured through transforms, `scale` and `zoom`).
+- **Visual review** judges style against the project brief, keeps the two most severe structural findings instead of discarding the review, reparses logged reviews under their structural contract, and records interaction as not applicable on pages without controls. Deterministic UI checks run before model review.
+- **Budgets:** `--max-agent-tokens` is checked before a continuation opens, including when an invalid journey interrupts task discovery.
+- **Invalid journey files an agent adds** are sent back with the failing step and expected format, including on the first Stop. `chalko status --json` shows the verdict even when task creation is blocked. The gate remembers which journey files predate the session when a later Stop has no prompt snapshot.
+- **Data quality** uses word-level casing in mixed English and Turkish rows and keeps dotted and dotless letters distinct where they change the word.
+- **Empty-folder projects** with `visualReview: true` are gated: `install-hooks` accepts the folder and pre-approves the rendered UI check, and the pre-prompt baseline no longer fails before the agent writes the first page, so the Stop gate checks and reviews the new site instead of allowing the stop as Blocked.
+- **Gate fixes from the four-task A/B:** a resolved verdict cited as `file:~line`, `file:11,17` or "about line N" now resolves the finding; projects made only of HTML pages get no empty architecture pass; problems in data files the output reads (CSV, TSV, JSONL) go back once per cycle with data wording; a review note that one located detail could not be confirmed no longer blocks the review; captures taller than the 8,192 px vision limit are clipped and named as a coverage limit; a read-only review that must read its files with tools gets 16 turns.
+- **Missing project folders are refused.** Every command that takes a project folder now stops with `Folder not found` or `Not a folder` and exit 1. Previously `audit` and `fix` created a mistyped folder and saved a task in it, and other commands printed a raw `ENOENT` error or reported on the missing folder.
+- **`install-hooks --uninstall`** deletes a hook file that held only CHALKO entries instead of leaving `{}` behind.
+- **CI** also runs on macOS.
+- **Development skills** for agents working on this repository are now original Chalko skills (`chalko-command-design`, `chalko-browser-qa`, `chalko-security-review`); the earlier third-party skill copies were removed.
+- **README** lists every check Chalko can run, the supported agents and platforms, the clone address, and states that Chalko is independent of the companies whose tools it supports.
+- **Project files for public use:** contributing guide, security policy, code of conduct, pull request and feature request templates, and a rewritten README.
+
+### December 2, 2026 milestone
+
+- Added the shareable Evidence Card (`chalko status --card` / `--markdown`) summarizing the verified revision, required checks, bound rendered views with SHA-256 PNG verification, product journeys, and open risks.
+- Added non-blocking `observe` rules for `chalko.config.json` and CLI status output.
+- Added targeted Stop-hook finding verification against actual source ranges and strict task budget/deadline accounting.
+- Added the visual diagnosis and bounded `--improve-ux` design pipeline, plus zero-config standalone root HTML discovery and covered test-script preflight.
+- Modularized `scripts/chalko/harness.mjs` into focused modules (`harness-checkpoint.mjs`, `harness-checks.mjs`, `harness-review-exec.mjs`, `harness-repair.mjs`) with zero behavior change.
+- Consolidated self-contained 1.0 documentation in [evidence](docs/EVIDENCE.md), [benchmark method](docs/BENCHMARK-METHOD.md), and [roadmap](docs/ROADMAP.md), removing all external archive dependencies.
+- `chalko archive <folder>` moves an idle CLI task to `.chalko/history/` so the Stop-hook gate can own the folder. An incomplete CLI task, such as a checks-only audit that ended in Needs review, previously left the gate unable to check stops with no command to hand the folder over. The gate message now names `archive` and `resume`, and `install-hooks` warns when such a task exists. `chalko doctor --hooks-only` reports hooks installed under the former name VYRUN.
+- VYRUN is now CHALKO. `.vyrun/` stays private. `VYRUN_*` environment variables still apply when the `CHALKO_*` name is unset. `chalko install-hooks` replaces hooks that call `scripts/vyrun.mjs`, and `--uninstall` removes them. The demo runner and MCP bridge migrate default checkpoints from `.vyrun/`. Rename `vyrun.config.json`, start fresh CLI tasks and update external adapters to `chalko/v1`. See [Projects set up under the former name](docs/CHALKO.md#projects-set-up-under-the-former-name-vyrun).
+- The CLI groups operator commands and hook commands separately. Use `chalko doctor --agent antigravity` for native Antigravity qualification and limits.
+- The demo runner defaults to `demo.config.json`. The runner and MCP server use `.chalko/` for default checkpoints and migrate existing default checkpoints under a lock.
+- The panel uses `#decisions`, `#help` and `#snapshots`. Earlier links redirect to the current routes.
+- The control workflow runs by manual dispatch. The panel links to the workflow page.
+- Local development has separate unit and end-to-end test commands. `npm test` still runs the full suite.

@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "id": "wholesale-contact",
+  "criterion": "A mobile wholesale buyer can open a populated email draft after supplying coffee quantities.",
+  "route": "/",
+  "viewport": [
+    390,
+    900
+  ],
+  "steps": [
+    {
+      "action": "fill",
+      "target": {
+        "selector": "input[type=\"number\"][name=\"filter-kg\"]"
+      },
+      "value": "6"
+    },
+    {
+      "action": "fill",
+      "target": {
+        "selector": "input[type=\"number\"][name=\"espresso-kg\"]"
+      },
+      "value": "12"
+    },
+    {
+      "action": "press",
+      "target": {
+        "selector": "form button[type=\"submit\"]"
+      },
+      "key": "Enter"
+    },
+    {
+      "action": "assertVisible",
+      "target": {
+        "selector": "[data-wholesale-summary] a[href^=\"mailto:toptan@kiyikavurma.example?\"][href*=\"body=\"]"
+      },
+      "expected": true,
+      "capture": "wholesale-draft"
+    }
+  ]
+}

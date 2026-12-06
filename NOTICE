@@ -1,0 +1,11 @@
+CHALKO
+Copyright 2026 Arda Çankaya
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party material included in this repository:
+
+- Geist — SIL Open Font License 1.1 (see docs/fonts/Geist-OFL.txt).
+- IBM Plex Mono — SIL Open Font License 1.1 (see docs/fonts/IBM-Plex-Mono-OFL.txt).
+
+Optional runtime dependency, not bundled: playwright (Apache License 2.0), installed separately by the user.

@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "chalko": {
+      "command": "node",
+      "args": [
+        "/ABSOLUTE/PATH/CHALKO/scripts/mcp-server.mjs",
+        "--config",
+        "/ABSOLUTE/PATH/PROJECT/.chalko/review.config.json",
+        "--state",
+        "/ABSOLUTE/PATH/PROJECT/.chalko/review.state.json"
+      ]
+    }
+  }
+}

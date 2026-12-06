@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "stale-draft",
+  "criterion": "Once any quantity changes after the email draft was prepared, a visible action cannot open a draft with stale quantities.",
+  "route": "/",
+  "viewport": [1440, 1000],
+  "steps": [
+    { "action": "fill", "target": { "selector": "input[type=\"number\"][name=\"filter-kg\"]" }, "value": "7" },
+    { "action": "fill", "target": { "selector": "input[type=\"number\"][name=\"espresso-kg\"]" }, "value": "11" },
+    { "action": "press", "target": { "selector": "form button[type=\"submit\"]" }, "key": "Enter" },
+    {
+      "action": "assertCount",
+      "target": { "selector": "[data-wholesale-summary] a[href*=\"Filtre%20kahve%3A%207%20kg\"]" },
+      "expected": 1
+    },
+    { "action": "fill", "target": { "selector": "input[type=\"number\"][name=\"filter-kg\"]" }, "value": "13" },
+    {
+      "action": "assertCount",
+      "target": { "selector": "[data-wholesale-summary] a[href*=\"Filtre%20kahve%3A%207%20kg\"]" },
+      "expected": 0
+    }
+  ]
+}

@@ -1,0 +1,89 @@
+{
+  "name": "chalko",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The completion gate for coding agents. Chalko runs the checks your project allows, sends failures back to the agent, and verifies the result before work is marked done.",
+  "keywords": [
+    "ai-agents",
+    "coding-agents",
+    "completion-gate",
+    "code-review",
+    "verification",
+    "claude-code",
+    "codex",
+    "mcp"
+  ],
+  "license": "Apache-2.0",
+  "author": "Arda Çankaya",
+  "homepage": "https://github.com/ardacankyaa/chalko#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ardacankyaa/chalko.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ardacankyaa/chalko/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node scripts/serve.mjs --local",
+    "build": "node scripts/build.mjs",
+    "test": "node --import ./test/support/isolate-owner-data.mjs --test --test-concurrency=4 \"test/**/*.test.mjs\"",
+    "test:unit": "node --import ./test/support/isolate-owner-data.mjs --import ./test/support/forbid-browser.mjs --test --test-concurrency=4 \"test/*.test.mjs\"",
+    "test:e2e": "node --import ./test/support/isolate-owner-data.mjs --test --test-concurrency=4 \"test/e2e/**/*.test.mjs\"",
+    "demo": "node scripts/runner.mjs --demo --steps 80",
+    "demo:watch": "node scripts/runner.mjs --demo --steps 80 --watch",
+    "check": "npm run test && npm run build",
+    "format": "prettier --write \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json",
+    "format:check": "prettier --check \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json",
+    "qa:snapshots": "node qa/snapshot.mjs",
+    "chalko": "node scripts/chalko.mjs",
+    "qa:verification": "node qa/verification-panel.mjs"
+  },
+  "bin": {
+    "chalko": "scripts/chalko.mjs"
+  },
+  "files": [
+    "scripts/chalko.mjs",
+    "scripts/mcp-server.mjs",
+    "scripts/runner.mjs",
+    "scripts/lib/",
+    "scripts/chalko/",
+    "src/",
+    "adapters/antigravity/README.md",
+    "adapters/antigravity/bridge.py",
+    "adapters/antigravity/file_scope.py",
+    "adapters/antigravity/requirements.txt",
+    "examples/adapter.config.json",
+    "examples/demo-adapter.mjs",
+    "skills/harness-review/SKILL.md",
+    "skills/design-direction/SKILL.md",
+    "docs/ADAPTER-PROTOCOL.md",
+    "docs/COMPLETION-GATE.md",
+    "docs/INTEGRATION.md",
+    "docs/LIVE-CONNECTION.md",
+    "docs/SECURITY-AND-PROTECTION.md",
+    "docs/CHALKO.md",
+    "docs/brand-mark.svg",
+    "docs/brand-wordmark-dark.svg",
+    "docs/brand-wordmark.svg",
+    "docs/brand.css",
+    "docs/fonts/geist-latin-ext-wght-normal.woff2",
+    "docs/fonts/geist-latin-wght-normal.woff2",
+    "docs/fonts/Geist-OFL.txt",
+    "docs/fonts/ibm-plex-mono-latin-400-normal.woff2",
+    "docs/fonts/ibm-plex-mono-latin-ext-400-normal.woff2",
+    "docs/fonts/IBM-Plex-Mono-OFL.txt",
+    "docs/guide.css",
+    "docs/guide.html",
+    "NOTICE"
+  ],
+  "optionalDependencies": {
+    "playwright": "1.64.1"
+  },
+  "devDependencies": {
+    "prettier": "3.10.1"
+  }
+}

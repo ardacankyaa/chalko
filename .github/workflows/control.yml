@@ -1,0 +1,25 @@
+name: CHALKO control
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: Control command (demo runner)
+        type: choice
+        options: [start, pause, resume, tick]
+        default: tick
+permissions:
+  contents: write
+concurrency:
+  group: chalko-controller
+  cancel-in-progress: false
+jobs:
+  control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: node scripts/github-control.mjs

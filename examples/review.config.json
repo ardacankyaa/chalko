@@ -1,0 +1,32 @@
+{
+  "mode": "adapter",
+  "project": {
+    "root": "/absolute/path/to/existing-app",
+    "baseUrl": "http://localhost:3000/"
+  },
+  "goal": "Review checkout without modifying source files.",
+  "areas": [
+    {
+      "id": "checkout-mobile",
+      "label": "Checkout · mobile · customer",
+      "path": "/checkout",
+      "role": "customer test account",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "state": "payment error",
+      "risk": "high",
+      "acceptance": [
+        "Repeated clicks must create at most one payment."
+      ]
+    }
+  ],
+  "policy": {
+    "cleanPasses": 2,
+    "maxPasses": 6,
+    "maxCalls": 80,
+    "maxRepairAttempts": 2,
+    "autoRepair": false
+  }
+}

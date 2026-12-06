@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>CHALKO · Guide</title>
+  <link rel="icon" href="brand-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="brand.css">
+  <link rel="stylesheet" href="guide.css">
+</head>
+<body>
+  <a class="skip-link" href="#start">Skip to guide</a>
+  <header>
+    <div class="header-inner">
+      <p class="brand"><img src="brand-wordmark.svg" width="148" height="30" alt="CHALKO"></p>
+      <h1>Know what’s ready to ship.</h1>
+      <p class="description">The completion gate for coding agents.</p>
+      <p class="summary">CHALKO runs the checks your project allows, sends failures back to the agent, and verifies the result before work is marked done.</p>
+    </div>
+  </header>
+  <div class="layout">
+    <nav aria-label="On this page">
+      <a href="#start">First audit</a>
+      <a href="#verification">Repository verification</a>
+      <a href="#local">Local browser review</a>
+      <a href="#integration">Connect a harness</a>
+      <a href="#adapters">Adapter support</a>
+      <a href="#skills">Portable skill</a>
+    </nav>
+    <main id="start" tabindex="-1">
+      <section aria-labelledby="start-title">
+        <h2 id="start-title">First audit</h2>
+        <p>Use Node.js 22 or newer. Install CHALKO from its source checkout with <code>npm ci</code> and either run <code>npm link</code> or use the absolute path to <code>scripts/chalko.mjs</code> with Node. Git supplies the changed-file baseline. Rendered UI checks run in Chrome.</p>
+        <p>From the target repository, preview the checks and required review budget for the selected adapter.</p>
+        <pre><code>chalko preflight . --agent claude</code></pre>
+        <p>Inspect the listed commands before trusting them. To collect deterministic evidence without a provider account, run:</p>
+        <pre><code>chalko audit . --checks-only --trust-checks
+chalko status .</code></pre>
+        <p>When you are ready to start a provider review, copy the profile and call budget from preflight. Large repositories may require substantially more calls than the default. Use the <code>--with-review</code> option on <code>resume</code> to continue a saved checks-only task.</p>
+      </section>
+      <section id="verification" aria-labelledby="verification-title">
+        <h2 id="verification-title">Repository verification</h2>
+        <dl class="verification-states">
+          <dt class="verified">Verified</dt><dd>Required checks and declared review coverage have current evidence. The gate has no unresolved findings or mutations.</dd>
+          <dt class="needs-review">Needs review</dt><dd>Read the remaining criteria to see which evidence, checks or decisions are still needed.</dd>
+          <dt class="blocked">Blocked</dt><dd>Resolve the reported execution or recovery problem before resuming the checkpoint.</dd>
+        </dl>
+        <p>The local panel's repository evidence shows the saved CLI task. Refresh it after a source edit to recheck which evidence still applies. To have an interactive coding session check its own work before stopping, inspect a Stop-hook dry run:</p>
+        <pre><code>chalko install-hooks . --harness claude --trust-checks --dry-run</code></pre>
+        <p>After reviewing the proposed settings, run the same command without <code>--dry-run</code> and follow the harness's trust prompts.</p>
+        <ul class="references">
+          <li><a href="CHALKO.md" download>CLI reference <span>Markdown</span></a></li>
+          <li><a href="COMPLETION-GATE.md" download>Completion gate reference <span>Markdown</span></a></li>
+        </ul>
+      </section>
+      <section id="local" aria-labelledby="local-title">
+        <h2 id="local-title">Local browser review</h2>
+        <p>From the CHALKO checkout, build and start the loopback panel.</p>
+        <pre><code>npm run build
+npm run dev</code></pre>
+        <p>Open the local panel URL printed by the server. Use <strong>Start browser checks</strong> to begin the connected project's rendered checks. The browser queue records its own coverage and evidence. Repository verification remains tied to the CLI task.</p>
+        <p>The browser worker and the local MCP proxy use one controller. Pause or wait for the worker to yield before a connected harness claims work from that queue.</p>
+        <ul class="references"><li><a href="LIVE-CONNECTION.md" download>Local connection reference <span>Markdown</span></a></li></ul>
+      </section>
+      <section id="integration" aria-labelledby="integration-title">
+        <h2 id="integration-title">Connect a harness</h2>
+        <ol>
+          <li>Open <strong>Connect a project</strong> in the panel. Select the harness and enter the actual CHALKO and target project paths.</li>
+          <li>Generate the setup files. Read the guide and merge the configuration in the target checkout using your harness's normal trust flow.</li>
+          <li>After reconnecting, call <code>get_review_state</code> to confirm the target root, goal and scope. Then use <code>claim_review_job</code> to start a unit of review.</li>
+        </ol>
+        <p>The generated connection begins with repair disabled. The harness supplies inspection tools and host permissions.</p>
+        <ul class="references"><li><a href="INTEGRATION.md" download>Integration reference <span>Markdown</span></a></li></ul>
+      </section>
+      <section id="adapters" aria-labelledby="adapters-title">
+        <h2 id="adapters-title">Adapter support</h2>
+        <p>Use preflight for the exact provider and client mode. Native adapter support varies with the mode, installed version and model. Headless Codex uses the supervisor path for unattended recovery. Interactive Codex uses the project's Stop hook.</p>
+        <p>If a host is closed, resumption requires a supported external supervisor or a new manual resume. The MCP route is advisory and execution stays with the connected harness.</p>
+        <ul class="references">
+          <li><a href="ADAPTER-PROTOCOL.md" download>Adapter protocol <span>Markdown</span></a></li>
+          <li><a href="SECURITY-AND-PROTECTION.md" download>Security and integrity reference <span>Markdown</span></a></li>
+        </ul>
+      </section>
+      <section id="skills" aria-labelledby="skills-title">
+        <h2 id="skills-title">Portable skill</h2>
+        <p>The harness review skill describes discovery, evidence, repair limits and completion. Use the panel's chosen harness export to install it in the appropriate format. The Markdown source is available here.</p>
+        <ul class="references"><li><a href="../skills/harness-review/SKILL.md" download>Harness review skill <span>Markdown</span></a></li></ul>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

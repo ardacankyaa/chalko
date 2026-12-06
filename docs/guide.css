@@ -1,0 +1,249 @@
+:root {
+  color-scheme: light;
+  font-family: var(--brand-sans, system-ui, sans-serif);
+  color: var(--brand-ink, #212320);
+  background: var(--brand-porcelain, #f7f6f2);
+  line-height: 1.6;
+  --guide-divider: var(--brand-line, #dcdad4);
+  --guide-link: var(--brand-link, #214f7c);
+  --guide-muted: var(--brand-muted, #595a53);
+  --guide-inset: clamp(1.125rem, 5vw, 3.5rem);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+a {
+  color: var(--guide-link);
+  text-underline-offset: 0.18em;
+}
+
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--brand-focus, #205fab);
+  outline-offset: 4px;
+}
+
+.skip-link {
+  position: absolute;
+  z-index: 1;
+  top: 1rem;
+  left: 1rem;
+  padding: 0.5rem;
+  transform: translateY(-200%);
+  background: #fff;
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+header {
+  border-bottom: 1px solid var(--guide-divider);
+}
+
+.header-inner,
+.layout {
+  max-width: 72rem;
+  margin-inline: auto;
+  padding-inline: var(--guide-inset);
+}
+
+.header-inner {
+  padding-block: clamp(2rem, 6vw, 4.25rem) clamp(1.75rem, 4vw, 2.75rem);
+}
+
+header p,
+h1 {
+  margin: 0;
+}
+
+.brand img {
+  display: block;
+}
+
+h1 {
+  margin-block: clamp(1rem, 2vw, 1.5rem) 0.375rem;
+  font-size: clamp(2rem, 6vw, 3.75rem);
+  font-weight: 750;
+  line-height: 1.06;
+  letter-spacing: -0.06em;
+  text-wrap: balance;
+}
+
+.description {
+  font-size: clamp(1.0625rem, 2.5vw, 1.3rem);
+  font-weight: 600;
+}
+
+.summary {
+  max-width: 63ch;
+  margin-top: 0.5rem;
+  color: var(--guide-muted);
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 1fr);
+}
+
+nav {
+  position: sticky;
+  top: 1.5rem;
+  display: grid;
+  align-self: start;
+  padding-block: 1.75rem;
+}
+
+nav a {
+  min-height: 2.75rem;
+  display: flex;
+  align-items: center;
+  padding: 0.375rem 1rem 0.375rem 0;
+  color: inherit;
+  font-size: 0.9375rem;
+  font-weight: 550;
+  text-decoration: none;
+}
+
+nav a:hover,
+nav a:focus-visible {
+  color: var(--guide-link);
+  text-decoration: underline;
+}
+
+main {
+  min-width: 0;
+  border-inline-start: 1px solid var(--guide-divider);
+  padding-inline-start: clamp(1.5rem, 4vw, 3rem);
+}
+
+section {
+  padding-block: 1.5rem;
+  border-bottom: 1px solid var(--guide-divider);
+  scroll-margin-top: 1rem;
+}
+
+section h2 {
+  margin-block: 0 0.75rem;
+  font-size: clamp(1.35rem, 2.3vw, 1.75rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+}
+
+section p {
+  margin-block: 0.75rem;
+}
+
+section:last-child {
+  border-bottom: 0;
+  padding-bottom: 3rem;
+}
+
+code {
+  font-family: var(--brand-mono, 'Cascadia Mono', Consolas, monospace);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+
+pre {
+  margin-block: 0.75rem;
+  padding: 0.875rem 1rem;
+  overflow: auto;
+  border-radius: 0.375rem;
+  background: var(--brand-ink, #212320);
+  color: var(--brand-porcelain, #f7f6f2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.verification-states {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin-block: 0 1.25rem;
+}
+
+.verification-states dt,
+.verification-states dd {
+  border-bottom: 1px solid var(--guide-divider);
+  padding-block: 0.625rem;
+}
+
+.verification-states dt {
+  padding-inline-end: 1.25rem;
+  font-weight: 700;
+}
+
+.verification-states dd {
+  margin: 0;
+}
+
+.verified {
+  color: var(--brand-verified, #20604c);
+}
+
+.needs-review {
+  color: var(--brand-review, #825200);
+}
+
+.blocked {
+  color: #a32931;
+}
+
+li + li {
+  margin-top: 0.35rem;
+}
+
+.references {
+  padding: 0;
+  list-style: none;
+}
+
+.references span {
+  display: inline-block;
+  margin-inline-start: 0.5rem;
+  color: var(--guide-muted);
+  font-size: 0.85em;
+}
+
+@media (max-width: 44rem) {
+  .layout {
+    display: block;
+  }
+
+  nav {
+    position: static;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 0.75rem;
+    border-bottom: 1px solid var(--guide-divider);
+    padding-block: 0.5rem;
+  }
+
+  nav a {
+    padding-inline-end: 0;
+  }
+
+  main {
+    border-inline-start: 0;
+    padding-inline-start: 0;
+  }
+
+  .verification-states {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .verification-states dt {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+
+  .verification-states dd {
+    padding-top: 0.125rem;
+  }
+}

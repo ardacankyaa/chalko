@@ -1,0 +1,863 @@
+import { readFile, stat, lstat } from 'node:fs/promises';
+import { join, posix, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { scriptTokens, npmWorkspaceArgs } from './script-policy.mjs';
+import { cargoTestPackages } from './repository.mjs';
+
+// Match required test commands conservatively. Custom scripts and unknown runner configuration do not attest test execution.
+const MAX_BYTES = 1048576;
+const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Glob → RegExp over repository paths: `**\/` any directories, `**` anything, `*` and `?` within a segment, `{a,b}` alternatives. */
+export const ADDED_REGRESSION = /^checks\/added\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,100}\.test\.mjs$/;
+/** What a checks/added test may do: discovery.mjs runs each file alone as node --permission with only --allow-fs-read=<project root>
+ * (test/chalko-regression-sandbox.test.mjs checks each claim against that command). real-app-test-20261126: an agent unaware of it wrote
+ * a test that creates a SQLite file, which failed inside CHALKO for three repair rounds while passing outside. */
+export const ISOLATED_REGRESSION_LIMITS =
+  'CHALKO runs each checks/added/*.test.mjs file alone with read access to the project only: it cannot write any file (in the project or the OS temp folder), read files outside the project folder, start a child process or a worker thread. Keep such a test in memory, for example the built-in node:sqlite with ":memory:", a loopback server on port 0 (allowed by the current Node versions) and data built in the test. On Node 22.18 or later, imported .ts files load only through Node type stripping: erasable syntax works (annotations, interfaces, type aliases, generics), but type-only imports need `import type`, an import must name the literal .ts file (not .js, not without an extension), and parameter properties, enums, namespaces that contain values, .tsx/JSX files and path aliases such as @/ fail to load, so import only modules that load that way; if a defect can only be tested by writing files, say so instead of adding a test that cannot pass.';
+export function globRegex(glob) {
+  let out = '',
+    i = 0;
+  while (i < glob.length) {
+    if (glob.startsWith('**/', i)) {
+      out += '(?:.*/)?';
+      i += 3;
+    } else if (glob.startsWith('**', i)) {
+      out += '.*';
+      i += 2;
+    } else if (glob[i] === '*') {
+      out += '[^/]*';
+      i++;
+    } else if (glob[i] === '?') {
+      out += '[^/]';
+      i++;
+    } else if (glob[i] === '{' && glob.indexOf('}', i) > i) {
+      const end = glob.indexOf('}', i);
+      out +=
+        '(?:' +
+        glob
+          .slice(i + 1, end)
+          .split(',')
+          .map(escape)
+          .join('|') +
+        ')';
+      i = end + 1;
+    } else out += escape(glob[i++]);
+  }
+  return new RegExp('^' + out + '$');
+}
+// A repository-relative path, or null outside the repository; '' is the root.
+const absolute = p => /^(?:[A-Za-z]:)?[\\/]/.test(String(p));
+// The built-in chalko:ui and chalko:security checks name this CHALKO checkout's own scripts by absolute path. A script of the same
+// name elsewhere, or inside the project, can run anything, so only these exact files are known to run no project tests.
+const canonical = p => (process.platform === 'win32' ? resolve(p).replaceAll('\\', '/').toLowerCase() : resolve(p));
+const OWN_UI_CHECK = canonical(fileURLToPath(new URL('./ui-check.mjs', import.meta.url))),
+  OWN_CLI = canonical(fileURLToPath(new URL('../chalko.mjs', import.meta.url)));
+const ownScript = (p, own) => absolute(p) && canonical(p) === own;
+const within = (dir, path) => {
+  if (absolute(path)) return null;
+  const p = posix.normalize(posix.join(dir, String(path).replaceAll('\\', '/'))).replace(/\/$/, '');
+  return p === '..' || p.startsWith('../') || posix.isAbsolute(p) ? null : p === '.' ? '' : p;
+};
+const under = (dir, path) => dir === '' || path.startsWith(dir + '/');
+const shown = (dir, rest) => (dir ? dir + '/' : '') + rest;
+const parentDir = path => (posix.dirname(path) === '.' ? '' : posix.dirname(path));
+const NOT_DEPS = p => !/(?:^|\/)(?:node_modules|\.git|\.chalko|\.venv|venv|__pycache__|vendor|target)\//.test(p);
+// Default discovery patterns. Node's test runner (22+, TypeScript where type stripping is on), Vitest, Jest, Mocha (test/ only, no
+// recursion), pytest and unittest.
+const NODE_DEFAULT =
+    /(?:^|\/)(?:[^/]*[.\-_]test|test-[^/]*|test)\.[cm]?[jt]s$|(?:^|\/)test\/(?:.*\/)?[^/]+\.[cm]?[jt]s$/,
+  NODE_SHOWN = '**/*.test.mjs (or -test, _test, test-*, test/**)';
+const VITEST_DEFAULT = /(?:^|\/)[^/]*\.(?:test|spec)\.[cm]?[jt]sx?$/,
+  JEST_DEFAULT = /(?:^|\/)__tests__\/(?:.*\/)?[^/]+\.[jt]sx?$|(?:^|\/)[^/]*\.(?:test|spec)\.[jt]sx?$/;
+const PYTEST_DEFAULT = /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/;
+const PYTEST_CONFIGS = [
+  'pytest.ini',
+  '.pytest.ini',
+  'pyproject.toml',
+  'tox.ini',
+  'setup.cfg',
+  'pytest.toml',
+  '.pytest.toml',
+];
+// An addopts value may contain switches, paths, or plugin options. Leave selection unknown without interpreting it.
+const PYTEST_CONFIG_OPTIONS =
+  /(?:^\s*|[.{,]\s*)["']?(?:addopts|testpaths|python_files|python_classes|python_functions|norecursedirs)["']?\s*[=:]/im;
+const NODE_VALUES = new Set([
+  '--import',
+  '--require',
+  '-r',
+  '--loader',
+  '--experimental-loader',
+  '--test-reporter',
+  '--test-reporter-destination',
+  '--test-name-pattern',
+  '--test-skip-pattern',
+  '--test-concurrency',
+  '--test-timeout',
+  '--test-shard',
+  '--env-file',
+  '--conditions',
+  '-C',
+  '--input-type',
+  '--watch-path',
+  '--test-isolation',
+  '--test-coverage-include',
+  '--test-coverage-exclude',
+  '--test-global-setup',
+]);
+const MOCHA_VALUES = new Set([
+  '-r',
+  '--require',
+  '-R',
+  '--reporter',
+  '-t',
+  '--timeout',
+  '-u',
+  '--ui',
+  '--file',
+  '--extension',
+  '--ignore',
+  '-g',
+  '--grep',
+  '-f',
+  '--fgrep',
+  '-O',
+  '--reporter-option',
+  '--reporter-options',
+  '-s',
+  '--slow',
+  '-j',
+  '--jobs',
+  '--spec',
+]);
+const PYTEST_VALUES = new Set([
+  '-k',
+  '-m',
+  '-p',
+  '-n',
+  '--ignore',
+  '--deselect',
+  '--junitxml',
+  '--maxfail',
+  '--tb',
+  '--durations',
+  '--basetemp',
+  '--cov-report',
+  '--log-level',
+]);
+const GO_VALUES = new Set([
+  '-run',
+  '-bench',
+  '-count',
+  '-timeout',
+  '-cpu',
+  '-parallel',
+  '-tags',
+  '-coverprofile',
+  '-covermode',
+  '-coverpkg',
+  '-p',
+  '-o',
+  '-exec',
+  '-ldflags',
+  '-gcflags',
+  '-skip',
+  '-shuffle',
+]);
+const QUIET = new Set([
+  'tsc',
+  'eslint',
+  'prettier',
+  'biome',
+  'stylelint',
+  'echo',
+  'cd',
+  'chdir',
+  'pushd',
+  'popd',
+  'rm',
+  'rimraf',
+  'del',
+  'mkdir',
+  'cp',
+  'mv',
+  'copy',
+  'exit',
+  'true',
+  'false',
+  'set',
+  'export',
+  'next',
+  'vite',
+  'webpack',
+  'rollup',
+  'esbuild',
+  'tsup',
+  'git',
+  'cat',
+  'type',
+  'test',
+  '[',
+  'node-gyp',
+]);
+const program = t =>
+  t
+    .replaceAll('\\', '/')
+    .split('/')
+    .pop()
+    .toLowerCase()
+    .replace(/\.(?:cmd|exe|bat|ps1)$/, '');
+// A successful && chain ran each command. Branches, pipelines and background commands need execution evidence.
+function segments(text) {
+  const commands = [];
+  let current = '',
+    quote = null;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (quote) {
+      current += char;
+      if (char === '\\' && text[index + 1] === quote) current += text[++index];
+      else if (char === quote) quote = null;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      current += char;
+    } else if (char === '&' && text[index + 1] === '&') {
+      commands.push(current.trim());
+      current = '';
+      index++;
+    } else if (/[;&|<>\r\n]/.test(char)) return null;
+    else current += char;
+  }
+  if (quote) return null;
+  commands.push(current.trim());
+  return commands.every(command => command && !/^(?:cd|chdir|pushd|popd)\b/i.test(command)) ? commands : null;
+}
+const simpleKeys = (value, keys) =>
+  value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
+function literalConfig(runner, config) {
+  // Quoted strings are consumed before comments, including glob strings containing /*.
+  let text = config.text
+    .replace(/"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, token =>
+      token.startsWith('/') ? ' ' : token,
+    )
+    .trim();
+  const wrapper =
+    runner === 'vitest' &&
+    /^import\s*\{\s*defineConfig\s*\}\s*from\s*(['"])(?:vitest\/config|vite)\1\s*;?\s*/.exec(text);
+  if (wrapper) text = text.slice(wrapper[0].length);
+  const prefix = /^export\s+default\s+/.exec(text) || (runner === 'jest' && /^module\.exports\s*=\s*/.exec(text));
+  if (!prefix && !config.name.endsWith('.json')) return null;
+  if (prefix) text = text.slice(prefix[0].length).replace(/;\s*$/, '').trim();
+  if (wrapper) {
+    const call = /^defineConfig\s*\(\s*([\s\S]*)\s*\)$/.exec(text);
+    if (!call) return null;
+    text = call[1];
+  }
+  if (!text.startsWith('{') || !text.trimEnd().endsWith('}')) return null;
+  try {
+    const seenKeys = new Set();
+    return JSON.parse(
+      text.replace(/"[^"\\\r\n]*"|'[^'\\\r\n]*'|[A-Za-z_$][\w$]*(?=\s*:)|,(?=\s*[}\]])/g, (token, index, source) => {
+        if (token === ',') return '';
+        const value = token.startsWith('"') || token.startsWith("'") ? token.slice(1, -1) : token;
+        if (/^\s*:/.test(source.slice(index + token.length))) {
+          if (seenKeys.has(value)) throw Error('Repeated runner config key');
+          seenKeys.add(value);
+        }
+        return JSON.stringify(value);
+      }),
+    );
+  } catch {
+    return null;
+  }
+}
+function simpleGlobs(value) {
+  if (!Array.isArray(value) || value.length > 100) return null;
+  if (
+    value.some(
+      pattern =>
+        typeof pattern !== 'string' ||
+        pattern.length > 200 ||
+        !/^[\w./*?-]+$/.test(pattern) ||
+        pattern.startsWith('/') ||
+        pattern.split('/').includes('..') ||
+        !/[.*?]/.test(pattern.split('/').at(-1)) ||
+        pattern.split('/').some(segment => segment.includes('**') && segment !== '**'),
+    )
+  )
+    return null;
+  return value.map(pattern => pattern.replace(/^\.\//, ''));
+}
+/** Only plain runner configuration is evidence. Dynamic projects, custom roots and imported settings stay unknown. */
+function configSelection(runner, config) {
+  const parsed = literalConfig(runner, config);
+  if (runner === 'vitest' && (!simpleKeys(parsed, ['test']) || /workspace/i.test(config.name))) return null;
+  const options = runner === 'vitest' ? (parsed.test ?? {}) : parsed,
+    includeKey = runner === 'vitest' ? 'include' : 'testMatch';
+  const keys =
+    runner === 'vitest'
+      ? ['include', 'exclude', 'environment', 'globals', 'testTimeout', 'hookTimeout', 'passWithNoTests']
+      : ['testMatch', 'testEnvironment', 'verbose'];
+  if (!simpleKeys(options, keys)) return null;
+  const include = Object.hasOwn(options, includeKey) ? simpleGlobs(options[includeKey]) : null;
+  const exclude = Object.hasOwn(options, 'exclude') ? simpleGlobs(options.exclude) : [];
+  if ((Object.hasOwn(options, includeKey) && (!include || (runner === 'jest' && !include.length))) || !exclude)
+    return null;
+  return { include, exclude };
+}
+/** Known test-runner selections for required checks, with opaque commands reported separately. */
+export async function testRuns(root, { entries, tests }) {
+  const required = entries.filter(e => e.required !== false),
+    specs = [],
+    opaque = [],
+    locations = [];
+  const exists = async (p, dir) => {
+    try {
+      const s = await stat(join(root, p));
+      return dir ? s.isDirectory() : s.isFile();
+    } catch {
+      return false;
+    }
+  };
+  const read = async p => {
+    try {
+      const s = await stat(join(root, p));
+      return s.isFile() && s.size <= MAX_BYTES ? await readFile(join(root, p), 'utf8') : null;
+    } catch {
+      return null;
+    }
+  };
+  const configText = async (cwd, names) => {
+    for (const n of names) {
+      const t = await read(shown(cwd, n));
+      if (t !== null) return { name: shown(cwd, n), text: t };
+    }
+    return null;
+  };
+  for (const entry of required) {
+    const id = entry.id ?? 'check',
+      add = (match, where) => {
+        specs.push(match);
+        if (where) locations.push(where + ' (required check `' + id + '`)');
+      },
+      unknown = why => opaque.push('`' + id + '`: ' + why);
+    // One shell command: a known test runner, a script file, an npm delegation (already resolved into entry.scripts) or unknown.
+    const segment = async (text, cwd) => {
+      let words;
+      try {
+        words = Array.isArray(text) ? text.map(String) : scriptTokens(text);
+      } catch {
+        return unknown('unreadable script');
+      }
+      while (
+        words.length &&
+        (/^[A-Za-z_]\w*=/.test(words[0]) ||
+          ['cross-env', 'npx', 'env'].includes(program(words[0])) ||
+          words[0] === 'exec')
+      )
+        words.shift();
+      if (!words.length) return;
+      const name = program(words[0]),
+        args = words.slice(1);
+      if (name === 'npm') {
+        if (npmWorkspaceArgs(args)) return unknown('npm workspace scripts select their own tests');
+        const sub = args.find(a => !a.startsWith('-'));
+        if (sub === 'exec' || sub === 'x')
+          return segment(
+            args.slice(args.indexOf(sub) + 1).filter(a => a !== '--'),
+            cwd,
+          );
+        return;
+      }
+      if (
+        [
+          'pnpm',
+          'yarn',
+          'bun',
+          'deno',
+          'make',
+          'just',
+          'playwright',
+          'cypress',
+          'dotnet',
+          'mvn',
+          'gradle',
+          'gradlew',
+          'tox',
+          'nox',
+          'rake',
+          'bundle',
+          'phpunit',
+          'turbo',
+          'nx',
+          'lerna',
+        ].includes(name)
+      )
+        return unknown(words.slice(0, 3).join(' ') + ' selects its own tests');
+      if (QUIET.has(name)) return;
+      if (name === 'node' || name === 'tsx' || name === 'ts-node') {
+        const positional = [];
+        let test = false;
+        for (let i = 0; i < args.length; i++) {
+          const a = args[i];
+          if (positional.length && !test) {
+            positional.push(a);
+            continue;
+          }
+          if (a === '--test') {
+            test = true;
+            continue;
+          }
+          if (/^(?:-e|--eval|-p|--print)$/.test(a)) return unknown('node evaluates inline code');
+          if (a.startsWith('-')) {
+            if (NODE_VALUES.has(a)) i++;
+            continue;
+          }
+          positional.push(a);
+        }
+        if (test) {
+          if (!positional.length)
+            return add(
+              t => under(cwd, t) && NOT_DEPS(t) && NODE_DEFAULT.test(t.slice(cwd ? cwd.length + 1 : 0)),
+              shown(cwd, NODE_SHOWN) + ' under node --test',
+            );
+          for (const pat of positional) {
+            const p = within(cwd, pat);
+            if (p === null) continue;
+            if (/[*?{]/.test(pat)) {
+              const r = globRegex(p);
+              add(t => r.test(t), p + ' (node --test)');
+            } else if (await exists(p, true))
+              add(
+                t => under(p, t) && NODE_DEFAULT.test(t.slice(p ? p.length + 1 : 0)),
+                shown(p, NODE_SHOWN) + ' under node --test',
+              );
+            else add(t => t === p, null);
+          }
+          return;
+        }
+        if (!positional.length) return unknown('node without a script');
+        // CHALKO's own rendered UI check (chalko:ui) and static security scan (chalko:security) run from the CHALKO checkout and execute no project tests.
+        if (
+          ownScript(positional[0], OWN_UI_CHECK) ||
+          (id === 'chalko:security' && ownScript(positional[0], OWN_CLI) && positional[1] === 'scan')
+        )
+          return;
+        if (absolute(positional[0])) return unknown('runs ' + positional[0] + ', outside the repository');
+        const file = within(cwd, positional[0]);
+        if (file === null || !(await exists(file, false))) return unknown('cannot find ' + positional[0]);
+        if (tests.includes(file)) return add(t => t === file, null);
+        return unknown(file + ' selects its own tests');
+      }
+      if (name === 'vitest' || name === 'jest') {
+        if (
+          args.some(a =>
+            /^(?:-h|-v|--help|--version|--list|--listTests|--showConfig|--clearCache|--init)(?:=|$)/.test(a),
+          )
+        )
+          return unknown(name + ' command does not establish test execution');
+        const sub = args.filter(a => !a.startsWith('-') && !(name === 'vitest' && ['run', 'watch', 'dev'].includes(a)));
+        if (
+          sub.length ||
+          args.some(a =>
+            /^(?:-c|--config|--root|-r|--dir|--project|--workspace|--rootDir|--roots|--testMatch|--testRegex|--selectProjects|--testPathPattern|--testPathPatterns|--testPathIgnorePatterns|--exclude|--include|--shard|--runTestsByPath|--findRelatedTests|--onlyChanged|-o|--changedSince)(?:=|$)/.test(
+              a,
+            ),
+          )
+        )
+          return unknown(name + ' with filters or another configuration');
+        const names =
+          name === 'vitest'
+            ? [
+                'vitest.config.ts',
+                'vitest.config.mts',
+                'vitest.config.cts',
+                'vitest.config.js',
+                'vitest.config.mjs',
+                'vitest.config.cjs',
+                'vite.config.ts',
+                'vite.config.mts',
+                'vite.config.cts',
+                'vite.config.js',
+                'vite.config.mjs',
+                'vite.config.cjs',
+              ]
+            : [
+                'jest.config.js',
+                'jest.config.ts',
+                'jest.config.mjs',
+                'jest.config.cjs',
+                'jest.config.cts',
+                'jest.config.json',
+              ];
+        if (
+          name === 'vitest' &&
+          (
+            await Promise.all(
+              ['ts', 'js', 'mts', 'cts', 'mjs', 'cjs'].map(ext => exists(shown(cwd, 'vitest.workspace.' + ext), false)),
+            )
+          ).some(Boolean)
+        )
+          return unknown('vitest workspace selects its own tests');
+        const candidates = await Promise.all(
+          names.map(file =>
+            lstat(join(root, shown(cwd, file)))
+              .then(info => ({ file, info }))
+              .catch(error => (error.code === 'ENOENT' ? null : { file, info: null })),
+          ),
+        );
+        const present = candidates.filter(Boolean);
+        if (present.some(item => !item.info?.isFile() || item.info.nlink !== 1))
+          return unknown(name + ' configuration is not an ordinary file');
+        if (present.length > 1) return unknown(name + ' has multiple runner configs');
+        const config = present.length
+          ? await configText(
+              cwd,
+              present.map(item => item.file),
+            )
+          : null;
+        if (present.length && !config) return unknown(name + ' configuration is unreadable');
+        const pkg = name === 'jest' ? await read(shown(cwd, 'package.json')) : null;
+        if (pkg && /"jest"\s*:/.test(pkg)) return unknown(name + ' patterns set in ' + shown(cwd, 'package.json'));
+        if (config) {
+          const selection = configSelection(name, config);
+          if (!selection) return unknown(name + ' patterns set in ' + config.name);
+          if (selection.include || selection.exclude.length) {
+            const inc = selection.include?.map(globRegex) ?? [name === 'vitest' ? VITEST_DEFAULT : JEST_DEFAULT],
+              exc = selection.exclude.map(globRegex),
+              rel = t => (cwd ? t.slice(cwd.length + 1) : t);
+            return add(
+              t =>
+                under(cwd, t) &&
+                NOT_DEPS(t) &&
+                !/(?:^|\/)\.[^/]/.test(rel(t)) &&
+                inc.some(r => r.test(rel(t))) &&
+                !exc.some(r => r.test(rel(t))),
+              shown(cwd, selection.include?.join(', ') || 'runner patterns') +
+                ' under ' +
+                name +
+                ' (' +
+                config.name +
+                ')',
+            );
+          }
+        }
+        const r = name === 'vitest' ? VITEST_DEFAULT : JEST_DEFAULT;
+        return add(
+          t => under(cwd, t) && NOT_DEPS(t) && r.test(t),
+          shown(
+            cwd,
+            name === 'vitest' ? '**/*.{test,spec}.{js,ts,jsx,tsx}' : '**/*.{test,spec}.{js,ts} or __tests__/**',
+          ) +
+            ' under ' +
+            name,
+        );
+      }
+      if (name === 'mocha') {
+        if (
+          (await configText(cwd, [
+            '.mocharc.js',
+            '.mocharc.cjs',
+            '.mocharc.json',
+            '.mocharc.jsonc',
+            '.mocharc.yml',
+            '.mocharc.yaml',
+          ])) ||
+          /"mocha"\s*:/.test((await read(shown(cwd, 'package.json'))) ?? '')
+        )
+          return unknown('mocha patterns set in its configuration');
+        const specs2 = [];
+        let recursive = false;
+        for (let i = 0; i < args.length; i++) {
+          const a = args[i];
+          if (a === '--recursive') {
+            recursive = true;
+            continue;
+          }
+          if (a === '--spec') {
+            specs2.push(args[++i]);
+            continue;
+          }
+          if (a.startsWith('--config')) return unknown('mocha with another configuration');
+          if (a.startsWith('-')) {
+            if (MOCHA_VALUES.has(a)) i++;
+            continue;
+          }
+          specs2.push(a);
+        }
+        if (!specs2.length) specs2.push('test');
+        for (const s of specs2.filter(Boolean)) {
+          const p = within(cwd, s);
+          if (p === null) continue;
+          if (/[*?{]/.test(s)) {
+            const r = globRegex(p);
+            add(t => r.test(t), p + ' (mocha)');
+          } else if ((await exists(p, true)) || s === 'test')
+            add(
+              t => under(p, t) && /\.[cm]?js$/.test(t) && (recursive || !t.slice(p.length + 1).includes('/')),
+              shown(p, recursive ? '**/*.js' : '*.js') + ' under mocha',
+            );
+          else add(t => t === p, null);
+        }
+        return;
+      }
+      const python = ['python', 'python3', 'py'].includes(name);
+      let pyModule = null,
+        pyModuleRest = [];
+      if (python) {
+        let idx = 0;
+        while (idx < args.length && /^-(?:3(?:\.\d+)?|2(?:\.\d+)?|[IBEsSOuvq]+)$/.test(args[idx])) idx++;
+        if (args[idx] === '-m' && args[idx + 1]) {
+          pyModule = args[idx + 1];
+          pyModuleRest = args.slice(idx + 2);
+        }
+      }
+      if (pyModule === 'unittest') {
+        const rest = pyModuleRest;
+        if (!rest.length || rest[0] === 'discover') {
+          let start = '.',
+            pattern = 'test*.py';
+          for (let i = 1; i < rest.length; i++) {
+            if (rest[i] === '-s' || rest[i] === '--start-directory') start = rest[++i];
+            else if (rest[i] === '-p' || rest[i] === '--pattern') pattern = rest[++i];
+            else if (rest[i] === '-t') i++;
+          }
+          const p = within(cwd, start ?? '.'),
+            r = globRegex(pattern ?? 'test*.py');
+          if (p === null) return;
+          return add(
+            t => under(p, t) && NOT_DEPS(t) && r.test(t.split('/').pop()),
+            shown(p, '**/' + pattern) + ' under unittest',
+          );
+        }
+        for (const m of rest.filter(a => !a.startsWith('-'))) {
+          const p = within(cwd, m.split('.').join('/'));
+          if (p !== null) add(t => t === p + '.py' || under(p, t), null);
+        }
+        return;
+      }
+      if (name === 'pytest' || name === 'py.test' || pyModule === 'pytest') {
+        const rest = python ? pyModuleRest : args,
+          paths = [];
+        for (let i = 0; i < rest.length; i++) {
+          const a = rest[i];
+          if (/^(?:-c|--rootdir|-o|--override-ini|--pyargs)(?:=|$)/.test(a))
+            return unknown('pytest with another configuration');
+          if (/^(?:--collect-only|--co|--help|-h|--version|-V|-k|-m|--ignore|--ignore-glob|--deselect)(?:=|$)/.test(a))
+            return unknown('pytest with filters or non-executing options');
+          if (a.startsWith('-')) {
+            if (PYTEST_VALUES.has(a)) i++;
+            continue;
+          }
+          paths.push(a.split('::')[0]);
+        }
+        const targets = (paths.length ? paths : ['.']).map(path => within(cwd, path));
+        if (targets.includes(null)) return unknown('pytest target outside the project');
+        const isDirectory = await Promise.all(targets.map(path => exists(path, true)));
+        const configDirs = new Set();
+        for (const start of [cwd, ...targets.map((path, index) => (isDirectory[index] ? path : parentDir(path)))]) {
+          for (let dir = start; !configDirs.has(dir); dir = parentDir(dir)) {
+            configDirs.add(dir);
+            if (!dir) break;
+          }
+        }
+        for (const dir of configDirs) {
+          for (const name of PYTEST_CONFIGS) {
+            const path = shown(dir, name);
+            try {
+              if (!(await lstat(join(root, path))).isFile())
+                return unknown('pytest configuration could not be inspected: ' + path);
+            } catch (error) {
+              if (error.code === 'ENOENT') continue;
+              return unknown('pytest configuration could not be inspected: ' + path);
+            }
+            const text = await read(path);
+            if (text === null || PYTEST_CONFIG_OPTIONS.test(text))
+              return unknown('pytest execution or selection depends on ' + path);
+          }
+        }
+        for (const [index, path] of targets.entries()) {
+          if (/\.py$/.test(path) && !isDirectory[index]) add(test => test === path, null);
+          else
+            add(
+              test => under(path, test) && NOT_DEPS(test) && PYTEST_DEFAULT.test(test),
+              shown(path, '**/test_*.py or **/*_test.py') + ' under pytest',
+            );
+        }
+        return;
+      }
+      if (python) {
+        const pos = args.filter(a => !a.startsWith('-'));
+        if (pyModule || args[0] === '-m' || args[0] === '-c' || !pos.length)
+          return unknown(words.slice(0, 3).join(' ') + ' runs a module or inline code');
+        const file = within(cwd, pos[0]);
+        if (file === null || !(await exists(file, false))) return unknown('cannot find ' + pos[0]);
+        return tests.includes(file) ? add(t => t === file, null) : unknown(file + ' selects its own tests');
+      }
+      if (name === 'go' && args[0] === 'test') {
+        const pkgs = [];
+        for (let i = 1; i < args.length; i++) {
+          const a = args[i];
+          if (/^(?:-run|-skip|-list|-c|-h|-help|--help)(?:=|$)/.test(a))
+            return unknown('go test with filters or compile-only options');
+          if (a.startsWith('-')) {
+            if (GO_VALUES.has(a)) i++;
+            continue;
+          }
+          pkgs.push(a);
+        }
+        for (const pk of pkgs.length ? pkgs : ['.']) {
+          if (!/^\.\.?(?:\/|$)/.test(pk)) return unknown('go test of ' + pk);
+          const recursive = pk.endsWith('/...') || pk === '...',
+            p = within(cwd, pk.replace(/\/?\.\.\.$/, '') || '.');
+          if (p === null) continue;
+          const nestedGoMods = new Set();
+          if (recursive) {
+            const subDirs = new Set();
+            for (const t of tests) {
+              if (!/_test\.go$/.test(t) || !under(p, t)) continue;
+              const rel = p ? t.slice(p.length + 1) : t;
+              const segs = rel.split('/').slice(0, -1);
+              for (let k = 1; k <= segs.length; k++) subDirs.add(shown(p, segs.slice(0, k).join('/')));
+            }
+            for (const dir of subDirs) if (await exists(shown(dir, 'go.mod'), false)) nestedGoMods.add(dir);
+          }
+          add(
+            t => {
+              if (!/_test\.go$/.test(t)) return false;
+              if (!recursive) return (posix.dirname(t) === '.' ? '' : posix.dirname(t)) === p;
+              if (!under(p, t)) return false;
+              const rel = p ? t.slice(p.length + 1) : t;
+              const segs = rel.split('/').slice(0, -1);
+              if (segs.some(s => /^[._]/.test(s) || s === 'testdata' || s === 'vendor')) return false;
+              for (let k = 1; k <= segs.length; k++)
+                if (nestedGoMods.has(shown(p, segs.slice(0, k).join('/')))) return false;
+              return true;
+            },
+            shown(p, recursive ? '**/*_test.go' : '*_test.go') + ' under go test',
+          );
+        }
+        return;
+      }
+      if (name === 'cargo' && ['test', 'nextest'].includes(args[0])) {
+        const nextest = args[0] === 'nextest';
+        if (nextest && args[1] !== 'run') return unknown('cargo nextest without run subcommand');
+        const rest = nextest ? args.slice(2) : args.slice(1);
+        const SAFE_CARGO = new Set([
+          '--offline',
+          '--locked',
+          '--frozen',
+          '--workspace',
+          '--all',
+          '--all-targets',
+          '--all-features',
+          '--no-default-features',
+          '--release',
+          '--verbose',
+          '-v',
+          '-vv',
+          '--quiet',
+          '-q',
+          '--no-fail-fast',
+        ]);
+        for (let i = 0; i < rest.length; i++) {
+          const a = rest[i];
+          if (SAFE_CARGO.has(a)) continue;
+          if (/^(?:--color|--jobs)(?:=|$)|^-j$/.test(a)) {
+            if (!a.includes('=')) i++;
+            continue;
+          }
+          return unknown('cargo ' + args[0] + ' with filters or partial-target flags');
+        }
+        const cargoText = await read(shown(cwd, 'Cargo.toml'));
+        const subDirs = new Set();
+        for (const t of tests) {
+          if (!/\.rs$/.test(t) || !under(cwd, t)) continue;
+          const rel = cwd ? t.slice(cwd.length + 1) : t;
+          const segs = rel.split('/').slice(0, -1);
+          for (let k = 1; k <= segs.length; k++) subDirs.add(segs.slice(0, k).join('/'));
+        }
+        const childCrateRels = [];
+        for (const relDir of subDirs)
+          if (await exists(shown(cwd, relDir + '/Cargo.toml'), false)) childCrateRels.push(relDir);
+        const packages = cargoText
+          ? cargoTestPackages(cargoText, childCrateRels, {
+              all: rest.includes('--workspace') || rest.includes('--all'),
+            })
+          : null;
+        if (!packages?.length) return unknown('cargo package selection could not be established');
+        const covered = new Set(packages),
+          crates = new Set(childCrateRels);
+        return add(
+          t => {
+            if (!under(cwd, t) || !NOT_DEPS(t) || !/\.rs$/.test(t)) return false;
+            const rel = cwd ? t.slice(cwd.length + 1) : t;
+            for (let dir = posix.dirname(rel); dir !== '.'; dir = posix.dirname(dir))
+              if (crates.has(dir)) return covered.has(dir);
+            return covered.has('.');
+          },
+          shown(cwd, 'tests/*.rs or #[cfg(test)] modules') + ' under cargo test',
+        );
+      }
+      if (['bash', 'sh', 'zsh', 'pwsh', 'powershell'].includes(name)) {
+        const pos = args.filter(a => !a.startsWith('-'));
+        if (args.some(a => /^-(?:c|Command)$/i.test(a)) || !pos.length) return unknown(name + ' with inline commands');
+        const file = within(cwd, pos[0]);
+        if (file === null || !(await exists(file, false))) return unknown('cannot find ' + pos[0]);
+        return tests.includes(file) ? add(t => t === file, null) : unknown(file + ' selects its own tests');
+      }
+      const local = within(cwd, words[0]);
+      if (local !== null && /^\.\.?\//.test(words[0].replaceAll('\\', '/')) && (await exists(local, false)))
+        return unknown(local + ' selects its own tests');
+      return unknown('cannot read what ' + words.slice(0, 2).join(' ') + ' runs');
+    };
+    const cwd = entry.cwd ?? '';
+    const scripts = (entry.scripts ?? []).map(segments);
+    if (scripts.includes(null)) {
+      unknown('shell control flow or working-directory changes');
+      continue;
+    }
+    await segment(entry.command ?? [], cwd);
+    for (const commands of scripts) for (const command of commands) await segment(command, cwd);
+  }
+  // CHALKO itself runs every checks/added/<name>.test.mjs as its own required regression check (harness.mjs), so such a test always runs
+  // and the folder is always a place the agent may add one without editing a protected file.
+  specs.push(t => ADDED_REGRESSION.test(t));
+  locations.push(
+    'checks/added/<name>.test.mjs (CHALKO runs each file there as its own required check. ' +
+      ISOLATED_REGRESSION_LIMITS +
+      ')',
+  );
+  const run = new Set(tests.filter(t => specs.some(m => m(t))));
+  return {
+    run,
+    opaque: [...new Set(opaque)].slice(0, 6),
+    locations: [...new Set(locations)].slice(0, 6),
+    checks: required.map(e => e.id),
+  };
+}
+// Relative Python imports bind to the test's package, never to a matching filename in another package.
+export function pythonModules(text, path) {
+  const absolute = new Set(),
+    relative = new Set(),
+    directory = path.split('/').slice(0, -1);
+  for (const [, from, names] of text.matchAll(/^[ \t]*from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+\(?([^)\n]+)/gm)) {
+    const levels = /^\.+/.exec(from)?.[0].length ?? 0;
+    if (levels > directory.length) continue;
+    const module = from.slice(levels),
+      scope = levels ? relative : absolute;
+    const parent = levels ? directory.slice(0, directory.length - levels + 1) : [];
+    const base = [...parent, module].filter(Boolean).join('.');
+    if (module) scope.add(base);
+    for (const item of names.split(',')) {
+      const name = item.trim().split(/\s+/)[0];
+      if (/^\w+$/.test(name)) scope.add(base ? base + '.' + name : name);
+    }
+  }
+  for (const [, names] of text.matchAll(/^[ \t]*import[ \t]+([\w., \t]+)$/gm))
+    for (const item of names.split(',')) {
+      const name = item.trim().split(/\s+/)[0];
+      if (/^[\w.]+$/.test(name)) absolute.add(name);
+    }
+  return { absolute, relative };
+}

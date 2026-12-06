@@ -1,0 +1,23 @@
+node_modules/
+dist/
+.harness/
+.env
+.env.*
+*.log
+artifacts/
+.chalko/
+# Legacy VYRUN state directory; may still exist in upgraded repositories
+.vyrun/
+.codex/config.toml
+/.claude/worktrees/
+/.claude/projects/
+/.claude/settings.local.json
+/.codex/auth.json
+/.codex/sessions/
+/.codex/worktrees/
+/.gemini/oauth_creds.json
+
+# Local archives kept next to or inside the project folder
+/CHALKO-archive-*/
+__pycache__/
+*.pyc
