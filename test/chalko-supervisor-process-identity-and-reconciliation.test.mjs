@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, access } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
@@ -103,7 +104,21 @@ async function spawnDeadPid() {
   return child.pid;
 }
 
-function makeIdentity(pid, { platform = process.platform, startTime = '1000', bootId } = {}) {
+// On Linux the observer records the boot id, so a synthetic identity of this host carries the real one.
+const hostBootId =
+  process.platform === 'linux'
+    ? (() => {
+        try {
+          return readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+        } catch {
+          return undefined;
+        }
+      })()
+    : undefined;
+function makeIdentity(
+  pid,
+  { platform = process.platform, startTime = '1000', bootId = platform === 'linux' ? hostBootId : undefined } = {},
+) {
   return {
     schema: PROCESS_IDENTITY_SCHEMA,
     platform,
@@ -281,7 +296,7 @@ test('verifyProcessOwnership handles all ownership states and edge cases accurat
       probe: async () => ({
         exists: true,
         state: 'identified',
-        identity: makeIdentity(5555, { platform: 'linux', startTime: '100' }),
+        identity: makeIdentity(5555, { platform: 'linux', startTime: '100', bootId: null }),
       }),
     },
   );

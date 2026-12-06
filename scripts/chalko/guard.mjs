@@ -147,6 +147,9 @@ function broadTarget(target, { cwd, root }) {
   if (/^(?:~|\$\{?HOME\b|\$env:|%[A-Za-z_]+%)/i.test(t)) return true;
   // Other variables cannot be evaluated here; they are not denied.
   if (t.startsWith('$')) return false;
+  // A drive-letter or UNC path names another volume or host, not a project folder. Off Windows it would resolve as a
+  // relative name, so it is denied by shape on every platform (PowerShell runs on Linux and macOS too).
+  if (process.platform !== 'win32' && /^(?:[A-Za-z]:(?:[\\/]|$)|\\\\)/.test(t)) return true;
   let path = t.replaceAll('\\', '/');
   if (process.platform === 'win32') path = path.replace(/^\/([A-Za-z])(?=\/|$)/, '$1:');
   const glob = path.search(/[*?[]/);

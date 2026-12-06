@@ -84,25 +84,15 @@ for (const signal of ['SIGINT', 'SIGTERM'])
       assert.equal(typeof record.executionId, 'string', 'The record names the execution it interrupted');
       assert.ok(Number.isFinite(Date.parse(record.stopRequestedAt)), 'Stop request time is recorded');
       assert.ok(Array.isArray(record.processes) && record.processes.length >= 1);
-      if (process.platform === 'win32') {
-        assert.ok(
-          Number.isFinite(Date.parse(record.terminationConfirmedAt)),
-          'Confirmed termination is recorded separately: ' + JSON.stringify(record),
-        );
-        assert.ok(Date.parse(record.terminationConfirmedAt) >= Date.parse(record.stopRequestedAt));
-        assert.deepEqual(record.terminationUnconfirmed, []);
-        assert.ok(record.processes.every(p => p.confirmed === true));
-      } else {
-        // The guardian's target is a separate process group, whose cleanup has no
-        // independent receipt yet. Still verify below that this actual check stopped.
-        assert.equal(record.termination, 'unconfirmed');
-        assert.equal(record.terminationConfirmedAt, null);
-        assert.deepEqual(
-          record.terminationUnconfirmed,
-          record.processes.map(p => p.pid),
-        );
-        assert.ok(record.processes.every(p => p.confirmed === false && p.reason === 'guardian_cleanup_unverified'));
-      }
+      // Windows confirms through the closed Job Object, POSIX through the guardian's receipt of its
+      // target process group, which must have no member left.
+      assert.ok(
+        Number.isFinite(Date.parse(record.terminationConfirmedAt)),
+        'Confirmed termination is recorded separately: ' + JSON.stringify(record),
+      );
+      assert.ok(Date.parse(record.terminationConfirmedAt) >= Date.parse(record.stopRequestedAt));
+      assert.deepEqual(record.terminationUnconfirmed, []);
+      assert.ok(record.processes.every(p => p.confirmed === true));
       assert.equal(record.repeatedSignals, 1, 'A second signal during the handler is recorded, not lost');
       assert.match(outcome.stderr, /already stopping/i);
       assert.equal(state.status, 'paused');

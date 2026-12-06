@@ -4,20 +4,58 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { fileURLToPath } from 'node:url';
 import { windowsJobLauncher } from './windows-job.mjs';
 import { resolveHostProgram } from './host-program.mjs';
-import { existsSync } from 'node:fs';
+import { existsSync, constants as fsConstants } from 'node:fs';
+import { open, unlink } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import { dirname, join, delimiter, isAbsolute } from 'node:path';
 const activeProcesses = new Set();
 const stopping = new WeakMap();
 const containedProcesses = new WeakSet();
 const posixGuardians = new WeakSet();
 const posixGuardian = fileURLToPath(new URL('./posix-guardian.mjs', import.meta.url));
+const RECEIPT = '--receipt=';
+// Each guarded launch gets a fresh, unguessable receipt path; the guardian creates it exclusively.
 const guardedCommand = (argv, deadline) => [
   process.execPath,
   posixGuardian,
   String(process.pid),
   String(Math.floor(deadline)),
+  RECEIPT + join(tmpdir(), 'chalko-guardian-' + randomBytes(16).toString('hex') + '.pgid'),
   ...argv,
 ];
+// child -> receipt path, then -> Promise<target process-group id | null> once read.
+const guardianReceipts = new WeakMap(),
+  guardianTargets = new WeakMap();
+/** The guardian's target process-group id, read once from its receipt (then removed), or null. */
+function guardianTarget(child) {
+  if (guardianTargets.has(child)) return guardianTargets.get(child);
+  const file = guardianReceipts.get(child);
+  const work = file
+    ? (async () => {
+        let text = null,
+          handle = null;
+        try {
+          // Trust only a regular file that this user owns, opened without following a link: a file planted
+          // by another local user under the same name must not stand in for the guardian's receipt.
+          handle = await open(file, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+          const info = await handle.stat();
+          if (info.isFile() && info.nlink === 1 && info.uid === process.getuid?.() && info.size <= 32)
+            text = await handle.readFile('utf8');
+        } catch {
+        } finally {
+          await handle?.close().catch(() => {});
+        }
+        try {
+          await unlink(file);
+        } catch {}
+        const pgid = Number(text);
+        return Number.isSafeInteger(pgid) && pgid > 1 && String(pgid) === String(text).trim() ? pgid : null;
+      })()
+    : Promise.resolve(null);
+  guardianTargets.set(child, work);
+  return work;
+}
 const interruption = new AsyncLocalStorage();
 export async function withProcessSignal(signal, operation, { onStopRequested, onStop } = {}) {
   if (!signal) return operation();
@@ -96,8 +134,14 @@ export function lateProcessTerminations() {
 }
 
 export function registerManagedProcess(child, launch) {
-  if (process.platform !== 'win32' && launch[0] === process.execPath && launch[1] === posixGuardian)
+  if (process.platform !== 'win32' && launch[0] === process.execPath && launch[1] === posixGuardian) {
     posixGuardians.add(child);
+    if (typeof launch[4] === 'string' && launch[4].startsWith(RECEIPT)) {
+      guardianReceipts.set(child, launch[4].slice(RECEIPT.length));
+      // Read (and remove) the receipt once the guardian is gone, whether or not it was stopped.
+      child.once?.('close', () => void guardianTarget(child));
+    }
+  }
   return registerProcess(child, { contained: process.platform === 'win32' });
 }
 
@@ -172,10 +216,10 @@ function rememberGroupLeader(child) {
  * - scope 'job' (Windows contained): the launcher exited, which closed the only
  *   handle of its kill-on-close Job Object; the kernel terminates every member,
  *   including orphaned descendants and nested jobs.
- * - scope 'guardian' (POSIX contained): the guardian exited, but that alone
- *   cannot prove cleanup of its separate target group (SIGKILL or a crash can
- *   bypass its handlers). Until the protocol carries target-group proof, its
- *   termination remains unconfirmed, including otherwise clean exits.
+ * - scope 'guardian' (POSIX contained): the guardian exited and the target group
+ *   named in its receipt has no member left. The guardian's exit alone cannot
+ *   prove that (SIGKILL or a crash can bypass its handlers), so without a
+ *   readable receipt the termination stays unconfirmed, even for clean exits.
  * - scope 'process-group' (POSIX, group leader): the direct child exited and no
  *   process group with its PID remains.
  * Confirmation never covers descendants that left the boundary on purpose: on
@@ -304,7 +348,14 @@ async function confirmTermination(child, scope = terminationScope(child), reques
   await request;
   if (!(await waitForExit(child, deadline))) return { ...outcome, reason: 'exit_not_observed' };
   if (scope === 'process-tree' || scope === 'process') return { ...outcome, reason: 'descendants_unverified' };
-  if (scope === 'guardian') return { ...outcome, reason: 'guardian_cleanup_unverified' };
+  if (scope === 'guardian') {
+    // The guardian exited; its receipt names the separately grouped target. The group id is
+    // probed only after the guardian is gone, and any remaining member keeps it unconfirmed.
+    const pgid = await guardianTarget(child);
+    if (!pgid) return { ...outcome, reason: 'guardian_cleanup_unverified' };
+    if (!(await processGroupGone(pgid, deadline))) return { ...outcome, reason: 'process_group_present' };
+    return { ...outcome, confirmed: true };
+  }
   if (scope === 'process-group' && !(await processGroupGone(pid, deadline)))
     return { ...outcome, reason: 'process_group_present' };
   return { ...outcome, confirmed: true };

@@ -16,6 +16,8 @@
 - **Missing project folders are refused.** Every command that takes a project folder now stops with `Folder not found` or `Not a folder` and exit 1. Previously `audit` and `fix` created a mistyped folder and saved a task in it, and other commands printed a raw `ENOENT` error or reported on the missing folder.
 - **`install-hooks --uninstall`** deletes a hook file that held only CHALKO entries instead of leaving `{}` behind.
 - **CI** also runs on macOS.
+- **Linux and macOS process cleanup is now confirmed.** The POSIX guardian records its target's process group in a receipt, and CHALKO confirms termination once that group is empty. Before, every stopped check on Linux and macOS stayed `guardian_cleanup_unverified`, so an interrupted task needed `resume --reconcile` and a quota stop could not wait for the reset.
+- **Linux fixes found by the first Linux run:** a recursive delete of a drive-letter or UNC path is denied on every platform, and interruption records list process ids in one shape.
 - **Development skills** for agents working on this repository are now original Chalko skills (`chalko-command-design`, `chalko-browser-qa`, `chalko-security-review`); the earlier third-party skill copies were removed.
 - **README** lists every check Chalko can run, the supported agents and platforms, the clone address, and states that Chalko is independent of the companies whose tools it supports.
 - **Project files for public use:** contributing guide, security policy, code of conduct, pull request and feature request templates, and a rewritten README.

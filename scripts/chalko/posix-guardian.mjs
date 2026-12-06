@@ -1,10 +1,15 @@
 import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { constants } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // The owner and guardian are direct parent and child. The kernel reparents
 // the guardian even when the owner's event loop cannot run a signal handler.
+// argv: OWNER_PID DEADLINE_MS [--receipt=FILE] COMMAND [ARGS...]. With a receipt the
+// guardian records its target's process-group id there, so the owner can confirm that
+// the whole group is gone after the guardian exits.
+const RECEIPT = '--receipt=';
 export function runGuardian(
   argv = process.argv.slice(2),
   {
@@ -20,7 +25,9 @@ export function runGuardian(
     },
   } = {},
 ) {
-  const [ownerArg, deadlineArg, command, ...args] = argv;
+  const [ownerArg, deadlineArg, ...rest] = argv;
+  const receipt = rest[0]?.startsWith(RECEIPT) ? rest.shift().slice(RECEIPT.length) : null;
+  const [command, ...args] = rest;
   const owner = Number(ownerArg),
     deadline = Number(deadlineArg);
   if (
@@ -28,7 +35,8 @@ export function runGuardian(
     !Number.isSafeInteger(owner) ||
     owner < 1 ||
     !Number.isSafeInteger(deadline) ||
-    !command
+    !command ||
+    receipt === ''
   ) {
     stderr.write('CHALKO POSIX process containment unavailable.\n');
     setExitCode(125);
@@ -43,7 +51,21 @@ export function runGuardian(
     setExitCode(124);
     return null;
   }
-  return supervise({ owner, deadline, command, args, getPpid, now, spawnProcess, kill, stderr, signals, setExitCode });
+  return supervise({
+    owner,
+    deadline,
+    command,
+    args,
+    receipt,
+    getPpid,
+    now,
+    spawnProcess,
+    kill,
+    stderr,
+    signals,
+    setExitCode,
+    writeReceipt,
+  });
 }
 
 export function supervise({
@@ -51,6 +73,8 @@ export function supervise({
   deadline,
   command,
   args = [],
+  receipt = null,
+  writeReceipt: recordTarget = writeReceipt,
   getPpid = () => process.ppid,
   now = Date.now,
   spawnProcess = spawn,
@@ -112,6 +136,9 @@ export function supervise({
     finish(125);
     return null;
   }
+  // The target leads its own group (detached), so its pid is the group id. A failed write leaves the
+  // owner without proof, which it reports as unconfirmed cleanup rather than guessing.
+  if (receipt && Number.isInteger(child.pid) && child.pid > 0) recordTarget(receipt, child.pid);
   signals.on?.('SIGTERM', graceful);
   signals.on?.('SIGINT', onInterrupt);
   watch = setInterval(() => {
@@ -132,6 +159,13 @@ export function supervise({
     finish(code ?? 128 + (constants.signals[signal] ?? 1));
   });
   return { child, finish };
+}
+
+/** Create the receipt exclusively (never follow or replace an existing file) and owner-only. */
+export function writeReceipt(file, pgid) {
+  try {
+    writeFileSync(file, String(pgid), { flag: 'wx', mode: 0o600 });
+  } catch {}
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

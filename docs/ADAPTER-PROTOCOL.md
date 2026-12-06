@@ -8,7 +8,7 @@ The runner launches a configured argv array with `shell:false`, sends one JSON o
 
 The runner sets up an owned process tree before the adapter's `timeoutMs` budget starts. Windows uses a Job Object launcher, which requires the .NET Framework C# compiler. POSIX uses a guardian for the adapter's process group. A descendant that starts its own session is outside that group.
 
-On timeout or output overflow, the runner stops the managed tree and waits for a bounded termination result. It saves that result as `processTermination`. If cleanup cannot be confirmed, it adds `(process tree termination unconfirmed: <reason>)` to the error reason. A POSIX guardian stop leaves group cleanup unconfirmed. An interrupted repair stays `uncertain` and requires reconciliation before it can run again.
+On timeout or output overflow, the runner stops the managed tree and waits for a bounded termination result. It saves that result as `processTermination`. If cleanup cannot be confirmed, it adds `(process tree termination unconfirmed: <reason>)` to the error reason. A POSIX guardian stop is confirmed only when the target process group named in the guardian's receipt has no member left. An interrupted repair stays `uncertain` and requires reconciliation before it can run again.
 
 Exit code 124 identifies a launcher timeout at the deadline. Exit code 125 identifies a containment launcher failure only when stdout is empty and stderr consists of the launcher's diagnostic. Public reports omit provider stderr.
 

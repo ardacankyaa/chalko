@@ -56,25 +56,18 @@ test(
     assert.ok(record, 'The gate discarded its scoped termination evidence');
     assert.ok(Number.isFinite(Date.parse(record.stopRequestedAt)));
     assert.ok(record.processes.length >= 1, JSON.stringify(record));
-    if (process.platform === 'win32') {
-      assert.ok(Number.isFinite(Date.parse(record.terminationConfirmedAt)), JSON.stringify(record));
-      assert.ok(Date.parse(record.terminationConfirmedAt) >= Date.parse(record.stopRequestedAt));
-      assert.ok(
-        record.processes.every(p => p.confirmed === true),
-        JSON.stringify(record),
-      );
-      assert.deepEqual(record.terminationUnconfirmed, []);
-    } else {
-      assert.equal(record.terminationConfirmedAt, null, 'A guardian exit alone does not establish descendant cleanup');
-      assert.ok(record.terminationUnconfirmed.length >= 1, JSON.stringify(record));
-    }
+    // Windows confirms through the closed Job Object; POSIX through the guardian's receipt of its target group.
+    assert.ok(Number.isFinite(Date.parse(record.terminationConfirmedAt)), JSON.stringify(record));
+    assert.ok(Date.parse(record.terminationConfirmedAt) >= Date.parse(record.stopRequestedAt));
+    assert.ok(
+      record.processes.every(p => p.confirmed === true),
+      JSON.stringify(record),
+    );
+    assert.deepEqual(record.terminationUnconfirmed, []);
     const gate = JSON.parse(await readFile(join(root, '.chalko/gate.json'), 'utf8'));
     assert.equal(gate.interruption.stopRequestedAt, record.stopRequestedAt);
     assert.equal(gate.suspended, true);
-    assert.match(
-      await readFile(join(root, '.chalko/gate-report.md'), 'utf8'),
-      process.platform === 'win32' ? /Termination confirmed/ : /Termination unconfirmed/,
-    );
+    assert.match(await readFile(join(root, '.chalko/gate-report.md'), 'utf8'), /Termination confirmed/);
     const entries = (await readFile(join(root, '.chalko/gate.log'), 'utf8')).trim().split('\n').map(JSON.parse);
     assert.equal(entries.at(-1).interruption.stopRequestedAt, record.stopRequestedAt);
     await assert.rejects(readFile(join(root, '.chalko/task.json.lock')), { code: 'ENOENT' });
@@ -116,7 +109,7 @@ test(
     );
     assert.equal(result.status, 'failed');
     assert.ok(stopped && stopped.processes.length === 1, 'No scoped termination outcome was supplied');
-    assert.equal(stopped.processes[0].confirmed, process.platform === 'win32', JSON.stringify(stopped));
+    assert.equal(stopped.processes[0].confirmed, true, JSON.stringify(stopped));
     assert.ok(Number.isFinite(Date.parse(stopped.stopRequestedAt)));
     assert.equal(
       (await runCommand({ command: ['node', '-e', '0'], cwd: root, timeoutMs: 10000 })).status,

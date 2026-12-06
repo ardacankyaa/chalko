@@ -23,7 +23,8 @@ async function live(pid) {
     try {
       return (await readFile('/proc/' + pid + '/stat', 'utf8')).split(') ').at(-1)[0] !== 'Z';
     } catch (error) {
-      if (error.code === 'ENOENT') return false;
+      // The process may exit between the probe and the read.
+      if (error.code === 'ENOENT' || error.code === 'ESRCH') return false;
       throw error;
     }
   }

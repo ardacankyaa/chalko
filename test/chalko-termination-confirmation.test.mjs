@@ -66,12 +66,8 @@ test(
     for (const entry of results) {
       assert.ok(Number.isSafeInteger(entry.pid) && entry.pid > 0);
       assert.equal(typeof entry.scope, 'string');
-      if (process.platform === 'win32') assert.equal(entry.confirmed, true, JSON.stringify(entry));
-      else {
-        assert.equal(entry.confirmed, false);
-        assert.equal(entry.scope, 'guardian');
-        assert.equal(entry.reason, 'guardian_cleanup_unverified');
-      }
+      assert.equal(entry.confirmed, true, JSON.stringify(entry));
+      assert.equal(entry.scope, process.platform === 'win32' ? 'job' : 'guardian');
     }
     // Windows: a job member is gone once the launcher's job closed. POSIX: a SIGKILLed
     // descendant may remain a zombie until init reaps it, outside CHALKO's control.
@@ -86,10 +82,9 @@ test(
     assert.equal(result.status, 'failed');
     assert.equal(
       result.termination?.confirmed,
-      process.platform === 'win32',
+      true,
       'A stopped command result must carry an honest termination outcome',
     );
-    if (process.platform !== 'win32') assert.equal(result.termination.reason, 'guardian_cleanup_unverified');
   },
 );
 

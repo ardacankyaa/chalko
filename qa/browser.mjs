@@ -441,6 +441,8 @@ try {
     assert.match(await oldPage.title(), /^CHALKO/);
     assert.equal(await oldPage.locator('#repo').inputValue(), 'example/previous-repo');
     await oldPage.locator('[data-page=skills]').click();
+    // The page switches on the asynchronous hashchange event, so wait for it before reading the breadcrumb.
+    await oldPage.locator('#page-skills h1').waitFor({ state: 'visible' });
     assert.equal(
       await oldPage.locator('#breadcrumb').textContent(),
       'Dışa aktarma',

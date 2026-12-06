@@ -55,16 +55,20 @@ const userCodex = { hooks: { Stop: [{ hooks: [{ type: 'command', command: './not
 const userAntigravity = { 'team-lint': { Stop: [{ type: 'command', command: 'npm run lint', timeout: 60 }] } };
 
 test('hook commands quote paths, bake the root and gate flags, and refuse shell-expanded characters', () => {
-  const command = gateHookCommand({
-    harness: 'codex',
-    root: 'C:\\My Projects\\app',
-    cli: 'C:\\tools\\chalko\\scripts\\chalko.mjs',
-    node: '/pinned/node',
-    options: { adapter: 'codex', trustChecks: true, maxRounds: 2, maxMinutes: 5, model: 'gpt-5.5', effort: 'low' },
-  });
+  // Absolute paths follow the host platform: Windows paths are normalized to forward slashes, POSIX paths are kept.
+  const windows = process.platform === 'win32',
+    command = gateHookCommand({
+      harness: 'codex',
+      root: windows ? 'C:\\My Projects\\app' : '/My Projects/app',
+      cli: windows ? 'C:\\tools\\chalko\\scripts\\chalko.mjs' : '/tools/chalko/scripts/chalko.mjs',
+      node: '/pinned/node',
+      options: { adapter: 'codex', trustChecks: true, maxRounds: 2, maxMinutes: 5, model: 'gpt-5.5', effort: 'low' },
+    });
   assert.equal(
     command,
-    '/pinned/node C:/tools/chalko/scripts/chalko.mjs gate --harness codex --root "C:/My Projects/app" --agent codex --trust-checks --max-rounds 2 --max-minutes 5 --model gpt-5.5 --effort low',
+    windows
+      ? '/pinned/node C:/tools/chalko/scripts/chalko.mjs gate --harness codex --root "C:/My Projects/app" --agent codex --trust-checks --max-rounds 2 --max-minutes 5 --model gpt-5.5 --effort low'
+      : '/pinned/node /tools/chalko/scripts/chalko.mjs gate --harness codex --root "/My Projects/app" --agent codex --trust-checks --max-rounds 2 --max-minutes 5 --model gpt-5.5 --effort low',
   );
   assert.match(
     gateHookCommand({

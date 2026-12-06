@@ -136,7 +136,11 @@ export function rememberProcessTermination(state, result, detail) {
     termination: 'unconfirmed',
     terminationConfirmedAt: null,
     processes,
-    terminationUnconfirmed: [...new Set(legacyPids), ...processes.filter(p => p?.confirmed !== true)],
+    // Pids, the same shape the CLI signal record uses, so merged records stay uniform.
+    terminationUnconfirmed: [
+      ...new Set(legacyPids),
+      ...processes.filter(p => p?.confirmed !== true).map(p => p?.pid ?? null),
+    ],
   };
   state.stopDetail = { kind: 'process_termination_unconfirmed', reason: 'Process termination remains unconfirmed', at };
   recordInterruptedRepair(state);
