@@ -9,6 +9,8 @@
 [![Release](https://img.shields.io/github/v/release/ardacankyaa/chalko)](https://github.com/ardacankyaa/chalko/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
+**English** · [Türkçe](https://github.com/ardacankyaa/chalko/blob/main/README.tr.md)
+
 **The completion gate for coding agents.**
 
 > Know what’s ready to ship.

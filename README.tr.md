@@ -1,0 +1,80 @@
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand-wordmark-dark.svg">
+    <img src="docs/brand-wordmark.svg" width="236" height="48" alt="CHALKO">
+  </picture>
+</h1>
+
+[English](README.md) · **Türkçe**
+
+**Kodlama ajanları için tamamlama kapısı.**
+
+> Neyin yayına hazır olduğunu bil.
+
+Bir kodlama ajanı işi bitirip durmak istediğinde Chalko devreye girer: projenin izin verilen kontrollerini çalıştırır, sayfaları gerçek Chrome'da ölçer ve tanımlı kanıtları inceler. Bulduğu düzeltilebilir hataları, belirlenen tur ve bütçe sınırları içinde **aynı ajan oturumuna** geri gönderir. Rapor, **Verified** (doğrulandı) sonucunun hangi kanıta dayandığını ve kapsamın sınırlarını açıkça yazar.
+
+- **Zaten kullandığın ajanın içinde çalışır.** Claude Code, Codex ve Antigravity, Chalko'yu Stop hook'u üzerinden çağırır. Yeni bir sohbet penceresi ya da sunucu yoktur.
+- **Yerelde çalışır, veri toplamaz.** Her şey kendi bilgisayarında olur.
+- **Önce kesin kontroller.** Standart kurulum yalnızca izin verdiğin kontrolleri çalıştırır; model ile kaynak ve görsel inceleme isteğe bağlıdır.
+- **Kanıt ve sınırlar.** Neyin geçtiği, neyin açık kaldığı ve neyin doğrulanamadığı kaydedilir.
+
+## Neleri kontrol eder
+
+| Alan                 | Ne olur                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Proje kontrolleri    | Test ve derleme betikleri bulunur ve `--trust-checks` ile izin verdiğinde çalışır. Hata, komut ve günlük özetiyle geri gider.   |
+| Görünen arayüz       | Sayfalar masaüstü ve mobil boyutta açılır; kontrast (WCAG AA), dokunma alanı, taşma, üst üste binme, odak ve alt metin ölçülür. |
+| Bildirilen içerik    | Rapor toplamları veri kaynağıyla karşılaştırılır; slaytlarda kesilen metin ve 14 px altı yazı aranır.                           |
+| Tarayıcı senaryoları | `*.journey.json` dosyalarındaki tıklama, yazma ve beklenen metin adımları çalıştırılır.                                         |
+| Güvenlik taraması    | Gizli bilgi, ajan tedarik zinciri riski, veri sızıntısı ve bağımlılık sorunları için çevrimdışı tarama.                         |
+| Veri kalitesi        | Eğitim veya rapor verisinde üretilmiş işaretler, çöp satırlar, tekrarlar ve çelişen etiketler aranır.                           |
+| Kaynak ve görsel     | İsteğe bağlı: ayrı bir inceleme modeli değişen kodu ve ekran görüntülerini `DESIGN.md` veya `BRIEF.md`'ye göre değerlendirir.   |
+
+## Kurulum
+
+Node.js 22 veya üstü ve Git gerekir. Arayüz kontrolleri için Google Chrome da gerekir.
+
+```sh
+npm install -g https://github.com/ardacankyaa/chalko/releases/download/v1.0.0/chalko-1.0.0.tgz
+chalko --version
+```
+
+Chalko npm kayıt sisteminde yayınlanmadı: `npm install -g chalko` komutunu çalıştırma, oradaki aynı adlı paket bu proje değildir.
+
+## Hızlı başlangıç
+
+Ajanın üzerinde çalışacağı projenin klasöründe:
+
+```sh
+chalko preflight . --entry gate --agent claude --checks-only
+chalko install-hooks . --harness claude --trust-checks --dry-run
+chalko install-hooks . --harness claude --trust-checks
+```
+
+`claude`, `codex`, `antigravity` veya `all` seçebilirsin. Sonra ajanla her zamanki gibi çalış; ajan bitirmek istediğinde kapı çalışır ve ya durmasına izin verir ya da açık kalanları geri gönderir. Sonucu görmek için:
+
+```sh
+chalko status .
+chalko status . --json
+```
+
+| Çıkış kodu | Sonuç        | Anlamı                                                     |
+| ---------- | ------------ | ---------------------------------------------------------- |
+| 0          | Verified     | Gerekli kontrollerin ve incelemelerin güncel kanıtı geçti. |
+| 2          | Needs review | Kontrol, inceleme ya da insan kararı açık.                 |
+| 3          | Blocked      | Önce çözülmesi gereken bir engel var.                      |
+| 1          | Hata         | Geçersiz komut, klasör veya yapılandırma.                  |
+
+## Ölçülen sonuçlar
+
+Aynı görev, aynı model ve aynı sınırlarla bir kez yalnız ajan (A), bir kez Chalko ile (B) çalıştırıldı; sonucu ajanın görmediği bağımsız bir denetleyici puanladı. Kimsenin söylemediği bir hata içeren beş küçük görevde ajan tek başına 0/3, Chalko ile 3/3 düzeltti. Bunlar küçük, sentetik görevlerdir: mekanizmanın çalıştığını gösterir, her hatanın yakalandığını değil. Ayrıntılar ve başarısız denemeler [İngilizce README](README.md#what-it-has-caught-in-measured-runs) ve [kanıt kaydında](docs/EVIDENCE.md).
+
+## Belgeler
+
+Belgeler İngilizcedir: [entegrasyon rehberi](docs/INTEGRATION.md), [tamamlama kapısı](docs/COMPLETION-GATE.md), [CLI başvurusu](docs/CHALKO.md), [güvenlik ve koruma](docs/SECURITY-AND-PROTECTION.md), [adaptör protokolü](docs/ADAPTER-PROTOCOL.md), [durum ve bilinen sınırlar](docs/STATUS.md).
+
+## Lisans
+
+Telif hakkı 2026 Arda Çankaya. [Apache License 2.0](LICENSE) ile lisanslanmıştır; üçüncü taraf bildirimleri [NOTICE](NOTICE) dosyasındadır.
+
+Chalko bağımsız bir projedir; birlikte çalıştığı ürünlerin sahibi olan Anthropic, OpenAI, Google veya başka bir şirketle bağlantılı değildir. Ürün adları sahiplerinin ticari markalarıdır ve yalnızca uyumluluğu anlatmak için kullanılır.

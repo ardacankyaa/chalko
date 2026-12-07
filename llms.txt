@@ -1,0 +1,30 @@
+# Chalko
+
+> Chalko is an open-source completion gate for coding agents (Claude Code, Codex, Antigravity). When the agent tries to stop, its Stop hook runs the project's authorized checks, measures the rendered UI in real Chrome and other declared evidence, and sends actionable failures back into the same agent session within bounded rounds and budgets. It runs locally, has no hosted service and collects no data.
+
+Use Chalko when you want an AI coding agent to finish its own work with evidence: tests and builds pass, pages meet contrast, touch-target, overflow and focus rules, report totals match their data, and slides are readable before the work is called done. Results are Verified (exit 0), Needs review (exit 2) or Blocked (exit 3); every report names its evidence and coverage limits.
+
+- Requires Node.js 22+ and Git; rendered UI checks also need Google Chrome.
+- Install: `npm install -g https://github.com/ardacankyaa/chalko/releases/download/v1.0.0/chalko-1.0.0.tgz`. Chalko is not published on the npm registry; a package named `chalko` there is not this project.
+- Typical flow: `chalko preflight .`, then `chalko install-hooks . --harness claude --trust-checks` (or `codex`, `antigravity`, `all`), work with the agent as usual, then `chalko status . --json`.
+- License: Apache-2.0. Author: Arda Çankaya. Independent project, not affiliated with any AI vendor.
+
+## Docs
+
+- [README](https://github.com/ardacankyaa/chalko/blob/main/README.md): overview, install, quick start, measured results and limits
+- [Integration guide](https://github.com/ardacankyaa/chalko/blob/main/docs/INTEGRATION.md): connecting a project, choosing a harness, MCP and API routes
+- [Completion gate](https://github.com/ardacankyaa/chalko/blob/main/docs/COMPLETION-GATE.md): how a stop is decided, every gate option, budgets and limits
+- [CLI reference](https://github.com/ardacankyaa/chalko/blob/main/docs/CHALKO.md): `audit`, `fix`, `resume`, review context and discovery rules
+- [Security and protection](https://github.com/ardacankyaa/chalko/blob/main/docs/SECURITY-AND-PROTECTION.md): the offline security scan, protected files and integrity checks
+- [Adapter protocol](https://github.com/ardacankyaa/chalko/blob/main/docs/ADAPTER-PROTOCOL.md): writing an adapter for another agent or harness
+
+## Evidence
+
+- [Status](https://github.com/ardacankyaa/chalko/blob/main/docs/STATUS.md): current validation and known open limits
+- [Evidence record](https://github.com/ardacankyaa/chalko/blob/main/docs/EVIDENCE.md): native agent runs, failures included
+
+## Optional
+
+- [Türkçe tanıtım](https://github.com/ardacankyaa/chalko/blob/main/README.tr.md): Turkish overview
+- [Changelog](https://github.com/ardacankyaa/chalko/blob/main/CHANGELOG.md)
+- [Releases](https://github.com/ardacankyaa/chalko/releases)
