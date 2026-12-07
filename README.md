@@ -5,6 +5,10 @@
   </picture>
 </h1>
 
+[![Verify](https://github.com/ardacankyaa/chalko/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ardacankyaa/chalko/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ardacankyaa/chalko)](https://github.com/ardacankyaa/chalko/releases/latest)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 **The completion gate for coding agents.**
 
 > Know what’s ready to ship.
@@ -161,7 +165,7 @@ Chalko is tested with paired runs: the same task, the same model and the same li
 | Slide deck with 7px text                          | 0/3 fixed   | 3/3 fixed   | about 2×       |
 | Generic "AI-styled" deck against a calm brief     | 0/3 fixed   | 3/3 fixed   | about 2–3×     |
 
-Both Codex and Claude Code (Sonnet 5.5) were used. These are small, synthetic tasks: they show the mechanism works, not that every defect is caught. Failed and partial runs are kept in the evidence record (`docs/EVIDENCE.md`) alongside these.
+Both Codex and Claude Code (Sonnet 5.5) were used. These are small, synthetic tasks: they show the mechanism works, not that every defect is caught. Failed and partial runs are kept in the [evidence record](https://github.com/ardacankyaa/chalko/blob/main/docs/EVIDENCE.md) alongside these.
 
 Stronger models narrow the gap. On the same five tasks, Chalko turned 0/3 into 3/3 in 4 of 5 tasks on Claude Opus 5.5 and in 3 of 5 on GPT-6.2 Sol, at about 1.0–2.6× tokens including the reviewer. All three stronger models fixed the XSS without Chalko, and Gemini 4 Neon passed every task without it (two tasks with a single pair). With Chalko, Sol still failed the AI-styled deck (0/3, up to 3.7× tokens) because its own visual reviewer missed the problem: model-judged review is only as good as the reviewer model.
 
@@ -185,11 +189,11 @@ Chalko works without configuration for common Node.js and static-page projects. 
 - Verification covers the configured checks, declared review scopes, and the pages and viewports actually measured. `dataQuality` findings inform the first round and are advisory.
 - Model-based reviews use tokens. A checks-only gate reports any source-review coverage gaps.
 - Native harness support is qualified per client version; `chalko preflight --verbose` shows what is qualified on your machine.
-- Known open limits are listed in `docs/STATUS.md`; native runs, failures included, in `docs/EVIDENCE.md`; architecture in `docs/ARCHITECTURE.md`; release notes in `CHANGELOG.md`.
+- Known open limits are listed on the [status page](https://github.com/ardacankyaa/chalko/blob/main/docs/STATUS.md); native runs, failures included, in the [evidence record](https://github.com/ardacankyaa/chalko/blob/main/docs/EVIDENCE.md); the design in the [architecture overview](https://github.com/ardacankyaa/chalko/blob/main/docs/ARCHITECTURE.md); release notes in the [changelog](https://github.com/ardacankyaa/chalko/blob/main/CHANGELOG.md).
 
 ## Contributing
 
-Bug reports, fixes and new adapters are welcome. Read `CONTRIBUTING.md` before opening a pull request, and report security problems privately as described in `SECURITY.md`. Everyone taking part is expected to follow `CODE_OF_CONDUCT.md`.
+Bug reports, fixes and new adapters are welcome. Read the [contributing guide](https://github.com/ardacankyaa/chalko/blob/main/CONTRIBUTING.md) before opening a pull request, and report security problems privately as described in the [security policy](https://github.com/ardacankyaa/chalko/blob/main/SECURITY.md). Everyone taking part is expected to follow the [code of conduct](https://github.com/ardacankyaa/chalko/blob/main/CODE_OF_CONDUCT.md).
 
 ## License
 
