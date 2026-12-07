@@ -875,6 +875,8 @@ test('--review-agent without --second-review batches a re-queued architecture re
   let inFlight = 0;
   let maxRequeuedBatch = 0;
   let sawArchRetryDispatch = false;
+  let waitedForBatch = false;
+  const overlap = Promise.withResolvers();
   const out = await runTask(task, {
     executeCheck: async c => {
       const startedAt = new Date().toISOString();
@@ -928,7 +930,18 @@ test('--review-agent without --second-review batches a re-queued architecture re
       }
       inFlight++;
       if (sawArchRetryDispatch) maxRequeuedBatch = Math.max(maxRequeuedBatch, inFlight);
-      await new Promise(r => setTimeout(r, 30));
+      if (sawArchRetryDispatch && inFlight > 1) overlap.resolve();
+      if (sawArchRetryDispatch && !waitedForBatch) {
+        waitedForBatch = true;
+        // A busy runner can take more than 30 ms to dispatch the second review of the batch. Wait for its entry,
+        // bounded so that a scheduler that never batches still fails the assertion below.
+        let timer;
+        try {
+          await Promise.race([overlap.promise, new Promise(r => (timer = setTimeout(r, 10000)))]);
+        } finally {
+          clearTimeout(timer);
+        }
+      } else await new Promise(r => setTimeout(r, 30));
       inFlight--;
       return cleanReviewResponse(opts);
     },
