@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRun } from '../src/engine.mjs';
@@ -140,4 +142,22 @@ test('tools/list describes effects on the local review ledger, including repeata
   const paused = structuredClone(state);
   await handle(request(4, 'set_review_paused', { paused: true }));
   assert.deepEqual(state, paused);
+});
+
+test('standalone benchmark server declares the fixed local check and its call limit', () => {
+  const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+  const response = execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL('../qa/bench/product-check-server.mjs', import.meta.url)), process.cwd()],
+    { input: request + '\n', encoding: 'utf8', timeout: 15000 },
+  );
+  const { tools } = JSON.parse(response).result;
+  assert.equal(tools.length, 1);
+  assert.equal(tools[0].name, 'run_registered_checks');
+  assert.deepEqual(tools[0].annotations, {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  });
 });
