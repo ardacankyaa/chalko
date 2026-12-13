@@ -86,6 +86,8 @@ export async function runRequiredChecks(checks, { execute = runValidationCommand
 export function requiredCheckTool() {
   return {
     name: REQUIRED_CHECK_TOOL,
+    // Trusted project commands may overwrite outputs or contact external services. Each run consumes a slot.
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     description:
       "Run the project's required checks on the current files, exactly as CHALKO will run them after this repair. Returns pass or fail for each check and, for a failed check, the parts that failed with their criterion and expected result. No arguments. At most " +
       MAX_REQUIRED_CHECK_RUNS +

@@ -228,6 +228,10 @@ async function main() {
     let session = await connect();
     const tools = await session.request('tools/list');
     assert.ok(tools.result.tools.some(t => t.name === 'claim_review_job'));
+    for (const tool of tools.result.tools) {
+      for (const key of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'])
+        assert.equal(typeof tool.annotations?.[key], 'boolean', tool.name + ' missing ' + key);
+    }
     const start = await session.tool('get_review_state');
     assert.equal(start.project.root, project.replaceAll('\\', '/'));
     assert.equal(start.policy.autoRepair, false);

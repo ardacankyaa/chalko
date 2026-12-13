@@ -18,21 +18,26 @@ import { reviewContext, assertReviewScope } from '../src/integration.mjs';
 import { loadState, saveState, resolveConfigPath, pathOption, ownCheckpointMigrating } from './runner.mjs';
 import { ownCheckpoint } from './lib/checkpoint-lock.mjs';
 const empty = { type: 'object', properties: {}, additionalProperties: false };
+// These tools can replace local checkpoint state, but never dispatch the claimed work.
+// Conservatively treat job transitions as non-repeatable across job and quota boundaries.
+const ledgerWrite = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 export const TOOLS = [
   {
     name: 'get_review_state',
     description: 'Read the current review coverage and evidence ledger.',
     inputSchema: empty,
-    annotations: { readOnlyHint: true },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: 'claim_review_job',
+    annotations: { ...ledgerWrite },
     description:
       'Claim the next authorized review job. Does not execute tools or switch the host model. Return evidence with report_review_result.',
     inputSchema: empty,
   },
   {
     name: 'report_review_result',
+    annotations: { ...ledgerWrite },
     description: 'Persist the evidence-backed outcome of a claimed job. Does not grant repair permissions.',
     inputSchema: {
       type: 'object',
@@ -43,6 +48,7 @@ export const TOOLS = [
   },
   {
     name: 'report_review_quota',
+    annotations: { ...ledgerWrite },
     description: 'Checkpoint a provider quota condition. An external runner is needed to wake a stopped harness.',
     inputSchema: {
       type: 'object',
@@ -53,6 +59,7 @@ export const TOOLS = [
   },
   {
     name: 'set_review_paused',
+    annotations: { ...ledgerWrite, idempotentHint: true },
     description: 'Pause or resume the review only when the user asks.',
     inputSchema: {
       type: 'object',

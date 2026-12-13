@@ -110,3 +110,34 @@ test('failed persistence rolls back in-memory state so get_review_state and late
   assert.equal(persisted[0].status, 'active');
   assert.equal(persisted[0].calls, 1);
 });
+
+test('tools/list describes effects on the local review ledger, including repeatable pause and read', async () => {
+  const state = createRun();
+  let writes = 0;
+  const handle = createBridge({
+    state,
+    save: async () => {
+      writes++;
+    },
+  });
+  const { result } = await handle({ id: 1, method: 'tools/list' });
+  const expected = {
+    get_review_state: [true, false, true],
+    claim_review_job: [false, true, false],
+    report_review_result: [false, true, false],
+    report_review_quota: [false, true, false],
+    set_review_paused: [false, true, true],
+  };
+  assert.deepEqual(result.tools.map(t => t.name).sort(), Object.keys(expected).sort());
+  for (const { name, annotations } of result.tools) {
+    const [readOnlyHint, destructiveHint, idempotentHint] = expected[name];
+    assert.deepEqual(annotations, { readOnlyHint, destructiveHint, idempotentHint, openWorldHint: false });
+  }
+  await handle(request(2, 'get_review_state'));
+  assert.equal(writes, 0);
+  await handle(request(3, 'set_review_paused', { paused: true }));
+  assert.equal(state.status, 'paused');
+  const paused = structuredClone(state);
+  await handle(request(4, 'set_review_paused', { paused: true }));
+  assert.deepEqual(state, paused);
+});

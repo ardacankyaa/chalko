@@ -130,6 +130,12 @@ test('the tool runs every listed check and reports the failing parts; it accepts
   send({ id: 1, method: 'tools/list' });
   await settle();
   assert.equal(replies.at(-1).result.tools[0].name, REQUIRED_CHECK_TOOL);
+  assert.deepEqual(replies.at(-1).result.tools[0].annotations, {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: false,
+    openWorldHint: true,
+  });
   send({ id: 2, method: 'tools/call', params: { name: REQUIRED_CHECK_TOOL, arguments: { command: 'rm -rf /' } } });
   await settle();
   assert.equal(replies.at(-1).error.code, -32602, 'no arguments accepted');

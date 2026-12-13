@@ -7,7 +7,7 @@ const tool = {
   description:
     'Run the pre-registered Order desk public smoke and eight browser checks on the current source. Returns revision-bound receipts and actual desktop/mobile screenshots. No arguments, shell commands, paths or URLs accepted. Inspect the images for visual quality; these checks alone do not prove it.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
 };
 let busy = false,
   requests = 0;
