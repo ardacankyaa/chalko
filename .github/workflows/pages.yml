@@ -1,4 +1,4 @@
-name: Publish panel
+name: Publish CHALKO site
 on:
   workflow_dispatch:
 permissions:
@@ -24,11 +24,11 @@ jobs:
       # npm test includes the browser end-to-end suite, which needs Chrome as in ci.yml.
       - run: npx playwright install --with-deps chrome
       - run: npm test
-      - run: npm run build
+      - run: npm run build -- --pages
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
           path: dist
-      - name: Deploy panel
+      - name: Deploy site
         id: deployment
         uses: actions/deploy-pages@v4

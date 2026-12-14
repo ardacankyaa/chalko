@@ -37,8 +37,31 @@ async function fixture(t) {
     await mkdir(join(root, path, '..'), { recursive: true });
     await writeFile(join(root, path), content(path));
   }
-  return { root, base, build: () => runCommand({ command: ['node', script], cwd: root, timeoutMs: 45000 }) };
+  return {
+    root,
+    base,
+    build: (...args) => runCommand({ command: ['node', script, ...args], cwd: root, timeoutMs: 45000 }),
+  };
 }
+test('Pages keeps the product at the project root and only publishes allowlisted assets', async t => {
+  const { root, build } = await fixture(t);
+  await mkdir(join(root, 'site'));
+  await writeFile(
+    join(root, 'site/index.html'),
+    '<title>CHALKO product</title><img src="../docs/brand-mark.svg"><a href="../docs/guide.html">Guide</a><a href="../PRIVACY.md">Privacy</a>',
+  );
+  for (const name of ['site.js', 'site.css', 'gate.svg', 'draft.txt'])
+    await writeFile(join(root, 'site', name), 'fixture');
+  const result = await build('--pages');
+  assert.equal(result.exitCode, 0, result.output);
+  const html = await readFile(join(root, 'dist/index.html'), 'utf8');
+  assert.ok(html.includes('src="panel/docs/brand-mark.svg"'));
+  assert.ok(html.includes('href="panel/docs/guide.html"'));
+  assert.ok(html.includes('href="https://github.com/ardacankyaa/chalko/blob/main/PRIVACY.md"'));
+  for (const name of ['site.js', 'site.css', 'gate.svg', 'panel/docs/guide.html', 'panel/index.html', 'panel/NOTICE'])
+    await access(join(root, 'dist', name));
+  await assert.rejects(access(join(root, 'dist/draft.txt')), { code: 'ENOENT' });
+});
 test('a rebuild removes obsolete web and documentation output instead of publishing stale files', async t => {
   const { root, build } = await fixture(t);
   const initial = await build();
