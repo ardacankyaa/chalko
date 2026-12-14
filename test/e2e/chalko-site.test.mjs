@@ -27,7 +27,12 @@ test('the local product page previews a checks-only hook for every agent without
     await element.play();
     element.pause();
   });
-  assert.ok(await video.evaluate(element => element.duration > 19 && element.videoWidth === 1280));
+  assert.ok(
+    await video.evaluate(
+      element =>
+        element.duration > 19 && element.duration < 21 && element.videoWidth === 1920 && element.videoHeight === 1080,
+    ),
+  );
   await page.locator('#install summary').click();
   assert.equal(await page.locator('#install a[href="https://github.com/ardacankyaa/chalko/issues/1"]').count(), 1);
   for (const agent of ['codex', 'antigravity', 'claude']) {
