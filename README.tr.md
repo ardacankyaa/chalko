@@ -13,7 +13,9 @@
 
 [20 saniyelik kısa filmi izle](https://ardacankyaa.github.io/chalko/#demo) · [Ajanına göre kurulumu seç](https://ardacankyaa.github.io/chalko/#install) · [Geri bildirim ver](https://github.com/ardacankyaa/chalko/issues/1)
 
-Örnekte ödeme testi 20 beklerken 4 alıyor. Elle düzeltmeden sonra test geçiyor. Kaynak kod incelemesi yapılmadığı için sonuç hâlâ **Needs review**.
+Film, Stop hook akışını canlandırıyor. Ajanın yazdığı kod 20 yerine 4 döndürüyor. CHALKO başarısız testi aynı ajana geri gönderiyor. Kodu ajan düzeltiyor, testi CHALKO tekrar çalıştırıyor.
+
+[Gerçek CLI çıktılarını incele](https://ardacankyaa.github.io/chalko/#real-run). Bu ayrı deneyde hatayı elle düzelttik ve yalnızca proje kontrollerini çalıştırdık.
 
 Kurulumdan sonra proje klasöründe `chalko preflight . --checks-only` komutuyla keşfedilen kontrolleri çalıştırmadan ve hook kurmadan görebilirsin.
 

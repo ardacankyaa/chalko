@@ -59,3 +59,19 @@ for (const button of document.querySelectorAll('.command button')) {
     }
   });
 }
+
+const evidence = document.querySelector('#real-run');
+function showEvidence() {
+  if (location.hash === '#real-run') evidence.open = true;
+}
+showEvidence();
+window.addEventListener('hashchange', showEvidence);
+const films = document.querySelectorAll('#demo video');
+for (const film of films) {
+  film.addEventListener('play', () => {
+    for (const other of films) if (other !== film) other.pause();
+  });
+}
+evidence.addEventListener('toggle', () => {
+  if (!evidence.open) evidence.querySelector('video').pause();
+});

@@ -18,7 +18,9 @@
 
 [Watch the 20-second film — Show me the receipt](https://ardacankyaa.github.io/chalko/#demo) · [Install](#install) · [Quick start](#quick-start) · [Share feedback](https://github.com/ardacankyaa/chalko/issues/1)
 
-A checkout test expects 20 and gets 4. After a manual fix, the test passes. CHALKO still shows **Needs review** because the source review hasn’t run.
+The film illustrates the Stop hook. The agent writes a checkout calculation that returns $4 instead of $20. CHALKO sends the failed test back to the same agent, which corrects the code. CHALKO runs the test again.
+
+[See the actual CLI output](https://ardacankyaa.github.io/chalko/#real-run) from a separate checks-only experiment with a manual fix.
 
 When a coding agent tries to stop, Chalko runs authorized project checks and inspects configured evidence, such as displayed report totals, slide readability, or browser journeys. It sends actionable failures into the **same agent session** within the configured continuation limits. The report names the evidence behind **Verified** and any limits on its coverage.
 

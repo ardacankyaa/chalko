@@ -448,3 +448,24 @@ footer {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+#real-run {
+  margin: 30px 0 18px;
+  border-bottom: 1px solid var(--brand-line);
+  padding-bottom: 4px;
+}
+#real-run p {
+  margin: 18px 0;
+}
+#real-run h3 {
+  margin: 24px 0 8px;
+}
+#real-run pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--brand-ink);
+  color: var(--brand-porcelain);
+  font: 14px/1.65 var(--brand-mono);
+  padding: 20px;
+  border-radius: 10px;
+}
