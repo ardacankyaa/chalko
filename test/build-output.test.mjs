@@ -54,13 +54,13 @@ test('Pages keeps the product at the project root and only publishes allowlisted
     'site.js',
     'site.css',
     'gate.svg',
-    'checkout.mp4',
-    'receipt.jpg',
     'stop-hook.mp4',
     'intro.jpg',
     'terminal.jpg',
     'terminal.mp4',
     'draft.txt',
+    'checkout.mp4',
+    'receipt.jpg',
   ])
     await writeFile(join(root, 'site', name), 'fixture');
   const result = await build('--pages');
@@ -73,8 +73,6 @@ test('Pages keeps the product at the project root and only publishes allowlisted
     'site.js',
     'site.css',
     'gate.svg',
-    'checkout.mp4',
-    'receipt.jpg',
     'stop-hook.mp4',
     'intro.jpg',
     'terminal.jpg',
@@ -84,7 +82,8 @@ test('Pages keeps the product at the project root and only publishes allowlisted
     'panel/NOTICE',
   ])
     await access(join(root, 'dist', name));
-  await assert.rejects(access(join(root, 'dist/draft.txt')), { code: 'ENOENT' });
+  for (const name of ['draft.txt', 'checkout.mp4', 'receipt.jpg'])
+    await assert.rejects(access(join(root, 'dist', name)), { code: 'ENOENT' });
 });
 test('a rebuild removes obsolete web and documentation output instead of publishing stale files', async t => {
   const { root, build } = await fixture(t);

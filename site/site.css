@@ -465,15 +465,6 @@ footer {
 #demo details h3 {
   margin: 24px 0 8px;
 }
-#demo details pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--brand-ink);
-  color: var(--brand-porcelain);
-  font: 14px/1.65 var(--brand-mono);
-  padding: 20px;
-  border-radius: 10px;
-}
 
 #demo .score {
   display: block;

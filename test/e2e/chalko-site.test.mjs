@@ -32,12 +32,7 @@ test('the local product page previews a checks-only hook for every agent without
   await page.locator('#real-run summary').click();
   await page.waitForFunction(() => document.querySelector('#real-run video').paused);
   assert.ok(await page.locator('#real-run video').evaluate(element => Math.abs(element.duration - 63) < 0.5));
-  await page.locator('#audit-example summary').click();
-  assert.match(await page.innerText('#evidence'), /Needs review/);
-  assert.match(await page.innerText('#audit-example'), /expected 20, received 4/);
-  await page.locator('#audit-example video').evaluate(element => element.play());
-  await page.locator('#audit-example summary').click();
-  await page.waitForFunction(() => document.querySelector('#audit-example video').paused);
+  assert.equal(await page.locator('#demo video').count(), 2);
   await video.evaluate(async element => {
     await element.play();
     element.pause();

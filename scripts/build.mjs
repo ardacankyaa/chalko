@@ -25,8 +25,6 @@ const files = pages
         'site.css',
         'site.js',
         'gate.svg',
-        'checkout.mp4',
-        'receipt.jpg',
         'stop-hook.mp4',
         'intro.jpg',
         'terminal.jpg',

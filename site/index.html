@@ -107,46 +107,13 @@
             session to stop. Source review was off, so the project is still unverified.
           </p>
         </details>
-        <details id="audit-example">
-          <summary>Bonus film · The manual audit</summary>
-          <p id="evidence">
-            We tested the same bug in a sample project with CHALKO v1.0.0. This separate experiment used no agent or
-            model. We fixed the calculation by hand, then ran the audit again. The test passed. Both review scopes
-            stayed open, so CHALKO kept the status <strong>Needs review</strong>.
-          </p>
-          <video
-            controls
-            playsinline
-            preload="none"
-            poster="receipt.jpg"
-            width="1920"
-            height="1080"
-            src="checkout.mp4?v=bach1"
-            aria-describedby="evidence"
-            aria-label="Illustration of two local checks-only CLI runs with a manual edit"
-          ></video>
-          <h3>Command used for both runs</h3>
-          <code>chalko audit . --checks-only --trust-checks --new</code>
-          <p>These excerpts omit local paths. The sample test expects 12 + 8 to equal 20.</p>
-          <h3>Before · a − b</h3>
-          <pre>
-CHALKO | Needs review
-3 source files | 0/2 review scopes | 0/1 checks | 0 repair batches
-• Check failed: test (exit 1) — Checkout total: expected 20, received 4</pre>
-          <h3>After · a + b</h3>
-          <pre>
-CHALKO | Needs review
-3 source files | 0/2 review scopes | 1/1 checks | 0 repair batches
-Unreviewed scopes (2/2): source-0, architecture-security</pre>
-        </details>
         <small class="score"
           >Piano · J. S. Bach, Goldberg Variations, performed by Kimiko Ishizaka ·
           <a href="https://commons.wikimedia.org/wiki/File:Goldberg_Variations_02_Variatio_1_a_1_Clav.ogg"
             >Variation 1</a
           >
           in the film and <a href="https://commons.wikimedia.org/wiki/File:Goldberg_Variations_01_Aria.ogg">Aria</a> in
-          the terminal replay and the manual audit ·
-          <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a></small
+          the terminal replay · <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a></small
         >
         <small
           >Field recordings · CC0 ·
