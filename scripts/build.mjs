@@ -29,6 +29,8 @@ const files = pages
         'receipt.jpg',
         'stop-hook.mp4',
         'intro.jpg',
+        'terminal.jpg',
+        'terminal.mp4',
       ].map(name => ['site/' + name, name]),
     ]
   : panel;

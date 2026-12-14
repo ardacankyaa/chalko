@@ -60,9 +60,9 @@ for (const button of document.querySelectorAll('.command button')) {
   });
 }
 
-const evidence = document.querySelector('#real-run');
+const examples = document.querySelectorAll('#demo details');
 function showEvidence() {
-  if (location.hash === '#real-run') evidence.open = true;
+  for (const example of examples) if (location.hash === '#' + example.id) example.open = true;
 }
 showEvidence();
 window.addEventListener('hashchange', showEvidence);
@@ -72,6 +72,8 @@ for (const film of films) {
     for (const other of films) if (other !== film) other.pause();
   });
 }
-evidence.addEventListener('toggle', () => {
-  if (!evidence.open) evidence.querySelector('video').pause();
-});
+for (const example of examples) {
+  example.addEventListener('toggle', () => {
+    if (!example.open) example.querySelector('video').pause();
+  });
+}

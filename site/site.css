@@ -449,18 +449,23 @@ footer {
   text-underline-offset: 3px;
 }
 
-#real-run {
+#demo details {
   margin: 30px 0 18px;
   border-bottom: 1px solid var(--brand-line);
   padding-bottom: 4px;
 }
-#real-run p {
+#demo details b {
+  color: var(--brand-ink);
+  font: 500 15px var(--brand-mono);
+  margin-right: 8px;
+}
+#demo details p {
   margin: 18px 0;
 }
-#real-run h3 {
+#demo details h3 {
   margin: 24px 0 8px;
 }
-#real-run pre {
+#demo details pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   background: var(--brand-ink);

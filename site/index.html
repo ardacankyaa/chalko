@@ -76,7 +76,39 @@
           the same agent. The agent changes subtraction to addition. CHALKO reruns the test and it passes.
         </p>
         <details id="real-run">
-          <summary>See the real CLI runs</summary>
+          <summary>Inside the terminal · 63 seconds</summary>
+          <p id="terminal-note">
+            A PowerShell replay of CHALKO v1.0.0 on a sample checkout. We fed the gate simulated Claude Code Stop
+            events, edited the code by hand and recorded the actual responses. No model ran. Timing is edited and output
+            is excerpted.
+          </p>
+          <video
+            controls
+            playsinline
+            preload="none"
+            poster="terminal.jpg"
+            width="1920"
+            height="1080"
+            src="terminal.mp4"
+            aria-label="PowerShell replay of three gate decisions"
+            aria-describedby="terminal-note"
+          ></video>
+          <h3>What the gate saw</h3>
+          <p>
+            <b>00:18</b> The checkout test expects 20 and gets 4. The gate returns <code>block</code> with the failing
+            command.
+          </p>
+          <p>
+            <b>00:36</b> Changing subtraction to addition fixes the result. The gate blocks again because the changed
+            behavior has no new regression test.
+          </p>
+          <p>
+            <b>00:54</b> After we add <code>checks/added/total.test.mjs</code>, both checks pass. The gate allows the
+            session to stop. Source review was off, so the project is still unverified.
+          </p>
+        </details>
+        <details id="audit-example">
+          <summary>Bonus film · The manual audit</summary>
           <p id="evidence">
             We tested the same bug in a sample project with CHALKO v1.0.0. This separate experiment used no agent or
             model. We fixed the calculation by hand, then ran the audit again. The test passed. Both review scopes
@@ -113,7 +145,8 @@ Unreviewed scopes (2/2): source-0, architecture-security</pre>
             >Variation 1</a
           >
           in the film and <a href="https://commons.wikimedia.org/wiki/File:Goldberg_Variations_01_Aria.ogg">Aria</a> in
-          the CLI example · <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a></small
+          the terminal replay and the manual audit ·
+          <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a></small
         >
         <small
           >Field recordings · CC0 ·

@@ -58,6 +58,8 @@ test('Pages keeps the product at the project root and only publishes allowlisted
     'receipt.jpg',
     'stop-hook.mp4',
     'intro.jpg',
+    'terminal.jpg',
+    'terminal.mp4',
     'draft.txt',
   ])
     await writeFile(join(root, 'site', name), 'fixture');
@@ -75,6 +77,8 @@ test('Pages keeps the product at the project root and only publishes allowlisted
     'receipt.jpg',
     'stop-hook.mp4',
     'intro.jpg',
+    'terminal.jpg',
+    'terminal.mp4',
     'panel/docs/guide.html',
     'panel/index.html',
     'panel/NOTICE',

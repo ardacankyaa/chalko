@@ -15,7 +15,7 @@
 
 Film, Stop hook akışını canlandırıyor. Ajanın yazdığı kod 20 yerine 4 döndürüyor. CHALKO başarısız testi aynı ajana geri gönderiyor. Kodu ajan düzeltiyor, testi CHALKO tekrar çalıştırıyor.
 
-[Gerçek CLI çıktılarını incele](https://ardacankyaa.github.io/chalko/#real-run). Bu ayrı deneyde hatayı elle düzelttik ve yalnızca proje kontrollerini çalıştırdık.
+[63 saniyelik PowerShell kaydını izle](https://ardacankyaa.github.io/chalko/#real-run). Örnek Stop olaylarına CHALKO’nun verdiği üç gerçek yanıtı gösteriyoruz. [Elle düzeltme filmini](https://ardacankyaa.github.io/chalko/#audit-example) de izleyebilirsin. İki deneyde de kodu elle değiştirdik ve model çağırmadık.
 
 Kurulumdan sonra proje klasöründe `chalko preflight . --checks-only` komutuyla keşfedilen kontrolleri çalıştırmadan ve hook kurmadan görebilirsin.
 

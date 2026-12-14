@@ -20,7 +20,7 @@
 
 The film illustrates the Stop hook. The agent writes a checkout calculation that returns $4 instead of $20. CHALKO sends the failed test back to the same agent, which corrects the code. CHALKO runs the test again.
 
-[See the actual CLI output](https://ardacankyaa.github.io/chalko/#real-run) from a separate checks-only experiment with a manual fix.
+[Watch the 63-second PowerShell replay](https://ardacankyaa.github.io/chalko/#real-run) of three real gate responses to simulated Stop events. Then [compare the checks-only audit](https://ardacankyaa.github.io/chalko/#audit-example). Both examples use manual edits and no model calls.
 
 When a coding agent tries to stop, Chalko runs authorized project checks and inspects configured evidence, such as displayed report totals, slide readability, or browser journeys. It sends actionable failures into the **same agent session** within the configured continuation limits. The report names the evidence behind **Verified** and any limits on its coverage.
 
