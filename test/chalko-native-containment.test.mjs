@@ -71,7 +71,8 @@ async function fixture(t, { stay = false, writeAtDeadline = false } = {}) {
     for (const pid of trackedPids) await waitForPidExit(pid, 1000).catch(() => {});
     const r = relative(resolve(tmpdir()), resolve(root));
     assert.ok(r && !isAbsolute(r) && r !== '..' && !r.startsWith('..' + sep));
-    await rm(root, { recursive: true, force: true });
+    // Windows can briefly hold the fixture directory after the last tracked process exits.
+    await rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
   });
   const provider = join(root, 'provider.mjs');
   const descendant = writeAtDeadline
