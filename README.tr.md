@@ -11,7 +11,7 @@
 
 > Kodlama ajanın işin bittiğini söylüyor. CHALKO kanıtını gösteriyor.
 
-[20 saniyelik CLI demosunu izle](https://ardacankyaa.github.io/chalko/#demo) · [Ajanına göre kurulumu seç](https://ardacankyaa.github.io/chalko/#install) · [Geri bildirim ver](https://github.com/ardacankyaa/chalko/issues/1)
+[20 saniyelik kısa filmi izle](https://ardacankyaa.github.io/chalko/#demo) · [Ajanına göre kurulumu seç](https://ardacankyaa.github.io/chalko/#install) · [Geri bildirim ver](https://github.com/ardacankyaa/chalko/issues/1)
 
 Örnekte ödeme testi 20 beklerken 4 alıyor. Elle düzeltmeden sonra test geçiyor. Kaynak kod incelemesi yapılmadığı için sonuç hâlâ **Needs review**.
 

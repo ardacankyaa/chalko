@@ -57,28 +57,35 @@
         </div>
       </div>
       <section class="wrap block" id="demo" aria-labelledby="demo-title">
-        <p class="eyebrow"><i></i> CLI demo · 20 seconds</p>
-        <h2 id="demo-title">A passing test is only part of the story.</h2>
+        <p class="eyebrow"><i></i> Short film · 20 seconds</p>
+        <h2 id="demo-title">“Done.” Show me the receipt.</h2>
         <video
           controls
           playsinline
           preload="none"
-          poster="checkout.png?v=2"
+          poster="receipt.jpg"
           width="1920"
           height="1080"
-          src="checkout.mp4?v=2"
-          aria-label="Animated checkout audit with music and sound effects"
+          src="checkout.mp4?v=3"
+          aria-label="A receipt printer shows a checkout test failing, then passing after a manual edit"
           aria-describedby="transcript"
         ></video>
         <p id="transcript">
-          In this sample checkout, the test expects 20 and gets 4. We replace subtraction with addition by hand. The
-          next run passes the test, but still says <strong>Needs review</strong> because neither review scope ran. The
-          animation illustrates two real local CLI runs on a sample project. Neither run called a model.
+          A printer spits out “DONE.” The checkout test tells a different story. A $12 item and an $8 item ring up as
+          $4. We change a minus sign to a plus by hand. The test passes, but the receipt still says
+          <strong>Needs review</strong>. Both review scopes remain open.
         </p>
         <p>
-          With the Stop hook installed, failures go back to the agent. CHALKO also flags changes to protected tests and
-          limits retries. <a href="#install">Try it in your project →</a>
+          This animation follows two local CHALKO audits of a sample project. No model was called. With the Stop hook
+          installed, failures go back to the agent. CHALKO also flags changes to protected tests and limits retries.
+          <a href="#install">Try it in your project →</a>
         </p>
+        <small
+          >Field recordings · CC0 ·
+          <a href="https://freesound.org/people/Licorne_En_Fer/sounds/772976/">Printer by Licorne_En_Fer</a> ·
+          <a href="https://freesound.org/people/I.fekry/sounds/470710/">Stamp by I.fekry</a> ·
+          <a href="https://freesound.org/people/callmethefoo/sounds/744447/">Room tone by callmethefoo</a></small
+        >
       </section>
       <section class="wrap block" id="workflow">
         <p class="eyebrow"><i></i> How it works</p>

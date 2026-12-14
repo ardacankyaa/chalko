@@ -16,7 +16,7 @@
 
 > Your coding agent says it’s done. CHALKO makes it show the evidence.
 
-[Watch the 20-second CLI demo](https://ardacankyaa.github.io/chalko/#demo) · [Install](#install) · [Quick start](#quick-start) · [Share feedback](https://github.com/ardacankyaa/chalko/issues/1)
+[Watch the 20-second film — Show me the receipt](https://ardacankyaa.github.io/chalko/#demo) · [Install](#install) · [Quick start](#quick-start) · [Share feedback](https://github.com/ardacankyaa/chalko/issues/1)
 
 A checkout test expects 20 and gets 4. After a manual fix, the test passes. CHALKO still shows **Needs review** because the source review hasn’t run.
 

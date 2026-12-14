@@ -50,7 +50,7 @@ test('Pages keeps the product at the project root and only publishes allowlisted
     join(root, 'site/index.html'),
     '<title>CHALKO product</title><img src="../docs/brand-mark.svg"><a href="../docs/guide.html">Guide</a><a href="../PRIVACY.md">Privacy</a>',
   );
-  for (const name of ['site.js', 'site.css', 'gate.svg', 'checkout.mp4', 'checkout.png', 'draft.txt'])
+  for (const name of ['site.js', 'site.css', 'gate.svg', 'checkout.mp4', 'receipt.jpg', 'draft.txt'])
     await writeFile(join(root, 'site', name), 'fixture');
   const result = await build('--pages');
   assert.equal(result.exitCode, 0, result.output);
@@ -63,7 +63,7 @@ test('Pages keeps the product at the project root and only publishes allowlisted
     'site.css',
     'gate.svg',
     'checkout.mp4',
-    'checkout.png',
+    'receipt.jpg',
     'panel/docs/guide.html',
     'panel/index.html',
     'panel/NOTICE',
