@@ -521,7 +521,7 @@ export function allowMessage(kind, { report, verdict, max, why, root, checksOnly
       ' weakly-evidenced finding(s) from re-dispatch; review them in the report.' +
       where
     );
-  if (kind === 'not_actionable' && checksOnly && required && passed === required)
+  if (kind === 'not_actionable' && checksOnly && required && passed === required && report.gate.status !== 'Blocked')
     return (
       'CHALKO gate: ' +
       passed +

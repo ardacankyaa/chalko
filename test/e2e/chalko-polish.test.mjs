@@ -141,6 +141,37 @@ function review(opts, references) {
   };
 }
 
+test('Polish keeps a timed-out visual review pending after a successful payment check', async t => {
+  const unavailable = browserUnavailable();
+  if (unavailable) return t.skip(unavailable);
+  const root = await paymentProject(t);
+  await writeFile(join(root, 'chalko.config.json'), JSON.stringify({ visualReview: { polish: true } }));
+  const calls = [];
+  const result = await runGate({
+    harness: 'claude',
+    root,
+    input: { session_id: 'timeout', cwd: root, hook_event_name: 'Stop', stop_hook_active: false },
+    options: { trustChecks: true, checksOnly: true, requireTests: false, visualReviewAdapter: 'codex' },
+    deps: {
+      taskDeps: {
+        invokeAgent: async opts => {
+          calls.push(opts.purpose);
+          return { status: 'blocked', reason: 'timeout', providerInvoked: true, usage: null, text: '' };
+        },
+      },
+    },
+  });
+  assert.deepEqual(calls, ['visual-review']);
+  assert.equal(result.kind, 'not_actionable');
+  assert.match(result.output.systemMessage, /timeout/);
+  const report = await statusReport(await loadTask(root));
+  assert.equal(report.scopeCoverage.uiInteractionChecks.find(c => c.id === journey.id)?.passed, true);
+  assert.equal(report.gate.status, 'Blocked');
+  assert.equal(report.visualReview.polish, true);
+  assert.equal(report.visualReview.status, 'pending');
+  assert.equal(report.usage.unknownCalls, 1);
+});
+
 test('Polish routes a demonstrated payment issue once, rechecks real pixels and keeps taste advisory', async t => {
   const unavailable = browserUnavailable();
   if (unavailable) return t.skip(unavailable);
