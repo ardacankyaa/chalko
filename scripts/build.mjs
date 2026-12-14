@@ -20,7 +20,10 @@ const panel = [
 const files = pages
   ? [
       ...panel.map(([source, name]) => [source, 'panel/' + name]),
-      ...['index.html', 'site.css', 'site.js', 'gate.svg'].map(name => ['site/' + name, name]),
+      ...['index.html', 'site.css', 'site.js', 'gate.svg', 'checkout.mp4', 'checkout.png'].map(name => [
+        'site/' + name,
+        name,
+      ]),
     ]
   : panel;
 for (const [source] of files) {

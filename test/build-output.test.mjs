@@ -50,7 +50,7 @@ test('Pages keeps the product at the project root and only publishes allowlisted
     join(root, 'site/index.html'),
     '<title>CHALKO product</title><img src="../docs/brand-mark.svg"><a href="../docs/guide.html">Guide</a><a href="../PRIVACY.md">Privacy</a>',
   );
-  for (const name of ['site.js', 'site.css', 'gate.svg', 'draft.txt'])
+  for (const name of ['site.js', 'site.css', 'gate.svg', 'checkout.mp4', 'checkout.png', 'draft.txt'])
     await writeFile(join(root, 'site', name), 'fixture');
   const result = await build('--pages');
   assert.equal(result.exitCode, 0, result.output);
@@ -58,7 +58,16 @@ test('Pages keeps the product at the project root and only publishes allowlisted
   assert.ok(html.includes('src="panel/docs/brand-mark.svg"'));
   assert.ok(html.includes('href="panel/docs/guide.html"'));
   assert.ok(html.includes('href="https://github.com/ardacankyaa/chalko/blob/main/PRIVACY.md"'));
-  for (const name of ['site.js', 'site.css', 'gate.svg', 'panel/docs/guide.html', 'panel/index.html', 'panel/NOTICE'])
+  for (const name of [
+    'site.js',
+    'site.css',
+    'gate.svg',
+    'checkout.mp4',
+    'checkout.png',
+    'panel/docs/guide.html',
+    'panel/index.html',
+    'panel/NOTICE',
+  ])
     await access(join(root, 'dist', name));
   await assert.rejects(access(join(root, 'dist/draft.txt')), { code: 'ENOENT' });
 });

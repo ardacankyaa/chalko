@@ -9,7 +9,13 @@
 
 **Kodlama ajanları için tamamlama kapısı.**
 
-> Neyin yayına hazır olduğunu bil.
+> Kodlama ajanın işin bittiğini söylüyor. CHALKO kanıtını gösteriyor.
+
+[20 saniyelik CLI demosunu izle](https://ardacankyaa.github.io/chalko/#demo) · [Ajanına göre kurulumu seç](https://ardacankyaa.github.io/chalko/#install) · [Geri bildirim ver](https://github.com/ardacankyaa/chalko/issues/1)
+
+Örnekte ödeme testi 20 beklerken 4 alıyor. Elle düzeltmeden sonra test geçiyor. Kaynak kod incelemesi yapılmadığı için sonuç hâlâ **Needs review**.
+
+Kurulumdan sonra proje klasöründe `chalko preflight . --checks-only` komutuyla keşfedilen kontrolleri çalıştırmadan ve hook kurmadan görebilirsin.
 
 Bir kodlama ajanı işi bitirip durmak istediğinde Chalko devreye girer: projenin izin verilen kontrollerini çalıştırır, sayfaları gerçek Chrome'da ölçer ve tanımlı kanıtları inceler. Bulduğu düzeltilebilir hataları, belirlenen tur ve bütçe sınırları içinde **aynı ajan oturumuna** geri gönderir. Rapor, **Verified** (doğrulandı) sonucunun hangi kanıta dayandığını ve kapsamın sınırlarını açıkça yazar.
 

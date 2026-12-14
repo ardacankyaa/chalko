@@ -428,3 +428,23 @@ footer {
     scroll-behavior: smooth;
   }
 }
+
+#demo {
+  max-width: 940px;
+  padding-bottom: 0;
+}
+#demo video {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 14px;
+  background: #101c25;
+}
+#demo p:not(.eyebrow) {
+  max-width: 75ch;
+  font-size: 17px;
+}
+#demo a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

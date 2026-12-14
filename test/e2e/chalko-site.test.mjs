@@ -20,6 +20,16 @@ test('the local product page previews a checks-only hook for every agent without
   await page.route(/^https?:/, route => route.abort());
   await page.goto(new URL('../../site/index.html', import.meta.url).href);
   await page.evaluate(() => document.fonts.ready);
+  const video = page.locator('#demo video');
+  assert.equal(await video.getAttribute('aria-describedby'), 'transcript');
+  assert.match(await page.innerText('#transcript'), /Needs review/);
+  await video.evaluate(async element => {
+    await element.play();
+    element.pause();
+  });
+  assert.ok(await video.evaluate(element => element.duration > 19 && element.videoWidth === 1280));
+  await page.locator('#install summary').click();
+  assert.equal(await page.locator('#install a[href="https://github.com/ardacankyaa/chalko/issues/1"]').count(), 1);
   for (const agent of ['codex', 'antigravity', 'claude']) {
     await page.selectOption('#client', agent);
     assert.equal(
@@ -39,6 +49,6 @@ test('the local product page previews a checks-only hook for every agent without
   await page.getByText('Repair requested', { exact: true }).waitFor({ timeout: 4000 });
   await page.locator('summary').nth(2).press('Enter');
   await page.getByText('Verified', { exact: true }).waitFor({ timeout: 4000 });
-  assert.equal(await page.locator('details[open]').count(), 1);
+  assert.equal(await page.locator('#workflow details[open]').count(), 1);
   assert.deepEqual(errors, []);
 });

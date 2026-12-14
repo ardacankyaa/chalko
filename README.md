@@ -14,9 +14,17 @@
 
 **The completion gate for coding agents.**
 
-> Know what’s ready to ship.
+> Your coding agent says it’s done. CHALKO makes it show the evidence.
+
+[Watch the 20-second CLI demo](https://ardacankyaa.github.io/chalko/#demo) · [Install](#install) · [Quick start](#quick-start) · [Share feedback](https://github.com/ardacankyaa/chalko/issues/1)
+
+A checkout test expects 20 and gets 4. After a manual fix, the test passes. CHALKO still shows **Needs review** because the source review hasn’t run.
 
 When a coding agent tries to stop, Chalko runs authorized project checks and inspects configured evidence, such as displayed report totals, slide readability, or browser journeys. It sends actionable failures into the **same agent session** within the configured continuation limits. The report names the evidence behind **Verified** and any limits on its coverage.
+
+### Why go beyond a test script?
+
+A passing test can hide a change to the test itself. CHALKO flags changes to protected checks, can inspect rendered pages in Chrome, and limits how many times the agent can continue.
 
 - **Runs inside the agent you already use.** Claude Code, Codex and Antigravity call Chalko through their Stop hook; no new chat window, no hosted service.
 - **Deterministic first.** A standard hook install runs authorized checks without calling a reviewer. `--agent` and `--focused-review` opt into source review. Configured visual review can run independently.
@@ -90,7 +98,10 @@ chalko --version
 
 Chalko is not published on the npm registry: do not run `npm install -g chalko`, because a package with that name there is not this project. To update, install a newer release the same way. Before `npm uninstall -g chalko`, remove its hooks from your projects with `chalko install-hooks . --harness all --uninstall`.
 
-To work from source instead:
+**Try it in your project** with `chalko preflight . --checks-only`. This previews discovered checks without running them or installing hooks. [Choose your agent and copy the hook preview](https://ardacankyaa.github.io/chalko/#compatibility).
+
+<details>
+<summary>Install from source instead</summary>
 
 ```sh
 git clone https://github.com/ardacankyaa/chalko.git
@@ -101,6 +112,8 @@ chalko --version
 ```
 
 Without `npm link`, run `node <chalko folder>/scripts/chalko.mjs` instead of `chalko`. Installed hooks store the path to `chalko.mjs`; if you move the folder later, run `chalko doctor . --hooks-only` or reinstall the hooks.
+
+</details>
 
 ## Quick start
 

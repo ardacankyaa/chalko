@@ -1,4 +1,4 @@
-const steps = [...document.querySelectorAll('details')];
+const steps = [...document.querySelectorAll('#workflow details')];
 const terminal = document.querySelector('#output');
 const initial = terminal.cloneNode(true);
 const statusLine = document.querySelector('#result');

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>CHALKO — A completion gate for coding agents</title>
@@ -39,7 +39,7 @@
           </p>
           <div class="actions">
             <a class="btn" href="#install">Get started <span aria-hidden="true">↓</span></a
-            ><a href="#workflow">Explore the workflow <span aria-hidden="true">→</span></a>
+            ><a href="#demo">Watch 20s demo <span aria-hidden="true">→</span></a>
           </div>
         </div>
         <img
@@ -56,6 +56,30 @@
           ><strong>Antigravity</strong><a href="#compatibility">Check compatibility ↓</a>
         </div>
       </div>
+      <section class="wrap block" id="demo" aria-labelledby="demo-title">
+        <p class="eyebrow"><i></i> CLI demo · 20 seconds</p>
+        <h2 id="demo-title">A passing test is only part of the story.</h2>
+        <video
+          controls
+          playsinline
+          preload="none"
+          poster="checkout.png"
+          width="1280"
+          height="720"
+          src="checkout.mp4"
+          aria-label="Checkout CLI demonstration, silent"
+          aria-describedby="transcript"
+        ></video>
+        <p id="transcript">
+          In this sample checkout, the test expects 20 and gets 4. We replace subtraction with addition by hand. The
+          next run passes the test, but still says <strong>Needs review</strong> because neither review scope ran. These
+          are excerpts from two local CLI runs without model calls.
+        </p>
+        <p>
+          With the Stop hook installed, failures go back to the agent. CHALKO also flags changes to protected tests and
+          limits retries. <a href="#install">Try it in your project →</a>
+        </p>
+      </section>
       <section class="wrap block" id="workflow">
         <p class="eyebrow"><i></i> How it works</p>
         <h2>One task, from failure to proof.</h2>
@@ -109,6 +133,13 @@
             <code>npm install -g https://github.com/ardacankyaa/chalko/releases/download/v1.0.0/chalko-1.0.0.tgz</code
             ><button aria-label="Copy install command">Copy</button>
           </div>
+          <p>
+            In your project folder, see which checks CHALKO finds. This preview runs no project checks and installs no
+            hooks.
+          </p>
+          <div class="command">
+            <code>chalko preflight . --checks-only</code><button aria-label="Copy project preview">Copy</button>
+          </div>
           <label id="compatibility" for="client">Choose your agent</label>
           <select id="client">
             <option value="claude">Claude Code</option>
@@ -116,17 +147,17 @@
             <option value="antigravity">Antigravity</option>
           </select>
           <p id="support" aria-live="polite">Claude Code uses a project Stop hook in .claude/settings.local.json.</p>
+          <details>
+            <summary>Optional agent-specific preview</summary>
+            <p>Run <code>chalko init .</code> if you need custom checks.</p>
+            <div class="command">
+              <code id="preview">chalko preflight . --entry gate --agent claude --checks-only</code
+              ><button aria-label="Copy preflight command">Copy</button>
+            </div>
+          </details>
           <p>
-            Inside your project, preview the setup. Run <code>chalko init .</code> if you need custom checks. The
-            example above includes a source review. The setup below starts with project checks only.
-          </p>
-          <div class="command">
-            <code id="preview">chalko preflight . --entry gate --agent claude --checks-only</code
-            ><button aria-label="Copy preflight command">Copy</button>
-          </div>
-          <p>
-            Review the proposed hook. Remove <code>--dry-run</code> only after you trust the project’s checks and want
-            to install it.
+            Preview the checks-only hook. Remove <code>--dry-run</code> only after you trust the project’s checks and
+            want to install it.
           </p>
           <div class="command">
             <code id="hook">chalko install-hooks . --harness claude --checks-only --trust-checks --dry-run</code
@@ -137,6 +168,10 @@
             provider and use your quota. Read the <a href="../PRIVACY.md">privacy policy</a> before you enable it.
           </p>
           <p>After a run, use <code>chalko status --json</code> or read <code>.chalko/gate-report.md</code>.</p>
+          <p>
+            Trying CHALKO for the first time?
+            <a href="https://github.com/ardacankyaa/chalko/issues/1">Tell us where you got stuck.</a>
+          </p>
           <div id="notice" role="status"></div>
         </div>
       </section>
