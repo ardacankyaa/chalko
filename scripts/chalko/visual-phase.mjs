@@ -8,6 +8,7 @@ import { UI_CAPTURE_PACKET, UI_CHECK_ID } from './ui-check.mjs';
 import {
   parseVisualReview,
   settleVisualReview,
+  visualEvidenceFindings,
   mergeVisualReviews,
   combineVisualOpinions,
   adoptOrchestratorFindings,
@@ -51,7 +52,7 @@ const validContextFiles = list =>
       !/^[a-z]:/i.test(p) &&
       !p.split('/').some(s => !s || s === '.' || s === '..'),
   );
-/** `visualReview: true` or `{preset?, criteria?, brief?, contextFiles?, applyOpportunities?, structuralContract?}` (no packet or views): the built-in UI check supplies the capture. */
+/** `visualReview: true` or `{polish?, preset?, criteria?, brief?, contextFiles?, applyOpportunities?, structuralContract?}` (no packet or views): the built-in UI check supplies the capture. */
 export function isVisualShorthand(value) {
   return (
     value === true ||
@@ -61,9 +62,20 @@ export function isVisualShorthand(value) {
       !Object.hasOwn(value, 'packet') &&
       !Object.hasOwn(value, 'views') &&
       Object.keys(value).every(k =>
-        ['preset', 'criteria', 'brief', 'contextFiles', 'applyOpportunities', 'structuralContract'].includes(k),
+        ['polish', 'preset', 'criteria', 'brief', 'contextFiles', 'applyOpportunities', 'structuralContract'].includes(
+          k,
+        ),
       ))
   );
+}
+// Both built-in and custom capture policies use the same evidence contract.
+function polishPolicy(value) {
+  if (value.polish === undefined || value.polish === false) return {};
+  if (value.polish !== true || (value.structuralContract !== undefined && value.structuralContract !== true))
+    throw Error('visualReview.polish must be boolean and requires structural evidence when enabled');
+  if (uiuxApplyPolicy(value.applyOpportunities))
+    throw Error('Polish keeps suggestions advisory. Remove visualReview.applyOpportunities to use Polish.');
+  return { polish: true, structuralContract: true };
 }
 /** Expands the shorthand against the built-in UI check's views; the result passes visualPolicy. */
 export function expandVisualShorthand(value, { packet, views }) {
@@ -83,6 +95,7 @@ export function expandVisualShorthand(value, { packet, views }) {
     views,
     criteria,
     ...(structuralContract ? { structuralContract: true } : {}),
+    ...polishPolicy(value),
     ...(value !== true && value.brief !== undefined ? { brief: value.brief.trim() } : {}),
     ...(value !== true && value.contextFiles !== undefined ? { contextFiles: [...value.contextFiles] } : {}),
     ...(value !== true && value.applyOpportunities !== undefined
@@ -100,6 +113,7 @@ export function visualPolicy(value) {
         ![
           'packet',
           'views',
+          'polish',
           'preset',
           'criteria',
           'brief',
@@ -136,6 +150,7 @@ export function visualPolicy(value) {
     views: [...value.views],
     criteria,
     ...(structuralContract ? { structuralContract: true } : {}),
+    ...polishPolicy(value),
     ...(value.brief !== undefined ? { brief: value.brief.trim() } : {}),
     ...(value.contextFiles !== undefined ? { contextFiles: [...value.contextFiles] } : {}),
   };
@@ -443,9 +458,11 @@ export async function visualEvidence(state, manifest, isValidLog) {
     if (record.policyHash !== hash(manifest.visualReview)) throw Error('Visual review policy changed');
     const review = await readLoggedVisualReview(state.root, record, capture.receipts, isValidLog, {
       structuralContract: Boolean(manifest.visualReview.structuralContract),
+      polish: manifest.visualReview.polish,
     });
     const { history, missingFindingEvidence } = await visualHistory(state, manifest.visualReview, record, isValidLog);
     const settled = settleVisualReview(review, {
+      polish: manifest.visualReview.polish,
       metrics: capture.metrics,
       texts: capture.texts,
       history,
@@ -471,7 +488,7 @@ async function readLoggedVisualReview(
   record,
   receipts,
   isValidLog,
-  { compareSnapshot = true, structuralContract = false } = {},
+  { compareSnapshot = true, structuralContract = false, polish = false } = {},
 ) {
   // The current record is evidence itself (its whole sealed record must verify). A historical record is used only through its
   // re-parsed log, so only that log reference has to be authentic (harness evidenceSeal: bare references need a log seal).
@@ -489,7 +506,7 @@ async function readLoggedVisualReview(
     !sameImageReceipts(raw.imageReceipts, receipts)
   )
     throw Error('Visual transport receipt mismatch');
-  const review = parseLoggedReview(raw, receipts, { structuralContract });
+  const review = parseLoggedReview(raw, receipts, { structuralContract, polish });
   if (compareSnapshot && JSON.stringify(review) !== JSON.stringify(record.visualReview))
     throw Error('Visual report differs from saved execution evidence');
   return review;
@@ -497,9 +514,9 @@ async function readLoggedVisualReview(
 /** A single provider call's text, or a grouped review: one entry per provider call, each with its own receipts and cleanup, in the
  * declared group order. Each group is reparsed against its own receipts and the groups are merged exactly as the visual phase did. */
 // The reparse must use the structural contract the review ran under: it decides which findings are sent and which are overflow.
-export function parseLoggedReview(raw, receipts, { structuralContract = false } = {}) {
+export function parseLoggedReview(raw, receipts, { structuralContract = false, polish = false } = {}) {
   if (raw.groups === undefined)
-    return parseVisualReview(raw.text, receipts, { requireImprovementReview: true, structuralContract });
+    return parseVisualReview(raw.text, receipts, { requireImprovementReview: true, structuralContract, polish });
   const expected = visualGroups(receipts),
     reviewers = raw.reviewers === undefined ? 1 : raw.reviewers;
   if (
@@ -518,7 +535,7 @@ export function parseLoggedReview(raw, receipts, { structuralContract = false } 
       !sameImageReceipts(group.imageReceipts, views)
     )
       throw Error('Visual review group evidence mismatch');
-    return parseVisualReview(group.text, views, { requireImprovementReview: true, structuralContract });
+    return parseVisualReview(group.text, views, { requireImprovementReview: true, structuralContract, polish });
   });
   // A second independent reviewer's groups follow the first reviewer's in the log (harness visualPhase).
   // Older logs carry no supportedViews and were combined without demoting single-reviewer low findings.
@@ -600,11 +617,7 @@ export async function visualHistory(state, policy, current, isValidLog) {
       !Array.isArray(v?.imageReceipts)
     )
       continue;
-    if (
-      r.policyHash !==
-      hash({ packet: policy.packet, views: v.imageReceipts.map(i => i?.id), criteria: policy.criteria })
-    )
-      continue;
+    if (r.policyHash !== hash({ ...policy, views: v.imageReceipts.map(i => i?.id) })) continue;
     if (Array.isArray(r.boundHistory) && r.boundHistory.length && taskSealStatus(key, state, r) === 'valid')
       for (const entry of r.boundHistory) add(entry);
     if (!v.imageReceipts.some(same)) continue;
@@ -614,6 +627,7 @@ export async function visualHistory(state, policy, current, isValidLog) {
       const review = await readLoggedVisualReview(state.root, r, v.imageReceipts, isValidLog, {
         compareSnapshot: false,
         structuralContract: Boolean(policy.structuralContract),
+        polish: policy.polish,
       });
       add({
         revision: r.revision,
@@ -621,11 +635,13 @@ export async function visualHistory(state, policy, current, isValidLog) {
         logHash: r.logHash,
         receipts: review.imageReceipts,
         assessments: review.assessments,
-        findings: review.findings,
+        findings: visualEvidenceFindings(review, policy.polish),
       });
     } catch {
       const sameViews = new Set(v.imageReceipts.filter(i => i && now.get(i.id) === i.sha256).map(i => i.id));
       if (Array.isArray(v.findings) && v.findings.some(f => sameViews.has(f?.imageId))) missingFindingEvidence = true;
+      if (policy.polish && Array.isArray(v.overflowFindings) && v.overflowFindings.some(f => sameViews.has(f?.imageId)))
+        missingFindingEvidence = true;
     }
   }
   const seenPasses = new Set(),
@@ -666,6 +682,9 @@ export function visualSummary(result, manifest, { repairs = 0 } = {}) {
     : null;
   return {
     configured: !!manifest.visualReview,
+    ...(manifest.visualReview?.polish
+      ? { polish: true, mediaCoverage: { audio: 'unreviewed', video: 'unreviewed' } }
+      : {}),
     status: result.status,
     views: manifest.visualReview?.views ?? [],
     reason: result.reason ?? null,
@@ -702,7 +721,13 @@ export function visualSummary(result, manifest, { repairs = 0 } = {}) {
     },
     assessments: result.review?.assessments ?? [],
     imageReceipts: result.review?.imageReceipts ?? [],
-    limits: [...(result.review?.limits ?? []), ...(result.capture?.uiCoverageLimits ?? [])],
+    limits: [
+      ...(result.review?.limits ?? []),
+      ...(result.capture?.uiCoverageLimits ?? []),
+      ...(manifest.visualReview?.polish
+        ? ['Polish received no audio or video stream. Sound and motion remain unreviewed.']
+        : []),
+    ],
     scope:
       'Declared static views only. Capture source association is supplied by the trusted runtime-ui producer; independent render provenance, live interaction and arbitrary design correctness are not established.',
   };

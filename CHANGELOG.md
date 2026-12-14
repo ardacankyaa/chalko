@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added explicit MCP behavior hints to the review queue, the required-check server and the benchmark server. Tool names and permissions stay unchanged.
+- Added opt-in `visualReview.polish` for task-level evidence on web pages and slides. It keeps suggestions advisory and caps Stop-hook continuations at two. The JSON report includes per-view task outcomes and flags audio and video as unreviewed.
+- Gate preflight counts visual-only calls and captured sections. Polish rejects duplicate or excessive views and applies its round limit even before task discovery. New journey receipts include the assertion's `capture` ID when a screenshot is taken. Older receipts remain readable.
+
 ## 1.0.0 (2026-12-07)
 
 ### Updates since the December 2 milestone

@@ -2602,3 +2602,45 @@ test('the gate uses remaining rounds when first-Stop repair exposes a second inv
   assert.equal(unchanged.kind, 'no_progress');
   assert.equal(unchanged.round, 2);
 });
+
+test('Polish caps invalid journey repairs before task discovery and preserves a smaller limit', async t => {
+  for (const maxRounds of [3, 1]) {
+    const root = await journeyFixture(t);
+    const input = claudeStop(root);
+    await writeFile(join(root, 'chalko.config.json'), JSON.stringify({ visualReview: { polish: true } }));
+    await snapshotBeforePrompt(root, 'claude', input);
+    const limit = Math.min(2, maxRounds);
+    for (let i = 0; i <= limit; i++) {
+      const id = 'step-' + i;
+      const path = join(root, 'checks', 'added', id + '.journey.json');
+      await writeFile(path, invalidJourney(id));
+      const result = await runGate({
+        harness: 'claude',
+        input: { ...input, stop_hook_active: i > 0 },
+        root,
+        options: { maxRounds },
+      });
+      if (i === limit) {
+        assert.equal(result.kind, 'rounds_exhausted');
+        assert.equal(result.round, limit);
+      } else {
+        assert.equal(result.decision, 'continue');
+        assert.match(result.reason, new RegExp('round ' + (i + 1) + '/' + limit));
+        await writeFile(path, invalidJourney(id).replace('"#title"', '{"selector":"#title"}'));
+      }
+    }
+  }
+});
+
+test('Polish keeps suggestions advisory even for a fully verified task and still routes defects', () => {
+  const r = report({ status: 'Verified', opportunities: [{ id: 'idea', priority: 'high', taste: true }] });
+  const args = { report: r, state: {}, gate: { rounds: 0, sentImprovements: [] }, policy: { maxRounds: 2 } };
+  assert.equal(decideGate(args).kind, 'improvement');
+  r.visualReview.polish = true;
+  assert.equal(decideGate(args).kind, 'verified');
+  r.gate.status = 'Needs review';
+  r.findings = [finding];
+  assert.equal(decideGate(args).decision, 'continue');
+  args.gate.rounds = 2;
+  assert.equal(decideGate(args).kind, 'rounds_exhausted');
+});

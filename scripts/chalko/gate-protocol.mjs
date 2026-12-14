@@ -54,9 +54,16 @@ export const usesPromptBaseline = harness => harness === 'claude' || harness ===
 
 /** chalko.config.json (or legacy vyrun.config.json) bytes ('absent' when missing). Pinned from a matching pre-prompt snapshot, otherwise at the first stop of each harness session. */
 export async function policyFingerprint(root) {
-  const loaded = await readPolicyFile(root);
-  return loaded ? hash(loaded.text) : 'absent';
+  return (await gatePolicySnapshot(root)).fingerprint;
 }
+
+export async function gatePolicySnapshot(root) {
+  const loaded = await readPolicyFile(root);
+  return { fingerprint: loaded ? hash(loaded.text) : 'absent', text: loaded?.text };
+}
+
+export const gateRoundLimit = (maxRounds, visualReview) =>
+  visualReview?.polish === true ? Math.min(2, maxRounds) : maxRounds;
 
 /** Validates one harness Stop payload. Unknown extra fields are ignored; known fields are type- and size-checked. */
 export function normalizeStopEvent(harness, input) {

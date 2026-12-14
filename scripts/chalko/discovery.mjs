@@ -195,6 +195,48 @@ export async function readPolicy(root) {
     throw Error('Invalid verifyFindings policy');
   return config;
 }
+/** Resolve the same view IDs for preflight and review before the capture packet is bounded. */
+export async function plannedVisualViews(manifest, target, ui, journeys, polish) {
+  const routes = target.routes ?? ['/'];
+  const viewports = ui?.viewports ?? DEFAULT_VIEWPORTS;
+  const configured = routes.flatMap(r => viewports.map(v => uiViewId(r, v)));
+  if (configured.length > MAX_VISUAL_VIEWS)
+    throw Error(
+      'visualReview reviews at most ' +
+        MAX_VISUAL_VIEWS +
+        ' views, but ui routes x viewports give ' +
+        configured.length +
+        '; narrow ui.routes or ui.viewports in chalko.config.json',
+    );
+  // The UI check prioritizes affected screens over the remaining configured routes.
+  const plan =
+    target.kind === 'static' || !target.routes
+      ? { routes, visualViews: configured }
+      : await uiPlan(manifest.root, { routes, viewports, manifest, maxViews: MAX_VISUAL_VIEWS, viewId: uiViewId });
+  const ids = [...plan.visualViews, ...journeyCaptureViews(journeys)];
+  for (const route of plan.routes)
+    for (const [w, h] of viewports)
+      for (const section of ui?.sections ?? []) {
+        if (section.route && section.route !== route) continue;
+        if (section.viewport && (section.viewport[0] !== w || section.viewport[1] !== h)) continue;
+        ids.push(sectionViewId(route, [w, h], section.id));
+      }
+  if (polish) {
+    // Capture filenames must also be distinct on case-insensitive filesystems.
+    const seen = new Set();
+    for (const id of ids) {
+      if (seen.has(id.toLowerCase()))
+        throw Error('Polish has a duplicate view ID: ' + id + '. Use unique capture IDs.');
+      seen.add(id.toLowerCase());
+    }
+    if (ids.length > MAX_VISUAL_VIEWS || plan.routes.length * viewports.length > MAX_VISUAL_VIEWS)
+      throw Error(
+        'Polish supports at most ' + MAX_VISUAL_VIEWS + ' views. Reduce routes, viewports, captures or sections.',
+      );
+  }
+  return [...new Set(ids)].slice(0, MAX_VISUAL_VIEWS);
+}
+
 /** `uiPending`: the pre-prompt baseline of a project whose page does not exist yet (a greenfield folder) records visualReview as pending
  * instead of failing, so the Stop gate, which discovers again once the agent has written the page, still reviews it. */
 export async function discover(root, { uiPending = false } = {}) {
@@ -286,42 +328,15 @@ export async function discover(root, { uiPending = false } = {}) {
       throw Error(
         'visualReview without packet and views needs the built-in UI check (a UI target, and no runtime-ui check); with a runtime-ui check, declare its packet and views',
       );
-    const ui = parseUiConfig(policy.ui),
-      target = await discoverUiTarget(manifest.root, ui),
-      viewports = ui?.viewports ?? DEFAULT_VIEWPORTS;
-    const configured = (target.routes ?? []).flatMap(r => viewports.map(v => uiViewId(r, v)));
-    if (configured.length > MAX_VISUAL_VIEWS)
-      throw Error(
-        'visualReview reviews at most ' +
-          MAX_VISUAL_VIEWS +
-          ' views, but ui routes x viewports give ' +
-          configured.length +
-          '; narrow ui.routes or ui.viewports in chalko.config.json',
-      );
-    // The same plan the UI check renders from: screens the session's changes reach come first (ui-routes.mjs).
-    const plan =
-      target.kind === 'static'
-        ? { routes: target.routes ?? [], visualViews: configured }
-        : await uiPlan(manifest.root, {
-            routes: target.routes ?? [],
-            viewports,
-            manifest,
-            maxViews: MAX_VISUAL_VIEWS,
-            viewId: uiViewId,
-          });
-    const journeyViews = journeyCaptureViews(await readProductJourneys(manifest.root));
-    const sectionViews = (ui?.sections ?? []).length
-      ? plan.routes.flatMap(r =>
-          viewports.flatMap(v =>
-            (ui?.sections ?? [])
-              .filter(
-                s => (!s.route || s.route === r) && (!s.viewport || (s.viewport[0] === v[0] && s.viewport[1] === v[1])),
-              )
-              .map(s => sectionViewId(r, v, s.id)),
-          ),
-        )
-      : [];
-    const views = [...new Set([...plan.visualViews, ...journeyViews, ...sectionViews])].slice(0, MAX_VISUAL_VIEWS);
+    const ui = parseUiConfig(policy.ui);
+    const target = await discoverUiTarget(manifest.root, ui);
+    const views = await plannedVisualViews(
+      manifest,
+      target,
+      ui,
+      await readProductJourneys(manifest.root),
+      visual.polish,
+    );
     visual = expandVisualShorthand(visual, { packet: UI_CAPTURE_PACKET, views });
   }
   manifest.visualReview = visual === undefined ? null : visualPolicy(visual);

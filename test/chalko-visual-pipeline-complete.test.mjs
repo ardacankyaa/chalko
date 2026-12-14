@@ -49,6 +49,66 @@ async function makeProject(t, files) {
   return dir;
 }
 
+test('Polish rejects ambiguous or truncated view plans in discovery and CLI preflight', async t => {
+  const journey = (id, capture) =>
+    JSON.stringify({
+      schema: 1,
+      id,
+      criterion: 'Confirm the payment',
+      steps: [{ action: 'assertText', target: { selector: 'p' }, expected: 'Paid', capture }],
+    });
+  const dir = await makeProject(t, {
+    'index.html': '<!doctype html><title>Checkout</title><p>Paid</p>',
+    'checks/added/tea.journey.json': journey('tea', 'paid'),
+  });
+  const config = (ui = {}) =>
+    writeFile(join(dir, 'chalko.config.json'), JSON.stringify({ visualReview: { polish: true }, ui }));
+  const second = capture => writeFile(join(dir, 'checks/added/coffee.journey.json'), journey('coffee', capture));
+  const reject = async pattern => {
+    await assert.rejects(discover(dir), pattern);
+    assert.throws(
+      () => execFileSync(process.execPath, [CLI, 'preflight', dir, '--json'], { encoding: 'utf8', stdio: 'pipe' }),
+      error => error.status === 1 && error.stdout === '' && pattern.test(error.stderr),
+    );
+  };
+  await config();
+  for (const id of ['paid', 'PAID', 'root-390x900']) {
+    await second(id);
+    await reject(/Polish.*duplicate/i);
+  }
+  const sections = Array.from({ length: 6 }, (_, i) => ({ id: 'part' + i, selector: 'p' }));
+  await config({ sections });
+  await second('root-390x900--part0');
+  await reject(/Polish.*duplicate/i);
+  await second('balance');
+  assert.equal((await discover(dir)).visualReview.views.length, 16);
+  const visualArgs = ['--visual-agent', 'codex', '--visual-model', 'fixture-vision'];
+  const preview = JSON.parse(
+    execFileSync(process.execPath, [CLI, 'preflight', dir, '--entry', 'gate', ...visualArgs, '--json'], {
+      encoding: 'utf8',
+    }),
+  );
+  assert.equal(preview.review.scopes, 0);
+  assert.equal(preview.review.visualCalls, 4);
+  assert.equal(preview.review.minimumMandatoryCalls, 4);
+  const dryRun = execFileSync(
+    process.execPath,
+    [CLI, 'install-hooks', dir, '--harness', 'codex', ...visualArgs, '--dry-run'],
+    { encoding: 'utf8' },
+  );
+  assert.match(dryRun, /4 reviewer call\(s\).*4 visual/);
+  assert.equal(preview.routing.standard.model, 'fixture-vision');
+  await config({
+    sections,
+    viewports: [
+      [390, 900],
+      [800, 900],
+      [1440, 1000],
+    ],
+  });
+  await reject(/Polish.*16/);
+});
+
 test('DESIGN.md, BRIEF.md, visualReview.brief and contextFiles inject hash-checked context and reject escapes', async t => {
   const dir = await makeProject(t, {
     'package.json': JSON.stringify({ name: 'barber-demo', version: '1.0.0' }),

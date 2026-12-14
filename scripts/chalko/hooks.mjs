@@ -33,14 +33,21 @@ import {
   statusReport,
 } from './harness.mjs';
 import { reviewCriteriaFiles } from './context.mjs';
-import { checkSecondReviewer, routingPreview, secondReviewProfile } from './execution-options.mjs';
+import {
+  checkSecondReviewer,
+  routingPreview,
+  secondReviewProfile,
+  visualReviewerOptions,
+} from './execution-options.mjs';
 import { withSecondOpinions } from './review-planner.mjs';
 import { inspectValidationProtection } from './protection.mjs';
 import { inspectRepository, testScriptCoverage, unrunTestScripts } from './repository.mjs';
 import { checkCommandLines } from './permit.mjs';
 import { inspectClaudeVersion } from './provider-preflight.mjs';
-import { builtInUiCheck, discoverUiTarget, parseUiConfig, DEFAULT_VIEWPORTS, uiViewId } from './ui-check.mjs';
-import { readProductJourneys, journeyCaptureViews } from './product-journeys.mjs';
+import { builtInUiCheck, discoverUiTarget, parseUiConfig } from './ui-check.mjs';
+import { readProductJourneys } from './product-journeys.mjs';
+import { plannedVisualViews } from './discovery.mjs';
+import { gateRoundLimit } from './gate-protocol.mjs';
 import { isVisualShorthand, expandVisualShorthand, visualPolicy } from './visual-phase.mjs';
 import { scanRepositorySecurity, builtInSecurityCheck } from './security-scan.mjs';
 import { sanitizeReportText, sanitizeScanReportField, sanitizeJsonStrings } from './scan-sanitize.mjs';
@@ -366,11 +373,9 @@ export async function projectReadiness(
   let visualReview = null;
   if (policy.visualReview !== undefined) {
     if (isVisualShorthand(policy.visualReview)) {
-      const viewports = uiConfig?.viewports ?? DEFAULT_VIEWPORTS,
-        routes = target.routes ?? ['/'];
-      const baseViews = routes.flatMap(r => viewports.map(v => uiViewId(r, v)));
-      const journeyViews = journeyCaptureViews(await readProductJourneys(root).catch(() => []));
-      const views = [...new Set([...baseViews, ...journeyViews])].slice(0, 16);
+      const polish = policy.visualReview.polish;
+      const journeys = polish ? await readProductJourneys(root) : await readProductJourneys(root).catch(() => []);
+      const views = await plannedVisualViews(manifest, target, uiConfig, journeys, polish);
       if (views.length)
         visualReview = visualPolicy(
           expandVisualShorthand(policy.visualReview, {
@@ -532,17 +537,19 @@ export async function projectReadiness(
       ...explicitProfile,
       ...(options.adapter ? { adapter: gateAdapter } : {}),
     });
-    routing = routingPreview(gp.task);
-    if (!gp.task.checksOnly) {
+    const visualOnly = gp.task.checksOnly && visualReview && gp.task.visualReviewAdapter;
+    routing = routingPreview(visualOnly ? visualReviewerOptions(gp.task) : gp.task);
+    if (!gp.task.checksOnly || visualOnly) {
+      const maxRounds = gateRoundLimit(gp.maxRounds, visualReview);
       const callsPerCycle =
         explicitMaxCalls ??
-        (gp.adaptiveCalls ? adaptiveCallBudget(manifest, gp.task, gp.maxRounds) : gp.task.maxAgentCalls);
+        (gp.adaptiveCalls ? adaptiveCallBudget(manifest, gp.task, maxRounds) : gp.task.maxAgentCalls);
       resolvedReviewConfig = {
-        checksOnly: false,
+        checksOnly: gp.task.checksOnly,
         reviewStrategy: gp.task.reviewStrategy,
         reviewContext: gp.task.reviewContext,
         callsPerCycle,
-        maxRounds: gp.maxRounds,
+        maxRounds,
         smokeCalls: Number.isSafeInteger(options.smokeCalls) && options.smokeCalls >= 0 ? options.smokeCalls : 0,
         improveUX: options.improveUX === true,
         mode: options.mode ?? 'audit',
@@ -624,13 +631,15 @@ export async function projectReadiness(
     secondReview = secondReviewProfile(second);
   }
   if (resolvedReviewConfig) {
-    const jobs = withSecondOpinions(
-      buildReviewJobs(manifest, '', {
-        strategy: resolvedReviewConfig.reviewStrategy,
-        reviewContext: resolvedReviewConfig.reviewContext,
-      }),
-      secondReview,
-    );
+    const jobs = resolvedReviewConfig.checksOnly
+      ? []
+      : withSecondOpinions(
+          buildReviewJobs(manifest, '', {
+            strategy: resolvedReviewConfig.reviewStrategy,
+            reviewContext: resolvedReviewConfig.reviewContext,
+          }),
+          secondReview,
+        );
     const deductSmokeFromMax =
       resolvedReviewConfig.smokeCalls > 0 && (reviewEntry === 'cli' || explicitMaxCalls !== null);
     const plan = reviewBudgetPlan(
@@ -1735,8 +1744,10 @@ export async function installHooksCommand(parsed, { print = console.log, deps = 
     if (r.review)
       print(
         'Review: first full review ' +
-          r.review.scopes +
-          ' reviewer call(s); later rounds reuse unchanged scopes; gate budget ' +
+          r.review.minimumMandatoryCalls +
+          ' reviewer call(s)' +
+          (r.review.visualCalls ? ' (' + r.review.visualCalls + ' visual)' : '') +
+          '. Later rounds reuse unchanged scopes. Gate budget ' +
           r.review.callsPerCycle +
           ' calls per cycle.',
       );

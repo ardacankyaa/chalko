@@ -202,11 +202,14 @@ const VISUAL_REVIEW_SCHEMA = JSON.stringify(
       100,
     ),
     improvementReviews: visualArray(
-      visualObject({
-        imageId: visualText,
-        status: { type: 'string', enum: ['reviewed', 'unreviewed'] },
-        observation: visualText,
-      }),
+      visualOptional(
+        visualObject({
+          imageId: visualText,
+          status: { type: 'string', enum: ['reviewed', 'unreviewed'] },
+          observation: visualText,
+        }),
+        { task: visualText, outcome: { type: 'string', enum: ['clear', 'obstructed'] } },
+      ),
       MAX_VISUAL_INPUTS,
     ),
     opportunities: visualArray(

@@ -45,6 +45,8 @@ import {
   snapshot,
   usesPromptBaseline,
   policyFingerprint,
+  gatePolicySnapshot,
+  gateRoundLimit,
   normalizeStopEvent,
   formatDecision,
   parseGateArguments,
@@ -766,11 +768,15 @@ async function gateCycle({
   // Uncommitted files an earlier session left behind belong to that session while their content is unchanged.
   working.carried = sameSession ? (prior.carried ?? null) : (prior?.endHashes ?? null);
   // Pin the policy before dispatch, including stops whose journey prevents task discovery.
-  const policyUnchanged = async () => {
-    const policyNow = await policyFingerprint(target);
+  const pinPolicy = async () => {
+    const { fingerprint: policyNow, text } = await gatePolicySnapshot(target);
     working.policyPin =
       sameSession && Object.hasOwn(prior, 'policyPin') ? prior.policyPin : (baseline?.policyPin ?? policyNow);
-    return working.policyPin === policyNow;
+    if (working.policyPin !== policyNow) return false;
+    // Use the pinned bytes even when a journey prevents discovery or the checkpoint predates Polish.
+    if (text !== undefined)
+      policy = { ...policy, maxRounds: gateRoundLimit(policy.maxRounds, JSON.parse(text)?.visualReview) };
+    return true;
   };
   const policyChanged = () =>
     human(
@@ -827,7 +833,7 @@ async function gateCycle({
       state = await (deps.createTask ?? createTask)(target, 'audit', policy.task, { origin: 'gate' });
     } catch (error) {
       if (error?.code !== 'invalid_product_journey') throw error;
-      if (!(await policyUnchanged())) return policyChanged();
+      if (!(await pinPolicy())) return policyChanged();
       const journey = await addedJourney(error);
       const items = journey ? [journey] : [];
       const status = journey ? 'Needs review' : 'Blocked';
@@ -880,9 +886,6 @@ async function gateCycle({
     if (fresh) closeCycle(state, prior);
   }
   state.mode = 'audit';
-  // A first full review of a mid-size project needs more than the default calls; cached scopes later cost nothing, so size the cycle to the scope count.
-  if (policy.adaptiveCalls && state.manifest)
-    state.options.maxAgentCalls = adaptiveCallBudget(state.manifest, policy.task, policy.maxRounds);
   if (fresh || !state.gateCycle)
     state.gateCycle = { id: working.cycleId, startedAt: working.startedAt, usageStart: snapshot(state.usage) };
   working.taskId = state.id;
@@ -926,7 +929,10 @@ async function gateCycle({
   state.accepted = working.acceptedPin;
   // Findings open before the session's first stop predate it, wherever they are; only newer ones in files the edit reaches are its own.
   working.knownFindings = sameSession ? (prior.knownFindings ?? null) : knownFindings(state);
-  if (!(await policyUnchanged())) return policyChanged();
+  if (!(await pinPolicy())) return policyChanged();
+  // Size the cycle only after applying the current policy's round limit.
+  if (policy.adaptiveCalls && state.manifest)
+    state.options.maxAgentCalls = adaptiveCallBudget(state.manifest, policy.task, policy.maxRounds);
   state.gateRequirements = { regressionTests: policy.requireTests };
   if (fresh) state.gateRegression = null;
   const validationStop = async ({ revision = state.manifest?.revision ?? null, edited = [], error = null }) => {

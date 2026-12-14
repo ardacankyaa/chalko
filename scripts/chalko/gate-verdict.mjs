@@ -237,7 +237,7 @@ export function decideGate({
         : { decision: 'continue', kind: 'findings', items: untested, deferred: 0 };
     const sent = new Set(gate.sentImprovements);
     const ops =
-      policy.focusedReview || gate.improvementRound || round >= max
+      report.visualReview?.polish || policy.focusedReview || gate.improvementRound || round >= max
         ? []
         : (report.visualReview?.opportunities ?? [])
             .filter(o => typeof o?.id === 'string' && ['high', 'medium'].includes(o.priority) && !sent.has(o.id))

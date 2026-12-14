@@ -20,6 +20,7 @@ When a coding agent tries to stop, Chalko runs authorized project checks and ins
 
 - **Runs inside the agent you already use.** Claude Code, Codex and Antigravity call Chalko through their Stop hook; no new chat window, no hosted service.
 - **Deterministic first.** A standard hook install runs authorized checks without calling a reviewer. `--agent` and `--focused-review` opt into source review. Configured visual review can run independently.
+- **[Polish](docs/COMPLETION-GATE.md#polish).** Set `visualReview.polish` and choose a visual reviewer to check whether users can see what changed and what to do next. The report links each task outcome to a specific view.
 - **Evidence and limits.** The gate records what passed, what remains open, and where it could not complete verification.
 - **Bounded continuations.** The gate limits continuation rounds, reviewer calls and active review time. For Claude Code and Codex, `--max-agent-tokens` estimates whether another host turn fits the request budget. A turn already running can exceed that budget.
 

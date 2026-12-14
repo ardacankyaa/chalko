@@ -50,6 +50,7 @@ export function planReviewJobs(options, manifest, skillHash, { reviewSupport } =
 
 export function uxPolicyError(mode, options, manifest) {
   if (!options.improveUX) return null;
+  if (manifest.visualReview?.polish) return 'Polish keeps suggestions advisory. Choose Polish or --improve-ux.';
   if (manifest.uiuxApply)
     return 'Choose --improve-ux experiments or visualReview.applyOpportunities; both cannot run on the same task';
   if (mode !== 'fix' || options.checksOnly || !manifest.visualReview)

@@ -49,13 +49,13 @@ export const MAX_RELOADS = 3;
 /** Post-assertion screenshots a single journey may opt into. */
 export const MAX_JOURNEY_CAPTURES = 4;
 const CAPTURE_ID = /^[a-zA-Z0-9_-]{1,80}$/;
-/** Ordered, deduplicated capture view IDs declared across journey plans. */
+/** Ordered capture IDs. Keep duplicates visible until the complete view plan is checked. */
 export function journeyCaptureViews(plans = []) {
-  const seen = new Set();
+  const ids = [];
   for (const plan of plans ?? [])
     for (const step of plan?.steps ?? [])
-      if (typeof step?.capture === 'string' && CAPTURE_ID.test(step.capture)) seen.add(step.capture);
-  return [...seen];
+      if (typeof step?.capture === 'string' && CAPTURE_ID.test(step.capture)) ids.push(step.capture);
+  return ids;
 }
 export function productJourney(raw) {
   if (
@@ -482,8 +482,8 @@ export async function runProductJourney(
             }
             let captured = false;
             if (passed && s.capture && typeof onCapture === 'function') {
-              await beforeDeadline(() => onCapture(s.capture, page));
-              captured = true;
+              // Existing callbacks complete without returning a value. An explicit false means the shot was skipped.
+              captured = (await beforeDeadline(() => onCapture(s.capture, page))) !== false;
             }
             steps.push({
               action: s.action,
@@ -491,7 +491,7 @@ export async function runProductJourney(
               actual,
               expected: s.expected,
               passed,
-              ...(captured ? { captured: true } : {}),
+              ...(captured ? { captured: true, capture: s.capture } : {}),
             });
             if (!passed) break;
             continue;
@@ -603,6 +603,9 @@ export function productJourneyEvidence(plans, records, revision) {
     for (const [i, s] of r.steps.entries()) {
       if (!s || typeof s !== 'object' || Array.isArray(s)) throw Error('Stale or unbound interaction evidence');
       const planned = p.steps[i];
+      // Older packets recorded only the boolean. New receipts identify the exact assertion image.
+      if (s.capture !== undefined && (s.captured !== true || s.capture !== planned.capture))
+        throw Error('Interaction capture evidence mismatch');
       if (
         typeof s.passed !== 'boolean' ||
         s.action !== planned.action ||

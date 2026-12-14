@@ -17,8 +17,12 @@ const list = (values, max = 40) => Array.isArray(values) && values.length <= max
 export function parseVisualReview(
   raw,
   receipts,
-  { requireImprovementReview = false, structuralContract = false } = {},
+  { polish = false, requireImprovementReview = false, structuralContract = false } = {},
 ) {
+  if (polish) {
+    requireImprovementReview = true;
+    structuralContract = true;
+  }
   if (
     !Array.isArray(receipts) ||
     receipts.length < 1 ||
@@ -149,7 +153,7 @@ export function parseVisualReview(
   const sharedFindingAssessments = assessments
     .filter(a => a.status === 'finding' && !validated.some(f => f.imageId === a.imageId && f.dimension === a.dimension))
     .map(a => ({ imageId: a.imageId, dimension: a.dimension, observation: a.observation }));
-  const improvements = parseVisualOpportunities(data, receipts, { required: requireImprovementReview });
+  const improvements = parseVisualOpportunities(data, receipts, { required: requireImprovementReview, polish });
   const unreviewed = assessments
     .filter(a => a.status === 'unreviewed')
     .map(a => ({ imageId: a.imageId, dimension: a.dimension }));
@@ -513,11 +517,19 @@ export function measuredContradiction(finding, metrics, texts = []) {
   }
   return details.join(' ');
 }
+/** Keep the sealed structural snapshot unchanged. Polish needs all reported evidence at settlement and replay,
+ * even when measurements or acceptance clear the two highest-ranked findings. */
+export function visualEvidenceFindings(review, polish) {
+  const primary = review.findings ?? [];
+  if (!polish || !review.overflowFindings?.length) return primary;
+  return [...primary, ...review.overflowFindings];
+}
+
 /** Keep a demonstrated finding on the same pixels under the same policy until a measurement
  * contradicts it, a person accepts it, or the screenshot changes. A model pass alone cannot clear it. */
 export function settleVisualReview(
   review,
-  { metrics = {}, texts = {}, history = [], accepted = [], record = {} } = {},
+  { metrics = {}, texts = {}, history = [], accepted = [], record = {}, polish = false } = {},
 ) {
   const shaOf = new Map((review.imageReceipts ?? []).map(i => [i.id, i.sha256])),
     blocking = [],
@@ -574,7 +586,7 @@ export function settleVisualReview(
     open.add(dimension);
     blocking.push(item);
   }
-  for (const f of review.findings ?? []) add(f, record);
+  for (const f of visualEvidenceFindings(review, polish)) add(f, record);
   // Current defects remain separate. Carry at most one older blocking finding per view/dimension
   // so repeated reviews do not inflate repair prompts and cannot erase the evidence by omission.
   for (const r of earlier) for (const f of r.findings ?? []) if (same(r, f.imageId)) add(f, r, true);

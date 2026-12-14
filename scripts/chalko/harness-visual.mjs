@@ -99,6 +99,7 @@ export async function finishedVisualGroup(state, saved, receipts, binding) {
     const review = parseVisualReview(raw.text, receipts, {
       requireImprovementReview: true,
       structuralContract: Boolean(state.manifest.visualReview?.structuralContract),
+      polish: state.manifest.visualReview?.polish,
     });
     return { result: { ...raw, log: saved.log, logHash: saved.logHash, route: saved.route }, review };
   } catch {
@@ -106,8 +107,15 @@ export async function finishedVisualGroup(state, saved, receipts, binding) {
   }
 }
 
+const POLISH_REVIEW = [
+  'Polish: independently walk through the intended task using the brief, visible states and recorded journey evidence. For slides, identify the takeaway the audience should be able to extract.',
+  'For each reviewed improvementReviews entry also include "task" (the user decision or action, max 500 characters) and "outcome" ("clear" or "obstructed"). In observation cite the exact visible evidence, including the relevant step or region. If the evidence is insufficient use status "unreviewed" and explain the gap.',
+  'Check whether someone can tell what changed, what remains and what to do next. Passing checks alone cannot establish clarity. For each obstructed view report a matching structural finding with region, criterion, actual, expected, reproduction, userImpact and structuralRevision. Limit findings to two per group.',
+  'Keep preferences advisory. A clear result needs no suggested changes. Do not infer audio or motion from still images.',
+].join(' ');
+
 const RETRYABLE_VISUAL_REVIEW =
-  /^(?:Incomplete visual review coverage|Invalid visual assessment|Duplicate visual assessment|Contradictory or invalid visual finding|Visual finding assessment lacks evidence|Invalid visual review size|Invalid improvement review coverage or opportunities array|Invalid improvement image review|Duplicate improvement review coverage|Invalid or unanchored improvement opportunity or verification|Duplicate improvement opportunity|Invalid opportunity taste flag)$/;
+  /^(?:Polish requires .*|Incomplete visual review coverage|Invalid visual assessment|Duplicate visual assessment|Contradictory or invalid visual finding|Visual finding assessment lacks evidence|Invalid visual review size|Invalid improvement review coverage or opportunities array|Invalid improvement image review|Duplicate improvement review coverage|Invalid or unanchored improvement opportunity or verification|Duplicate improvement opportunity|Invalid opportunity taste flag)$/;
 
 export async function invokeVisualGroupCall(
   state,
@@ -205,6 +213,7 @@ export async function invokeVisualGroupCall(
       const review = parseVisualReview(result.text, receipts, {
         requireImprovementReview: true,
         structuralContract: Boolean(state.manifest.visualReview?.structuralContract),
+        polish: state.manifest.visualReview?.polish,
       });
       if (binding) {
         progress.done[slot] = await sealed(state, {
@@ -328,7 +337,7 @@ export async function visualPhase(state, invokeAgent, deadline, now = Date.now, 
       (capture.interactionChecks?.length
         ? '\nActual local interaction-check receipts: ' + JSON.stringify(capture.interactionChecks)
         : '') +
-      earlierVisualFindings(state, receipts) +
+      (state.manifest.visualReview.polish ? '\n' + POLISH_REVIEW : earlierVisualFindings(state, receipts)) +
       (groups.length > 1
         ? '\nThis is group ' +
           (index + 1) +

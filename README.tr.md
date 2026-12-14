@@ -16,6 +16,7 @@ Bir kodlama ajanı işi bitirip durmak istediğinde Chalko devreye girer: projen
 - **Zaten kullandığın ajanın içinde çalışır.** Claude Code, Codex ve Antigravity, Chalko'yu Stop hook'u üzerinden çağırır. Yeni bir sohbet penceresi ya da sunucu yoktur.
 - **Yerelde çalışır, veri toplamaz.** Her şey kendi bilgisayarında olur.
 - **Önce kesin kontroller.** Standart kurulum yalnızca izin verdiğin kontrolleri çalıştırır; model ile kaynak ve görsel inceleme isteğe bağlıdır.
+- **[Polish](docs/COMPLETION-GATE.md#polish).** `visualReview.polish` seçeneğini açıp bir görsel inceleyici seçtiğinde model, her ekranda kullanıcının neyi anlayabildiğini değerlendirir. Örneğin ödeme sonrası hangi ürünlerin ödendiğini kontrol eder. Zevke dayalı öneriler ek düzeltme turu başlatmaz.
 - **Kanıt ve sınırlar.** Neyin geçtiği, neyin açık kaldığı ve neyin doğrulanamadığı kaydedilir.
 
 ## Neleri kontrol eder

@@ -20,7 +20,12 @@ import {
   VISUAL_DIMENSIONS,
   MAX_STRUCTURAL_FINDINGS,
 } from '../scripts/chalko/visual-review.mjs';
-import { productJourney, runProductJourney, MAX_JOURNEY_CAPTURES } from '../scripts/chalko/product-journeys.mjs';
+import {
+  productJourney,
+  productJourneyEvidence,
+  runProductJourney,
+  MAX_JOURNEY_CAPTURES,
+} from '../scripts/chalko/product-journeys.mjs';
 
 const VALID_1X1_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
@@ -470,6 +475,19 @@ test('productJourney validates opt-in capture on assertion steps and runProductJ
   assert.equal(passRun.passed, true);
   assert.deepEqual(captured, ['slide-2-middle']);
   assert.equal(passRun.steps[1].captured, true);
+  assert.equal(passRun.steps[1].capture, 'slide-2-middle');
+  const verify = () => productJourneyEvidence([valid], [passRun], 'rev-1');
+  assert.deepEqual(verify(), [passRun]);
+  passRun.steps[1].capture = 'a-different-view';
+  assert.throws(verify, /capture/i);
+  delete passRun.steps[1].capture;
+  assert.deepEqual(verify(), [passRun], 'legacy receipts with only a captured flag still replay');
+  const skipped = await runProductJourney(fakePage, 'http://127.0.0.1:4123/', valid, {
+    sourceRevision: 'rev-1',
+    onCapture: async () => false,
+  });
+  assert.equal(skipped.steps[1].captured, undefined);
+  assert.equal(skipped.steps[1].capture, undefined);
 
   // Failing assertion must NOT invoke onCapture
   const capturedFail = [];

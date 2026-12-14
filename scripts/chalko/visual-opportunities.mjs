@@ -14,7 +14,7 @@ export const UIUX_AREAS = Object.freeze([
 const methods = ['render-check', 'interaction-test', 'user-study'];
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 /** Static observations and testable hypotheses; never attest measured usability or applied improvements. */
-export function parseVisualOpportunities(data, receipts, { required = false } = {}) {
+export function parseVisualOpportunities(data, receipts, { required = false, polish = false } = {}) {
   const byId = new Map(receipts.map(r => [r.id, r])),
     reviews = new Map(),
     supplied = data.improvementReviews !== undefined || data.opportunities !== undefined;
@@ -30,7 +30,20 @@ export function parseVisualOpportunities(data, receipts, { required = false } = 
       if (!r || !byId.has(r.imageId) || !['reviewed', 'unreviewed'].includes(r.status) || !text(r.observation))
         throw Error('Invalid improvement image review');
       if (reviews.has(r.imageId)) throw Error('Duplicate improvement review coverage');
-      reviews.set(r.imageId, { imageId: r.imageId, status: r.status, observation: r.observation });
+      const review = { imageId: r.imageId, status: r.status, observation: r.observation };
+      if (polish && r.status === 'reviewed') {
+        if (
+          !text(r.task, 500) ||
+          !['clear', 'obstructed'].includes(r.outcome) ||
+          (r.outcome === 'obstructed' && !data.findings.some(f => f.imageId === r.imageId))
+        )
+          throw Error(
+            'Polish requires a task and outcome per reviewed view and a matching finding for each obstruction',
+          );
+        review.task = r.task;
+        review.outcome = r.outcome;
+      }
+      reviews.set(r.imageId, review);
     }
   }
   const unreviewedImages = receipts.filter(r => reviews.get(r.id)?.status !== 'reviewed').map(r => r.id);

@@ -1630,7 +1630,7 @@ export async function runJourneys(
       );
       const page = await context.newPage();
       const onCapture = async (viewId, targetPage) => {
-        if (result.views.length >= MAX_VISUAL_VIEWS || result.views.some(v => v.id === viewId)) return;
+        if (result.views.length >= MAX_VISUAL_VIEWS || result.views.some(v => v.id === viewId)) return false;
         const shotDir = join(root, EVIDENCE_DIR);
         await mkdir(shotDir, { recursive: true, mode: 0o700 });
         const rel = EVIDENCE_DIR + '/view-' + viewId + '.png';
@@ -1644,6 +1644,7 @@ export async function runJourneys(
           problems: [],
           journeyId: plan.id,
         });
+        return true;
       };
       result.interactionChecks.push(
         await runProductJourney(page, origin + jRoute, plan, {

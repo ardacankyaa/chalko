@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseVisualReview, VISUAL_DIMENSIONS } from '../scripts/chalko/visual-review.mjs';
+import { parseVisualReview, settleVisualReview, VISUAL_DIMENSIONS } from '../scripts/chalko/visual-review.mjs';
 const images = [
   { id: 'reference', sha256: 'a'.repeat(64), width: 600, height: 320, bytes: 100 },
   { id: 'candidate', sha256: 'b'.repeat(64), width: 600, height: 320, bytes: 100 },
@@ -123,4 +123,67 @@ test('a finding marker without evidence, malformed JSON or a missing receipt can
   assert.throws(() => parseVisualReview(JSON.stringify(r), images));
   assert.throws(() => parseVisualReview('All images are fine', images));
   assert.throws(() => parseVisualReview(JSON.stringify(report()), []));
+});
+
+test('Polish retains an unresolved obstruction when measurements dismiss the top two findings', () => {
+  const r = report();
+  r.improvementReviews = images.map(({ id }) => ({
+    imageId: id,
+    status: 'reviewed',
+    task: 'Identify paid items',
+    outcome: 'obstructed',
+    observation: 'Payment confirmation is hard to locate.',
+  }));
+  r.opportunities = [];
+  r.findings = [...images, images[1]].map(({ id }, i) => ({
+    imageId: id,
+    dimension: i < 2 ? 'layout' : 'interaction-affordance',
+    severity: i < 2 ? 'high' : 'medium',
+    title: i < 2 ? 'Horizontal overflow' : 'Missing paid marker',
+    region: 'Payment details',
+    criterion: 'Show the paid items',
+    expected: 'Payment visible',
+    actual: 'Paid status is missing',
+    userImpact: 'Duplicate payment',
+    reproduction: ['Pay for tea'],
+    structuralRevision: 'Show payment status beside the item',
+  }));
+  const review = parseVisualReview(JSON.stringify(r), images, { polish: true });
+  const metrics = Object.fromEntries(images.map(({ id }) => [id, { 'overflow.horizontal': 0 }]));
+  const settled = settleVisualReview(review, { metrics, polish: true });
+  assert.equal(settled.status, 'findings');
+  assert.deepEqual(
+    settled.findings.map(f => f.title),
+    ['Missing paid marker'],
+  );
+  assert.equal(settled.setAside.length, 2);
+});
+
+test('Polish requires a task outcome for each reviewed image and evidence for any obstacle', () => {
+  const r = {
+    ...report(),
+    opportunities: [],
+    improvementReviews: images.map(i => ({
+      imageId: i.id,
+      status: 'reviewed',
+      observation: 'The line lists the paid item and outstanding amount.',
+      task: 'Identify the remaining balance',
+      outcome: 'clear',
+    })),
+  };
+  const parse = () => parseVisualReview(JSON.stringify(r), images, { polish: true });
+  assert.equal(parse().improvementReview.reviews[0].outcome, 'clear');
+  delete r.improvementReviews[0].task;
+  assert.throws(parse, /Polish/);
+  r.improvementReviews[0].task = 'Check payment';
+  r.improvementReviews[0].outcome = 'obstructed';
+  assert.throws(parse, /Polish/);
+  r.improvementReviews[0] = {
+    imageId: 'reference',
+    status: 'unreviewed',
+    observation: 'The supplied pixels do not establish audio quality.',
+  };
+  assert.equal(parse().status, 'incomplete');
+  r.improvementReviews = [];
+  assert.equal(parse().status, 'incomplete');
 });

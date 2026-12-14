@@ -20,6 +20,14 @@ For UI changes, inspect the rendered screenshots alongside the interaction resul
 
 The unit suite blocks direct browser launches from the test process. Its guard does not reach a browser launched by a CLI or other child process. Put tests that start a browser through a child process in `test/e2e/` too.
 
+### Offline Polish payment comparison
+
+Run `node --import ./test/support/isolate-owner-data.mjs --test test/e2e/chalko-polish.test.mjs` with Chrome installed. Check that the test ran without a browser skip.
+
+The test first pays for tea in Chrome without a gate and captures two reference images at 390 × 900. Both show €5 remaining. Only the corrected fixture marks the tea as paid. The checks-only gate confirms the balance without calling a reviewer or granting full verification. With Polish enabled, a synthetic reviewer matches the captured PNG against the two reference hashes, reports the missing marker and checks the revised capture. An unknown image fails the test.
+
+This checks evidence delivery, Stop decisions and replay. The test supplies the repair. It does not measure a live model's ability to discover or fix the issue, token usage or user benefit.
+
 ## From offline checks to a native pilot
 
 1. Reproduce the problem with a focused local check and verify the fix. Use saved-output replay when the evidence can be checked without a new model call.

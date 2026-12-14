@@ -504,3 +504,60 @@ test('incomplete visual review coverage retries once in a fresh session and veri
   assert.equal(mismatchAttempts, 1, 'transport receipt mismatches are never retried');
   assert.match(s2.stopReason, /receipts or cleanup/i);
 });
+
+test('Polish cannot silently accept incompatible review or application settings', async t => {
+  for (const options of [
+    { polish: 'yes' },
+    { polish: true, structuralContract: false },
+    { polish: true, applyOpportunities: 'auto' },
+  ])
+    await assert.rejects(fixture(t, { ...policy, ...options }), /polish/i);
+  const s = await fixture(t, { ...policy, polish: true });
+  assert.equal(s.manifest.visualReview.structuralContract, true);
+  assert.equal(s.manifest.visualReview.polish, true);
+});
+
+test('Polish keeps an authenticated defect on unchanged pixels even when a fresh reviewer overlooks it', async t => {
+  const s = await fixture(t, { ...policy, polish: true, brief: 'Choose the primary action' });
+  let calls = 0;
+  const deps = {
+    executeCheck: o => capture(s, o),
+    invokeAgent: async o => {
+      if (o.purpose !== 'visual-review') return source(o);
+      calls++;
+      assert.equal(o.readOnly, true);
+      const reply = response(o, { finding: calls === 1 });
+      const data = JSON.parse(reply.text);
+      for (const r of data.improvementReviews)
+        Object.assign(r, {
+          task: 'Choose the primary action',
+          outcome: calls === 1 && r.imageId === 'desktop' ? 'obstructed' : 'clear',
+        });
+      if (calls === 1)
+        Object.assign(data.findings[0], {
+          region: 'Action row',
+          criterion: 'Separate controls',
+          userImpact: 'Cannot reach action',
+          structuralRevision: 'Stack controls',
+        });
+      if (calls === 1) {
+        const finding = data.findings[0];
+        data.findings.push(
+          { ...finding, title: 'Unclear hierarchy', dimension: 'hierarchy' },
+          { ...finding, title: 'Hidden status', dimension: 'readability', severity: 'medium' },
+        );
+      }
+      return { ...reply, text: JSON.stringify(data) };
+    },
+  };
+  await runTask(s, deps);
+  assert.equal((await statusReport(s)).visualReview.status, 'findings');
+  await writeFile(join(s.root, 'app.js'), 'export const answer=45;\n');
+  await runTask(s, deps);
+  assert.equal(calls, 2);
+  const report = await statusReport(await loadTask(s.root));
+  assert.equal(report.visualReview.status, 'findings');
+  assert.ok(report.visualReview.findings[0].reviewConflict);
+  assert.ok(report.visualReview.findings.some(f => f.title === 'Hidden status' && f.reviewConflict));
+  assert.notEqual(report.gate.status, 'Verified');
+});

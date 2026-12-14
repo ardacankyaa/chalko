@@ -849,6 +849,19 @@ export function reportMarkdown({
     if (policy.note) human.push(policy.note);
     for (const l of (report.coverageLimits ?? []).slice(0, 10))
       human.push('Coverage limit (' + l.jobId + '): ' + clip(l.limit, 300));
+    if (report.visualReview?.polish) {
+      human.push('Polish scope is limited to still images and recorded journeys. Audio and motion remain unreviewed.');
+      for (const view of report.visualReview.improvementReview?.reviews ?? [])
+        human.push(
+          'Polish · ' +
+            clip(view.imageId, 80) +
+            ' · ' +
+            (view.outcome ?? 'unreviewed') +
+            ' — ' +
+            (view.task ? clip(sanitizeReportText(view.task), 180) + '. ' : '') +
+            clip(sanitizeReportText(view.observation), 300),
+        );
+    }
     const ops = report.visualReview?.opportunities ?? [];
     if (ops.length)
       human.push(

@@ -214,6 +214,34 @@ The built-in check creates one view per route and viewport, up to 16 views. The 
 
 Without custom criteria, the reviewer assesses layout, hierarchy, readability, contrast, target size, consistency and task clarity. The gate can set aside [visual findings](#visual-findings-the-gate-does-not-send-back) under the rules below. It sends high and medium UX opportunities once per cycle outside the focused review profile and asks the agent to act only if the stated criterion currently fails. This review assesses static captures. The built-in check covers the initial render, sampled static-preview controls and configured journeys in `checks/added/`.
 
+#### Polish
+
+Polish is an opt-in review of what a person can accomplish from each visible state. For example, a checkout can calculate the correct balance while leaving it unclear which items were paid. Add the following to `chalko.config.json` and adapt the brief to your task.
+
+```json
+{
+  "visualReview": {
+    "polish": true,
+    "brief": "After a partial payment show which items were paid and the remaining balance."
+  }
+}
+```
+
+On a trusted project with a UI target, preview the hook and then install it with a vision-capable reviewer. The example uses Codex.
+
+```sh
+chalko install-hooks . --harness codex --trust-checks --visual-agent codex --dry-run
+chalko install-hooks . --harness codex --trust-checks --visual-agent codex --verify
+```
+
+The standard checks-only install makes no reviewer calls. The example authorizes visual review. Add `--agent codex` to both commands to opt into source review as well. A missing source review can still prevent Verified.
+
+- Configure a journey with a named `capture` on an assertion to inspect a state after a click. The browser executes the journey. A separate read-only reviewer sees the captured views, measured evidence, journey results and declared brief. It receives neither the producing conversation nor earlier reviewer conclusions. Use `preset: "presentation"` with `ui.sections` for individual slides.
+- With the built-in browser check, keep the combined total of route and viewport pairs, journey captures and section views at 16 or fewer. Use unique IDs even when ignoring letter case. Polish rejects an ambiguous or oversized plan. Use `chalko preflight . --entry gate --visual-agent codex --json` to preview visual calls. Each captured assertion in `visualReview.interactionEvidence.checks[].steps[]` names its image in `capture`.
+- Polish uses the existing visual calls. Check `visualReview.improvementReview.reviews` in `chalko status --json` for each image's task, observation and outcome (`clear` or `obstructed`). Unreviewed views keep coverage incomplete. Each obstruction needs a finding for the same view, including the region, violated criterion, reproduction steps, user impact and suggested revision. A model can still miss a defect.
+- The Stop hook sends actionable findings to the producing session and rechecks changed evidence. Polish asks for two findings at most per group. It also checks any extra findings against measurements and accepted exceptions, so an unresolved obstruction can still reach the producing session. The hook permits at most two continuation rounds per cycle, respecting smaller limits even when a journey is invalid. Suggestions remain advisory. Keep `--improve-ux` and automatic `applyOpportunities` off when using Polish.
+- Review covers PNGs and declared browser evidence. The current adapters supply no audio or video streams. Both appear as `unreviewed` in `visualReview.mediaCoverage`. A passing visual result cannot certify sound or motion.
+
 **Default thresholds** (maximum allowed per view; mobile means viewport width < 768 px):
 
 | Key                                                                                                                                                                                                                                                                                       | Mobile       | Desktop      |
