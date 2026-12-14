@@ -32,6 +32,20 @@ test('MCP bridge exposes next coverage without executing work or repeating claim
   assert.equal(state.jobs[0].status, 'done');
   assert.equal(state.jobs[1].status, 'pending');
 });
+test('review bridge rejects inherited names and tools from other servers without a write', async () => {
+  const state = createRun();
+  const before = structuredClone(state);
+  let writes = 0;
+  const handle = createBridge({ state, save: async () => writes++ });
+  for (const name of ['__proto__', 'constructor', 'toString', 'run_registered_checks', 'run_required_checks']) {
+    const { result } = await handle(request(1, name));
+    assert.equal(result.isError, true, name);
+    assert.equal(result.content[0].text, 'Unknown review tool');
+  }
+  assert.equal(writes, 0);
+  assert.deepEqual(state, before);
+});
+
 test('MCP bridge rejects invented job results without changing the ledger', async () => {
   const state = createRun();
   const response = await createBridge({ state })(

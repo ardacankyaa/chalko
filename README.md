@@ -199,6 +199,8 @@ Chalko works without configuration for common Node.js and static-page projects. 
 
 Bug reports, fixes and new adapters are welcome. Read the [contributing guide](https://github.com/ardacankyaa/chalko/blob/main/CONTRIBUTING.md) before opening a pull request, and report security problems privately as described in the [security policy](https://github.com/ardacankyaa/chalko/blob/main/SECURITY.md). Everyone taking part is expected to follow the [code of conduct](https://github.com/ardacankyaa/chalko/blob/main/CODE_OF_CONDUCT.md).
 
+See the [privacy policy](PRIVACY.md) for local records, model inputs, browser captures and deletion.
+
 ## License
 
 Copyright 2026 Arda Çankaya. Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for third-party notices.

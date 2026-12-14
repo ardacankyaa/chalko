@@ -214,16 +214,22 @@ test('the packaged runtime never registers the unpackaged benchmark product-chec
         path + ' must not enable registered product checks',
       );
 });
+test('the distributed CLI includes its privacy policy', () => {
+  assert.ok(covered('PRIVACY.md'));
+  assert.ok(statSync(join(repo, 'PRIVACY.md')).isFile());
+});
+
 test('playwright is an optional dependency in package.json and package-lock.json', () => {
   assert.equal(pkg.dependencies?.playwright, undefined);
-  assert.equal(pkg.optionalDependencies?.playwright, '1.64.1');
+  assert.equal(pkg.optionalDependencies?.playwright, '1.66.0');
   const lock = JSON.parse(readFileSync(join(repo, 'package-lock.json'), 'utf8')),
     root = lock.packages[''];
   assert.equal(root.dependencies?.playwright, undefined);
-  assert.equal(root.optionalDependencies?.playwright, '1.64.1');
+  assert.equal(root.optionalDependencies?.playwright, '1.66.0');
   for (const name of ['playwright', 'playwright-core'])
     assert.equal(lock.packages['node_modules/' + name]?.optional, true, name + ' is optional in the lock');
-  assert.equal(lock.packages['node_modules/playwright'].version, '1.64.1');
+  assert.equal(lock.packages['node_modules/playwright'].version, '1.66.0');
+  assert.equal(lock.packages['node_modules/playwright-core'].version, '1.66.0');
 });
 test('adapter guide examples are packaged and Pages workflow stays manual-dispatch', () => {
   assert.equal(covered('examples/adapter.config.json'), true);

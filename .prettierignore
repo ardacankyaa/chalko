@@ -3,6 +3,8 @@
 *.css
 !web/**/*.html
 !web/**/*.css
+!site/*.html
+!site/*.css
 *.py
 *.cs
 *.ps1

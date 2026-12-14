@@ -74,6 +74,8 @@ Aynı görev, aynı model ve aynı sınırlarla bir kez yalnız ajan (A), bir ke
 
 Belgeler İngilizcedir: [entegrasyon rehberi](docs/INTEGRATION.md), [tamamlama kapısı](docs/COMPLETION-GATE.md), [CLI başvurusu](docs/CHALKO.md), [güvenlik ve koruma](docs/SECURITY-AND-PROTECTION.md), [adaptör protokolü](docs/ADAPTER-PROTOCOL.md), [durum ve bilinen sınırlar](docs/STATUS.md).
 
+Yerel kayıtlar, model girdileri ve ekran görüntüleri için [gizlilik politikasına](PRIVACY.md) bakın.
+
 ## Lisans
 
 Telif hakkı 2026 Arda Çankaya. [Apache License 2.0](LICENSE) ile lisanslanmıştır; üçüncü taraf bildirimleri [NOTICE](NOTICE) dosyasındadır.

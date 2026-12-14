@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 540 468">
+<title>CHALKO review layers</title>
+<defs>
+<pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="1" fill="#cac8bc"/></pattern>
+<pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(25)"><path stroke="#272b23" opacity=".24" d="M0 0v5"/></pattern>
+<path id="surface" d="M-168 -7 -13 -88Q0 -95 13 -88L168 -7Q181 0 168 7L13 88Q0 95 -13 88L-168 7Q-181 0 -168 -7Z"/>
+<path id="edge" d="M-174.5 0V15Q-174.5 19 -168 22L-13 103Q0 110 13 103L168 22Q174.5 19 174.5 15V0L0 84Z"/>
+<path id="plus" d="M-6 0H6M0 -6V6"/>
+<g id="bolts" fill="none" stroke-width="1.4"><ellipse cx="-144" cy="0" rx="4.5" ry="2.5"/><ellipse cx="144" cy="0" rx="4.5" ry="2.5"/><ellipse cy="-75" rx="4.5" ry="2.5"/><ellipse cy="75" rx="4.5" ry="2.5"/></g>
+</defs>
+<path fill="url(#grid)" d="M20 18H530V457H20Z"/>
+<g stroke="#a9aaa0" fill="none" stroke-dasharray="4 5"><path d="m38 310 462 -242M38 168l462 241M275 15v432M42 254l463 -242M50 244l395 206"/></g>
+<g stroke="#6f7268"><use xlink:href="#plus" x="40" y="40"/><use xlink:href="#plus" x="504" y="40"/><use xlink:href="#plus" x="40" y="424"/><use xlink:href="#plus" x="504" y="424"/></g>
+<g transform="translate(275 339)">
+<use xlink:href="#surface" fill="url(#hatch)" x="8" y="28"/>
+<use xlink:href="#edge" fill="#181c18" stroke="#171c16"/>
+<use xlink:href="#surface" fill="#373d36" stroke="#171c16" stroke-width="1.7"/>
+<use xlink:href="#bolts" stroke="#d1d4c5"/>
+<g transform="matrix(1 .52 -1 .52 1 14)" stroke="#f4f2e8" stroke-width="6" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="M-24 -11 -39 5 -24 21M24 -11 39 5 24 21M7 -19 -7 29"/></g>
+<path d="M-157 13v5m6 -2v5m6 -2v5m6 -2v5" stroke="#f7f3eb" stroke-width="2"/>
+</g>
+<g stroke="#55594f" stroke-dasharray="4 4"><path d="M131 149V339M419 149V339M275 208V414"/></g>
+<g transform="translate(275 231)" stroke="#262922" stroke-width="1.6">
+<use xlink:href="#edge" fill="#d1d1c6"/>
+<use xlink:href="#edge" fill="url(#hatch)" stroke="none"/>
+<use xlink:href="#surface" fill="#fdfcf6"/>
+<use xlink:href="#bolts"/>
+<g stroke-width="5" stroke-linecap="round" transform="matrix(1 .52 -1 .52 -4 12)"><path d="M-46 -12H30M-46 5H7M-46 22H23M-46 39H-10"/><path d="M40 -12H51M17 5H54M33 22H46" stroke="#d85b36"/></g>
+</g>
+<path d="M131 135V231M419 135V231M275 211V306" stroke="#55594f" stroke-dasharray="4 4"/>
+<g transform="translate(275 121)" stroke="#742e18" stroke-width="1.6">
+<use xlink:href="#edge" fill="#b73f1d"/>
+<use xlink:href="#edge" fill="url(#hatch)" stroke="none"/>
+<use xlink:href="#surface" fill="#e9673d"/>
+<use xlink:href="#bolts"/>
+<path d="M-124 0 0 -65 124 0 0 65Z" fill="none" stroke="#ffb99c"/>
+<path d="m-57 1 39 23 76 -47" stroke="#903417" stroke-width="18" fill="none" stroke-linejoin="round" transform="translate(0 4)"/>
+<path d="m-57 1 39 23 76 -47" stroke="#fffaf0" stroke-width="18" fill="none" stroke-linejoin="round"/>
+</g>
+<g fill="none" stroke="#72746a" stroke-width="1.2"><path d="M145 90 96 63H52M404 258l55 29h43M143 374l-44 23H51"/></g>
+<g fill="#262922"><circle cx="145" cy="90" r="3"/><circle cx="404" cy="258" r="3"/><circle cx="143" cy="374" r="3"/></g>
+</svg>

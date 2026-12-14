@@ -74,6 +74,51 @@ function commitState(target, next) {
   Object.assign(target, next);
 }
 export function createBridge({ state, save = async () => {}, now = () => Date.now() }) {
+  function get_review_state() {
+    return state;
+  }
+  async function claim_review_job() {
+    const draft = structuredClone(state);
+    const running = draft.status === 'active' ? draft.jobs.find(j => j.status === 'running') : null;
+    const job = running || nextJob(draft, now());
+    if (job && !running) claimJob(draft, job.id, now());
+    await save(draft);
+    commitState(state, draft);
+    return {
+      status: state.status,
+      job: job || null,
+      route: job?.selection || null,
+      routingMode: 'advisory; host capabilities govern execution',
+      finding: state.findings.find(f => f.id === job?.findingId) || null,
+      context: reviewContext(state, job),
+      decisions: reviewContext(state, job).decisions,
+      retryAt: state.retryAt,
+    };
+  }
+  async function report_review_result(args) {
+    const draft = structuredClone(state);
+    applyResult(draft, args.jobId, args.result, now());
+    nextJob(draft, now());
+    await save(draft);
+    commitState(state, draft);
+    return { status: state.status, phase: state.phase };
+  }
+  async function report_review_quota(args) {
+    const draft = structuredClone(state);
+    suspendForQuota(draft, args.jobId, { retryAt: args.retryAt }, now());
+    await save(draft);
+    commitState(state, draft);
+    return { status: state.status, retryAt: state.retryAt };
+  }
+  async function set_review_paused(args) {
+    if (typeof args.paused !== 'boolean') throw Error('paused must be boolean');
+    const draft = structuredClone(state);
+    if (args.paused) pauseRun(draft, now());
+    else resumeRun(draft, now());
+    await save(draft);
+    commitState(state, draft);
+    return { status: state.status };
+  }
   return async function handle(message) {
     const respond = result => ({ jsonrpc: '2.0', id: message.id, result });
     if (message.id === undefined) return null;
@@ -96,46 +141,25 @@ export function createBridge({ state, save = async () => {}, now = () => Date.no
     try {
       const { name, arguments: args = {} } = message.params || {};
       let value;
-      if (name === 'get_review_state') value = state;
-      else if (name === 'claim_review_job') {
-        const draft = structuredClone(state);
-        const running = draft.status === 'active' ? draft.jobs.find(j => j.status === 'running') : null;
-        const job = running || nextJob(draft, now());
-        if (job && !running) claimJob(draft, job.id, now());
-        await save(draft);
-        commitState(state, draft);
-        value = {
-          status: state.status,
-          job: job || null,
-          route: job?.selection || null,
-          routingMode: 'advisory; host capabilities govern execution',
-          finding: state.findings.find(f => f.id === job?.findingId) || null,
-          context: reviewContext(state, job),
-          decisions: reviewContext(state, job).decisions,
-          retryAt: state.retryAt,
-        };
-      } else if (name === 'report_review_result') {
-        const draft = structuredClone(state);
-        applyResult(draft, args.jobId, args.result, now());
-        nextJob(draft, now());
-        await save(draft);
-        commitState(state, draft);
-        value = { status: state.status, phase: state.phase };
-      } else if (name === 'report_review_quota') {
-        const draft = structuredClone(state);
-        suspendForQuota(draft, args.jobId, { retryAt: args.retryAt }, now());
-        await save(draft);
-        commitState(state, draft);
-        value = { status: state.status, retryAt: state.retryAt };
-      } else if (name === 'set_review_paused') {
-        if (typeof args.paused !== 'boolean') throw Error('paused must be boolean');
-        const draft = structuredClone(state);
-        if (args.paused) pauseRun(draft, now());
-        else resumeRun(draft, now());
-        await save(draft);
-        commitState(state, draft);
-        value = { status: state.status };
-      } else throw Error('Unknown review tool');
+      switch (name) {
+        case 'get_review_state':
+          value = get_review_state();
+          break;
+        case 'claim_review_job':
+          value = await claim_review_job();
+          break;
+        case 'report_review_result':
+          value = await report_review_result(args);
+          break;
+        case 'report_review_quota':
+          value = await report_review_quota(args);
+          break;
+        case 'set_review_paused':
+          value = await set_review_paused(args);
+          break;
+        default:
+          throw Error('Unknown review tool');
+      }
       return respond({ content: [{ type: 'text', text: JSON.stringify(value) }] });
     } catch (e) {
       return respond({ content: [{ type: 'text', text: e.message }], isError: true });

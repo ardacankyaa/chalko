@@ -121,6 +121,9 @@ export function serveRequiredChecks(checks, { input = process.stdin, output = pr
           Object.keys(m.params.arguments).length))
     )
       return error(-32602, 'Only the argument-free required check run is available');
+    return run_required_checks(reply);
+  };
+  async function run_required_checks(reply) {
     if (busy || runs >= MAX_REQUIRED_CHECK_RUNS)
       return reply({
         content: [
@@ -147,7 +150,7 @@ export function serveRequiredChecks(checks, { input = process.stdin, output = pr
     } finally {
       busy = false;
     }
-  };
+  }
   const lines = createInterface({ input, crlfDelay: Infinity });
   lines.on('line', line => {
     if (Buffer.byteLength(line) > 65536) return;

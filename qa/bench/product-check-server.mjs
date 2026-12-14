@@ -33,6 +33,9 @@ async function handle(m) {
     Object.keys(m.params.arguments).length
   )
     return error(-32602, 'Only the argument-free registered check is available');
+  return run_registered_checks(reply, error);
+}
+async function run_registered_checks(reply, error) {
   if (busy || requests >= 12) return error(-32000, 'Registered check concurrency/call bound reached');
   busy = true;
   requests++;
