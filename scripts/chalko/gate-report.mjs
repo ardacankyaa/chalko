@@ -7,6 +7,8 @@ import { formatEvidenceCard } from './evidence-card.mjs';
 import { MAX_INPUT, MAX_REASON, TOKENS, clip, within, listed, snapshot } from './gate-protocol.mjs';
 import { DATA_FILE, FINDING_REASON, actionableItems, preexisting, reachedBySession, serious } from './gate-verdict.mjs';
 
+// Gate reasons that only say the source review did not run (evidence.mjs), as in a checks-only gate.
+const SKIPPED_SOURCE_REVIEW = /^(Source review not configured$|Area unreviewed: )/;
 const ACCEPT_CLI = fileURLToPath(new URL('../chalko.mjs', import.meta.url)).replaceAll('\\', '/');
 
 export function usageDelta(start, end) {
@@ -521,7 +523,20 @@ export function allowMessage(kind, { report, verdict, max, why, root, checksOnly
       ' weakly-evidenced finding(s) from re-dispatch; review them in the report.' +
       where
     );
-  if (kind === 'not_actionable' && checksOnly && required && passed === required && report.gate.status !== 'Blocked')
+  // The short checks-only line is only accurate when every open gate reason comes from the source review that checks-only skips.
+  // Any other reason (an incomplete visual review, a flaky check, a fail-open stop) or deferred items fall through to the messages
+  // that name them.
+  if (
+    kind === 'not_actionable' &&
+    checksOnly &&
+    required &&
+    passed === required &&
+    report.gate.status !== 'Blocked' &&
+    !verdict.failed &&
+    !verdict.flaky?.length &&
+    !verdict.deferred &&
+    (report.gate.reasons ?? []).every(r => SKIPPED_SOURCE_REVIEW.test(r))
+  )
     return (
       'CHALKO gate: ' +
       passed +

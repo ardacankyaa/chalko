@@ -31,7 +31,7 @@
     <main id="start" tabindex="-1">
       <section aria-labelledby="start-title">
         <h2 id="start-title">First audit</h2>
-        <p>Use Node.js 22 or newer. Install CHALKO from its source checkout with <code>npm ci</code> and either run <code>npm link</code> or use the absolute path to <code>scripts/chalko.mjs</code> with Node. Git supplies the changed-file baseline. Rendered UI checks run in Chrome.</p>
+        <p>Use Node.js 22 or newer. Install CHALKO with <code>npm install -g @ardacankyaa/chalko</code>. From a source checkout, run <code>npm ci</code> and either run <code>npm link</code> or use the absolute path to <code>scripts/chalko.mjs</code> with Node. Git supplies the changed-file baseline. Rendered UI checks run in Chrome.</p>
         <p>From the target repository, preview the checks and required review budget for the selected adapter.</p>
         <pre><code>chalko preflight . --agent claude</code></pre>
         <p>Inspect the listed commands before trusting them. To collect deterministic evidence without a provider account, run:</p>
@@ -71,6 +71,7 @@ npm run dev</code></pre>
           <li>After reconnecting, call <code>get_review_state</code> to confirm the target root, goal and scope. Then use <code>claim_review_job</code> to start a unit of review.</li>
         </ol>
         <p>The generated connection begins with repair disabled. The harness supplies inspection tools and host permissions.</p>
+        <p>After the global install, <code>chalko mcp</code> starts the stdio server. Without <code>--config</code> it only answers discovery (initialize, ping and the list of five review tools) and opens no checkpoint or lock.</p>
         <ul class="references"><li><a href="INTEGRATION.md" download>Integration reference <span>Markdown</span></a></li></ul>
       </section>
       <section id="adapters" aria-labelledby="adapters-title">

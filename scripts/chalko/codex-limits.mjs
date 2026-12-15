@@ -208,7 +208,7 @@ export async function probeCodexLimits(
       id: 1,
       method: 'initialize',
       params: {
-        clientInfo: { name: 'chalko_quota_probe', title: 'CHALKO quota probe', version: '1.0.0' },
+        clientInfo: { name: 'chalko_quota_probe', title: 'CHALKO quota probe', version: '1.0.2' },
         capabilities: { experimentalApi: false },
       },
     });

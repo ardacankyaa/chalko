@@ -20,7 +20,7 @@ async function handle(m) {
     return reply({
       protocolVersion: '2024-11-05',
       capabilities: { tools: {} },
-      serverInfo: { name: 'chalko-registered-product-checks', version: '1.0.0' },
+      serverInfo: { name: 'chalko-registered-product-checks', version: '1.0.2' },
     });
   if (m.method === 'ping') return reply({});
   if (m.method === 'tools/list') return reply({ tools: [tool] });

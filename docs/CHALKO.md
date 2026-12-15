@@ -53,7 +53,7 @@ A Windows host can place the launcher in a Job Object with `KILL_ON_JOB_CLOSE`. 
 
 ## Commands
 
-Commands use `chalko`, the package's bin; `npm link` in the CHALKO folder (after `npm ci`) puts it on your PATH. From a source checkout without it, use `node <CHALKO folder>/scripts/chalko.mjs` in its place.
+Commands use `chalko`, the package's bin; `npm install -g @ardacankyaa/chalko` puts it on your PATH, as does `npm link` in a CHALKO source checkout (after `npm ci`). From a source checkout without it, use `node <CHALKO folder>/scripts/chalko.mjs` in its place.
 
 ```sh
 chalko preflight /path/to/project --agent codex --client-mode codex-exec
@@ -70,11 +70,14 @@ chalko doctor /path/to/project --agent antigravity --json
 chalko scan /path/to/project --format sarif --fail-on high --out reports/chalko.sarif
 chalko integrity generate /path/to/release --private-key keys/private.pem --json
 chalko integrity verify /path/to/release --public-key keys/pub.pem --require-signature --json
+chalko mcp --config /path/to/project/.chalko/review.config.json --state /path/to/project/.chalko/review.state.json
 ```
+
+`chalko mcp` starts the stdio MCP server. Without `--config` it answers only initialize, ping and the tool list, every tool call returns an error, and it opens no checkpoint or lock. See the [integration guide](INTEGRATION.md) for client setup.
 
 See [security and protection guide](SECURITY-AND-PROTECTION.md) for `chalko scan`, SARIF 2.1.0 output, domain security checklists, and `chalko integrity`. Set `"securityScan": true` (or `{ "failOn": "high", "packs": [...], "includeTests": false }`, off by default) in `chalko.config.json` to include the built-in `chalko:security` check in `audit`, `fix` and the Stop-hook gate.
 
-CLI hints use `chalko` for a linked or installed package and the quoted absolute script path for a source checkout. Set a single-line `CHALKO_COMMAND` to override the prefix. The package is private. Its allowlist includes the public guides and the runtime, while the panel build requires the source checkout.
+CLI hints use `chalko` for a linked or installed package and the quoted absolute script path for a source checkout. Set a single-line `CHALKO_COMMAND` to override the prefix. The npm package's allowlist includes the public guides and the runtime, while the panel build requires the source checkout.
 
 The rendered UI check needs Playwright and Chrome. Install the optional Playwright dependency or set `CHALKO_PLAYWRIGHT_PATH` to an existing installation. If the package is missing, the check is blocked with `CHALKO_PLAYWRIGHT_MISSING`.
 

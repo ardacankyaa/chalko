@@ -238,3 +238,28 @@ test('adapter guide examples are packaged and Pages workflow stays manual-dispat
   assert.doesNotMatch(pages, /^\s*push\s*:/m);
   assert.match(pages, /^\s*workflow_dispatch\s*:/m);
 });
+
+test('every hard-coded CHALKO version label matches package.json', () => {
+  // A release bumps package.json; each literal below must move with it so clients, SARIF and the panel report the same version.
+  const labels = [
+    ['scripts/mcp-server.mjs', /serverInfo: \{ name: 'chalko', version: '([^']+)' \}/],
+    [
+      'scripts/chalko/required-check-server.mjs',
+      /serverInfo: \{ name: 'chalko-required-checks', version: '([^']+)' \}/,
+    ],
+    ['scripts/chalko/antigravity-acp.mjs', /clientInfo: \{ name: 'chalko_review', version: '([^']+)' \}/],
+    ['scripts/chalko/codex-limits.mjs', /clientInfo: \{ name: 'chalko_quota_probe', [^}]*version: '([^']+)' \}/],
+    ['scripts/chalko/sarif.mjs', /toolVersion = '([^']+)'/],
+    ['scripts/chalko/sarif.mjs', /toolName: 'CHALKO', toolVersion: '([^']+)'/],
+    [
+      'qa/bench/product-check-server.mjs',
+      /serverInfo: \{ name: 'chalko-registered-product-checks', version: '([^']+)' \}/,
+    ],
+    ['web/index.html', /<footer><span>CHALKO · ([^<]+)<\/span><\/footer>/],
+  ];
+  for (const [file, pattern] of labels) {
+    const found = pattern.exec(readFileSync(join(repo, file), 'utf8'))?.[1];
+    assert.ok(found, file + ' still declares its version label');
+    assert.equal(found, pkg.version, file + ' version label');
+  }
+});

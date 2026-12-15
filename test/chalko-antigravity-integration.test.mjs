@@ -4,7 +4,8 @@ import { mkdtemp, writeFile, readFile, access, rm, realpath } from 'node:fs/prom
 import { tmpdir } from 'node:os';
 import { join, relative, isAbsolute, sep, basename } from 'node:path';
 import { createTask, runTask, loadTask, saveTask, statusReport } from '../scripts/chalko/harness.mjs';
-import { gatePolicy } from '../scripts/chalko/gate.mjs';
+import { decideGate, gatePolicy } from '../scripts/chalko/gate.mjs';
+import { allowMessage } from '../scripts/chalko/gate-report.mjs';
 import { withVerdicts } from './support/prior-verdicts.mjs';
 const model = 'gemini-3.8-flash-low',
   sid = '12345678-1234-4234-8234-123456789abc';
@@ -339,6 +340,41 @@ test('Antigravity checks-only preserves declared visual review while running che
   });
   assert.equal(actualReview.status, 'blocked');
   assert.match(actualReview.stopReason, /does not support the declared visualReview criteria/);
+});
+
+test('checks-only Stop message names an incomplete declared visual review instead of only the passing checks', async t => {
+  const root = await fixture(t);
+  await writeFile(join(root, 'capture.mjs'), 'export {};\n');
+  await writeFile(
+    join(root, 'chalko.config.json'),
+    JSON.stringify({
+      checks: [{ id: 'runtime-ui', command: ['node', 'capture.mjs'] }],
+      visualReview: {
+        packet: '.chalko/captures/review.json',
+        views: ['main'],
+        criteria: 'The declared view requires visual inspection.',
+      },
+    }),
+  );
+  const state = await createTask(root, 'audit', { ...gatePolicy('antigravity').task, trustChecks: true });
+  await runTask(state, {
+    executeCheck: passed,
+    invokeAgent: async () => assert.fail('Checks-only must never invoke source or visual review'),
+  });
+  const report = await statusReport(state);
+  assert.equal(report.gate.status, 'Needs review');
+  const visual = report.gate.reasons.find(reason => reason.startsWith('Visual review '));
+  assert.ok(visual, 'the real report records the missing visual review');
+  const verdict = decideGate({
+    report,
+    state,
+    gate: { rounds: 0, lastRevision: null, sentImprovements: [] },
+    policy: { maxRounds: 3, requireTests: false },
+  });
+  assert.equal(verdict.kind, 'not_actionable');
+  const message = allowMessage(verdict.kind, { report, verdict, max: 3, checksOnly: true, why: 'stop allowed', root });
+  assert.ok(message.includes(visual), 'the Stop message names the incomplete visual review: ' + message);
+  assert.doesNotMatch(message, /required checks pass; source review not run \(checks-only\)/);
 });
 
 // A dormant checks-only checkpoint contains shared defaults (two workers and a
