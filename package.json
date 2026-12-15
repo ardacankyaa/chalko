@@ -35,8 +35,8 @@
     "demo": "node scripts/runner.mjs --demo --steps 80",
     "demo:watch": "node scripts/runner.mjs --demo --steps 80 --watch",
     "check": "npm run test && npm run build",
-    "format": "prettier --write \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json",
-    "format:check": "prettier --check \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json",
+    "format": "prettier --write \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json server.json",
+    "format:check": "prettier --check \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json server.json",
     "qa:snapshots": "node qa/snapshot.mjs",
     "chalko": "node scripts/chalko.mjs",
     "qa:verification": "node qa/verification-panel.mjs"

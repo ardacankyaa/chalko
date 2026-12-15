@@ -13,9 +13,13 @@ const png = Buffer.from(
   'base64',
 );
 /** A remote image that outlasts the 5 s network-idle wait must not be captured as an empty tile. The image host
- * here answers 10 s after page load, so network idle times out first even when a loaded runner starts that wait up to
- * 5.5 s after load (idle also needs 500 ms without requests); the 10 s media wait that follows still sees the image arrive. */
+ * answers 10 s after the image is requested, so the idle wait times out while it is pending (as long as that wait starts
+ * within about 5 s of the request), and the 10 s media wait that follows still sees the image arrive.
+ * Playwright never withdraws a fired networkidle, and Chrome can request a lazy image later than the 500 ms of quiet that
+ * fires it. The page's load beacon therefore stays open until the image is requested, so the network is never idle first. */
 async function slowImageHost(t, delayMs, events) {
+  let releaseLoad = null,
+    imageRequested = false;
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://host').pathname,
       answer = () => {
@@ -24,8 +28,17 @@ async function slowImageHost(t, delayMs, events) {
         res.end(png);
       };
     events.push([path + ' requested', Date.now()]);
-    // The page reports its load event with an immediate request, so a CI failure shows which wait took the time.
-    if (path === '/load.png') return answer();
+    if (path === '/load.png') {
+      if (imageRequested) return answer();
+      // Bounded, so a page that never requests the image still finishes and fails the assertions below.
+      const fallback = setTimeout(answer, 8000);
+      releaseLoad = () => (clearTimeout(fallback), answer());
+      req.on('close', () => clearTimeout(fallback));
+      return;
+    }
+    imageRequested = true;
+    releaseLoad?.();
+    releaseLoad = null;
     const timer = setTimeout(answer, delayMs);
     req.on('close', () => clearTimeout(timer));
   });
@@ -39,12 +52,13 @@ async function slowImageHost(t, delayMs, events) {
   );
   return 'http://127.0.0.1:' + server.address().port;
 }
-/** Milliseconds from the start of the check to each server event, for the failure message. */
-const timeline = (started, events, view) =>
+/** Each server event in order, in milliseconds from the start of the check, for the failure message. */
+const timeline = (started, events, result) =>
   JSON.stringify({
-    ms: Object.fromEntries(events.map(([name, at]) => [name, at - started])),
-    notes: view?.notes,
-    media: view?.media,
+    ms: events.map(([name, at]) => name + ' ' + (at - started)),
+    error: result?.error ?? result?.views?.[0]?.error,
+    notes: result?.views?.[0]?.notes,
+    media: result?.views?.[0]?.media,
   });
 async function site(t, html) {
   const root = await mkdtemp(join(tmpdir(), 'chalko-slow-img-'));
@@ -68,7 +82,7 @@ for (const loading of ['lazy'])
         host = await slowImageHost(t, 10000, events),
         root = await site(
           t,
-          // The network-idle timeout starts after load. A slow navigation must not consume the image delay.
+          // The image is requested at load, so a slow navigation cannot consume its delay.
           '<img loading="' +
             loading +
             '" alt="Product" width="80" height="80">' +
@@ -82,7 +96,8 @@ for (const loading of ['lazy'])
       const result = await runUiCheck(root, { config: parseUiConfig({ static: '.', viewports: [[800, 600]] }) });
       events.push(['check finished', Date.now()]);
       const view = result.views[0],
-        timings = timeline(started, events, view);
+        timings = timeline(started, events, result);
+      assert.ok(view, 'the check captured the view: ' + timings);
       assert.ok(
         view.notes.some(n => /network not idle/.test(n)),
         'network idle timed out first: ' + timings,
