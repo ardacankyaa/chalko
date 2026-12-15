@@ -288,3 +288,39 @@ test('the server runs real commands from its check list over stdio', async t => 
   );
   assert.match(result.checks[1].detail, /AssertionError: expected 4, got 5/);
 });
+test('an overlapping MCP required-check call cannot start work or spend the next run', async t => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const first = Promise.withResolvers();
+  let calls = 0;
+  const success = { status: 'passed', exitCode: 0 };
+  const lines = serveRequiredChecks([{ id: 'test', command: ['node', 'test.mjs'], cwd: '/p' }], {
+    input,
+    output,
+    execute: async () => (++calls === 1 ? first.promise : success),
+  });
+  t.after(() => lines.close());
+  const send = id => {
+    const params = { name: REQUIRED_CHECK_TOOL, arguments: {} };
+    input.write(JSON.stringify({ jsonrpc: '2.0', method: 'tools/call', id, params }) + '\n');
+  };
+  const reply = () => new Promise(resolve => output.once('data', chunk => resolve(JSON.parse(chunk))));
+  const rejected = reply();
+  send(1);
+  send(2);
+  const busy = await rejected;
+  assert.equal(busy.id, 2);
+  assert.equal(busy.result.isError, true);
+  assert.equal(calls, 1);
+  const pending = reply();
+  first.resolve(success);
+  assert.equal((await pending).id, 1);
+  for (let id = 3; id <= MAX_REQUIRED_CHECK_RUNS + 1; id++) {
+    const next = reply();
+    send(id);
+    const response = await next;
+    assert.equal(response.id, id);
+    assert.equal(response.result.isError, false);
+  }
+  assert.equal(calls, MAX_REQUIRED_CHECK_RUNS);
+});
