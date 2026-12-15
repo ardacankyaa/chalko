@@ -69,7 +69,7 @@ function safeResultMessage(finding) {
 /** Convert CHALKO findings (scanner or task snapshot) into a deterministic SARIF 2.1.0 log object. */
 export function findingsToSarif({
   toolName = 'CHALKO',
-  toolVersion = '1.0.0',
+  toolVersion = '1.0.1',
   informationUri = null,
   rules = [],
   findings = [],
@@ -186,5 +186,5 @@ export function taskFindingsToSarif(snapshot, options = {}) {
     path: f.path || 'repository',
     line: f.line,
   }));
-  return findingsToSarif({ toolName: 'CHALKO', toolVersion: '1.0.0', findings: mapped, ...options });
+  return findingsToSarif({ toolName: 'CHALKO', toolVersion: '1.0.1', findings: mapped, ...options });
 }

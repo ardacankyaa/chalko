@@ -93,14 +93,14 @@ Requires Node.js 22 or newer and Git.
 
 Playwright is an optional runtime dependency. CHALKO uses it to launch Chrome for rendered UI checks, browser journeys and screenshots. You can run project tests and builds through the CLI without Playwright.
 
-Install the packaged release from [GitHub Releases](https://github.com/ardacankyaa/chalko/releases):
+Install or update [Chalko from npm](https://www.npmjs.com/package/chalko) with the following commands.
 
 ```sh
-npm install -g https://github.com/ardacankyaa/chalko/releases/download/v1.0.0/chalko-1.0.0.tgz
+npm install -g chalko
 chalko --version
 ```
 
-Chalko is not published on the npm registry: do not run `npm install -g chalko`, because a package with that name there is not this project. To update, install a newer release the same way. Before `npm uninstall -g chalko`, remove its hooks from your projects with `chalko install-hooks . --harness all --uninstall`.
+Before `npm uninstall -g chalko`, remove its hooks from your projects with `chalko install-hooks . --harness all --uninstall`.
 
 **Try it in your project** with `chalko preflight . --checks-only`. This previews discovered checks without running them or installing hooks. [Choose your agent and copy the hook preview](https://ardacankyaa.github.io/chalko/#compatibility).
 

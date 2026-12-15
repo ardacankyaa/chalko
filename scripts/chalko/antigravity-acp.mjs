@@ -598,7 +598,7 @@ export async function runAntigravityAcp(
       });
       send(1, 'initialize', {
         protocolVersion: 1,
-        clientInfo: { name: 'chalko_review', version: '1.0.0' },
+        clientInfo: { name: 'chalko_review', version: '1.0.1' },
         clientCapabilities: {
           auth: { terminal: false },
           fs: { readTextFile: false, writeTextFile: false },

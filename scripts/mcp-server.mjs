@@ -130,7 +130,7 @@ export function createBridge({ state, save = async () => {}, now = () => Date.no
           ? message.params.protocolVersion
           : '2025-11-25',
         capabilities: { tools: {} },
-        serverInfo: { name: 'chalko', version: '1.0.0' },
+        serverInfo: { name: 'chalko', version: '1.0.1' },
         instructions:
           'Use the authorized review scope. Finish discovery before repairs; gather evidence. Model routing is advisory in this bridge: it cannot switch the host model or wake a stopped host.',
       });

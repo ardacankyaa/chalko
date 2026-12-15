@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 (2026-12-15)
+
+- Install or update the CLI from npm with `npm install -g chalko`.
 
 - Added explicit MCP behavior hints to the review queue, the required-check server and the benchmark server. Tool names and permissions stay unchanged.
 - Added opt-in `visualReview.polish` for task-level evidence on web pages and slides. It keeps suggestions advisory and caps Stop-hook continuations at two. The JSON report includes per-view task outcomes and flags audio and video as unreviewed.
@@ -10,7 +12,7 @@
 
 ### Updates since the December 2 milestone
 
-- **Install from GitHub Releases.** `npm install -g https://github.com/ardacankyaa/chalko/releases/download/v1.0.0/chalko-1.0.0.tgz` installs the packaged CLI without cloning the repository. Chalko is not on the npm registry.
+- **Install from GitHub Releases.** `npm install -g https://github.com/ardacankyaa/chalko/releases/download/v1.0.0/chalko-1.0.0.tgz` installs the packaged CLI without cloning the repository.
 - **First-round evidence** (`install-hooks --prompt-evidence`): the UI is measured before each prompt, and every failing element is listed for the agent's first round, together with declared sections such as slides, HTML report totals, declared `dataQuality` problems in training data and security scan findings.
 - **Measured pre-existing problems go back to the agent.** Problems found before the request are defects in the delivered output: they go back once per cycle, then stay open in the report as `preexisting_open`. Pass `--report-preexisting` to only report them. Pre-existing UI problems are compared per element.
 - **New deterministic checks** in the rendered UI check: displayed report totals against their declared data source, and slide fit (clipped text and a 14px minimum rendered font size, measured through transforms, `scale` and `zoom`).
