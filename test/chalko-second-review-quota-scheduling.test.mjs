@@ -876,7 +876,19 @@ test('--review-agent without --second-review batches a re-queued architecture re
   let maxRequeuedBatch = 0;
   let sawArchRetryDispatch = false;
   let waitedForBatch = false;
+  let sourceStarted = 0;
+  const sourceJobs = task.reviewJobs.filter(j => j.id !== 'architecture-security').length;
   const overlap = Promise.withResolvers();
+  // Wait for the re-queued review and its batch partner to be in flight together, bounded so that a scheduler that never
+  // batches them still fails the assertion below.
+  const untilOverlap = async () => {
+    let timer;
+    try {
+      await Promise.race([overlap.promise, new Promise(r => (timer = setTimeout(r, 10000)))]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   const out = await runTask(task, {
     executeCheck: async c => {
       const startedAt = new Date().toISOString();
@@ -925,22 +937,22 @@ test('--review-agent without --second-review batches a re-queued architecture re
           text: 'not-valid-json',
         };
       }
-      if (opts.prompt.includes('architecture/security:') && archRetries > 0) {
+      const architecture = opts.prompt.includes('architecture/security:');
+      if (architecture && archRetries > 0) {
         sawArchRetryDispatch = true;
       }
+      if (!architecture) sourceStarted++;
       inFlight++;
       if (sawArchRetryDispatch) maxRequeuedBatch = Math.max(maxRequeuedBatch, inFlight);
       if (sawArchRetryDispatch && inFlight > 1) overlap.resolve();
       if (sawArchRetryDispatch && !waitedForBatch) {
+        // The retry entered first: a busy runner can take more than 30 ms to dispatch its batch partner.
         waitedForBatch = true;
-        // A busy runner can take more than 30 ms to dispatch the second review of the batch. Wait for its entry,
-        // bounded so that a scheduler that never batches still fails the assertion below.
-        let timer;
-        try {
-          await Promise.race([overlap.promise, new Promise(r => (timer = setTimeout(r, 10000)))]);
-        } finally {
-          clearTimeout(timer);
-        }
+        await untilOverlap();
+      } else if (!architecture && sourceStarted === sourceJobs && !sawArchRetryDispatch) {
+        // The re-queued retry runs last, batched with the last source review; a busy runner can dispatch it more than
+        // 30 ms after that partner, so the partner stays in flight until the retry enters.
+        await untilOverlap();
       } else await new Promise(r => setTimeout(r, 30));
       inFlight--;
       return cleanReviewResponse(opts);
