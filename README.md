@@ -89,7 +89,9 @@ Native agent runs so far were recorded on Windows x64; `chalko preflight --verbo
 
 ## Install
 
-Requires Node.js 22 or newer and Git. Rendered UI checks also need Google Chrome (Playwright is installed as an optional dependency).
+Requires Node.js 22 or newer and Git.
+
+Playwright is an optional runtime dependency. CHALKO uses it to launch Chrome for rendered UI checks, browser journeys and screenshots. You can run project tests and builds through the CLI without Playwright.
 
 Install the packaged release from [GitHub Releases](https://github.com/ardacankyaa/chalko/releases):
 

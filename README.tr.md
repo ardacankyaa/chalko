@@ -41,7 +41,9 @@ Bir kodlama ajanı işi bitirip durmak istediğinde Chalko devreye girer: projen
 
 ## Kurulum
 
-Node.js 22 veya üstü ve Git gerekir. Arayüz kontrolleri için Google Chrome da gerekir.
+Node.js 22 veya üstü ve Git gerekir.
+
+Playwright, çalışma zamanında kullanılan isteğe bağlı bir bağımlılıktır. CHALKO, arayüzü kontrol etmek, kullanıcı akışlarını denemek ve ekran görüntüsü almak için Chrome’u Playwright ile açar. Projenin testlerini ve derleme komutlarını Playwright olmadan da CLI üzerinden çalıştırabilirsin.
 
 ```sh
 npm install -g https://github.com/ardacankyaa/chalko/releases/download/v1.0.0/chalko-1.0.0.tgz
