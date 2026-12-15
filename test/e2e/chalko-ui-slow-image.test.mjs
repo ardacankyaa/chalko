@@ -53,7 +53,13 @@ for (const loading of ['lazy'])
       const host = await slowImageHost(t, 6500),
         root = await site(
           t,
-          '<img loading="' + loading + '" src="' + host + '/p.png" alt="Product" width="80" height="80">',
+          // The network-idle timeout starts after load. A slow navigation must not consume the image delay.
+          '<img loading="' +
+            loading +
+            '" alt="Product" width="80" height="80">' +
+            '<script>window.addEventListener("load", () => { document.images[0].src = "' +
+            host +
+            '/p.png"; });</script>',
         );
       const result = await runUiCheck(root, { config: parseUiConfig({ static: '.', viewports: [[800, 600]] }) });
       const view = result.views[0];
