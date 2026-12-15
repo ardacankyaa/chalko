@@ -146,3 +146,37 @@ test('the installed npm package separates stdio discovery from configured review
   assert.equal(value(resumed[0]).policy.autoRepair, true);
   assert.equal(value(run(configured, [call(1, 'get_review_state')])[0]).policy.autoRepair, false);
 });
+
+test('server.json describes the published npm package and its stdio command serves MCP discovery', () => {
+  const server = read('server.json'),
+    manifest = read('package.json'),
+    [pkg] = server.packages;
+  assert.equal(server.$schema, 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json');
+  assert.equal(server.name, 'io.github.ardacankyaa/chalko');
+  assert.ok(server.description.length <= 100, 'the registry caps descriptions at 100 characters');
+  assert.equal(server.version, manifest.version);
+  assert.equal(server.repository.url + '.git', manifest.repository.url.replace(/^git\+/, ''));
+  assert.equal(server.packages.length, 1);
+  assert.deepEqual(
+    { registryType: pkg.registryType, identifier: pkg.identifier, version: pkg.version, transport: pkg.transport },
+    { registryType: 'npm', identifier: manifest.name, version: manifest.version, transport: { type: 'stdio' } },
+  );
+  // npx runs the package's only bin, so the declared arguments must start the server from that bin.
+  assert.deepEqual(Object.keys(manifest.bin), ['chalko']);
+  const args = pkg.packageArguments.map(a => (assert.equal(a.type, 'positional'), a.value));
+  const result = spawnSync(process.execPath, [manifest.bin.chalko, ...args], {
+    input: handshake.map(m => JSON.stringify(m)).join('\n') + '\n',
+    encoding: 'utf8',
+    timeout: 30000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const replies = result.stdout
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line));
+  assert.equal(replies.find(r => r.id === 1).result.serverInfo.version, server.version);
+  assert.deepEqual(
+    replies.find(r => r.id === 3).result.tools.map(tool => tool.name),
+    names,
+  );
+});
