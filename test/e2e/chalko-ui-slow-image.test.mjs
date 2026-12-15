@@ -13,7 +13,8 @@ const png = Buffer.from(
   'base64',
 );
 /** A remote image that outlasts the 5 s network-idle wait must not be captured as an empty tile. The image host
- * here answers after 6.5 s, so network idle times out first; the capture must still show the loaded image. */
+ * here answers 10 s after page load, so network idle times out first even when a loaded runner starts that wait up to
+ * 5.5 s after load (idle also needs 500 ms without requests); the 10 s media wait that follows still sees the image arrive. */
 async function slowImageHost(t, delayMs) {
   const server = createServer((req, res) => {
     const timer = setTimeout(() => {
@@ -50,7 +51,7 @@ for (const loading of ['lazy'])
       ' in-viewport image slower than network idle is loaded before the capture (an eager one already holds the load event)',
     { skip: chrome ?? false, timeout: 120000 },
     async t => {
-      const host = await slowImageHost(t, 6500),
+      const host = await slowImageHost(t, 10000),
         root = await site(
           t,
           // The network-idle timeout starts after load. A slow navigation must not consume the image delay.
