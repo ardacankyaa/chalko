@@ -223,13 +223,17 @@ test('standalone MCP and runner processes refuse a checkpoint owned by the live 
     await make();
     const configPath = join(dir, 'scope.json');
     await writeFile(configPath, JSON.stringify(config));
-    for (const entry of ['scripts/mcp-server.mjs', 'scripts/runner.mjs']) {
-      const child = spawnSync(process.execPath, [entry, '--config', configPath, '--state', join(dir, 'state.json')], {
-        input: '',
-        encoding: 'utf8',
-        windowsHide: true,
-        timeout: 5000,
-      });
+    for (const entry of [['scripts/mcp-server.mjs'], ['scripts/chalko.mjs', 'mcp'], ['scripts/runner.mjs']]) {
+      const child = spawnSync(
+        process.execPath,
+        [...entry, '--config', configPath, '--state', join(dir, 'state.json')],
+        {
+          input: '',
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 5000,
+        },
+      );
       assert.equal(child.status, 1, 'A second writer must fail before touching the live checkpoint.');
       assert.match(child.stderr, /already owned/);
     }

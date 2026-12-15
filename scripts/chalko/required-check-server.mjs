@@ -108,7 +108,7 @@ export function serveRequiredChecks(checks, { input = process.stdin, output = pr
       return reply({
         protocolVersion: '2024-11-05',
         capabilities: { tools: {} },
-        serverInfo: { name: 'chalko-required-checks', version: '1.0.1' },
+        serverInfo: { name: 'chalko-required-checks', version: '1.0.2' },
       });
     if (m.method === 'ping') return reply({});
     if (m.method === 'tools/list') return reply({ tools: [requiredCheckTool()] });

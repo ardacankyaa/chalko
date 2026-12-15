@@ -46,6 +46,7 @@ import { readOwnerRecord } from './chalko/owner-records.mjs';
 import { parseInstallArguments, installHooksCommand, projectReadiness } from './chalko/hooks.mjs';
 import { permitCommand, permitFailure } from './chalko/permit.mjs';
 import { guardCommand, guardFailure } from './chalko/guard.mjs';
+import { parseMcpArguments, runMcpServer } from './mcp-server.mjs';
 import { startApiBridge } from './chalko/api-bridge.mjs';
 import { parseAcceptArguments, acceptCommand } from './chalko/accept.mjs';
 import { requestScopeRecheck, normalizeReviewSupport } from './chalko/scope-recheck.mjs';
@@ -63,7 +64,7 @@ const HELP =
     'Chalko — The completion gate for coding agents.',
     '',
     'Usage: chalko <preflight|init|install-hooks|status|audit|fix|resume|pause|archive|accept|',
-    '              doctor|scan|integrity|supervisor|api-bridge|gate|permit|guard> [folder] [options]',
+    '              doctor|scan|integrity|supervisor|mcp|api-bridge|gate|permit|guard> [folder] [options]',
     '       chalko --version',
     '',
     'Commands you run:',
@@ -97,6 +98,8 @@ const HELP =
     '        [--json]',
     '        Inspect hook health, gate history and provider metadata without a model turn',
     '        Antigravity qualification and limits: run `chalko doctor --agent antigravity`.',
+    '  mcp [--config PATH [--state PATH] [--allow-repair]]',
+    '        Start the stdio review server. Without --config, only discovery is available.',
     '  --version',
     '        Print the CHALKO version',
     '',
@@ -252,6 +255,7 @@ export function expandEncodedArgs(argv) {
 export function parseArguments(argv) {
   const [command, ...rest] = expandEncodedArgs(argv);
   if (!command || ['--help', '-h', 'help'].includes(command)) return { help: true };
+  if (command === 'mcp') return { command, options: parseMcpArguments(rest) };
   if (command === 'init') return parseInitArguments(rest);
   if (command === 'scan') return parseScanArguments(rest);
   if (command === 'integrity') return parseIntegrityArguments(rest);
@@ -1133,6 +1137,10 @@ export async function main(
   }
   const { command, root, options, flags } = parsed;
   if (FOLDER_COMMANDS.has(command)) await requireProjectFolder(root);
+  if (command === 'mcp') {
+    await runMcpServer(options);
+    return 0;
+  }
   if (command === 'init') return initCommand(parsed);
   if (command === 'scan') return scanCommand(parsed);
   if (command === 'integrity') return integrityCommand(parsed);

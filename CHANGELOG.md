@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2 (2026-12-15)
+
+- Added `chalko mcp` for stdio discovery without a project, checkpoint or lock. All five tools require a configured review. Use `--config PATH` to start one, with optional `--state PATH` and explicit `--allow-repair`.
+- The standalone MCP script supports discovery when neither default config exists. It retains configured launches and rejects missing explicit files, invalid settings and unknown or repeated options. Both entry points reject credentials in the app URL and validate the initial checkpoint before writing it.
+- Included the review and MCP configuration examples in the npm package and documented Claude Code and other stdio clients.
+
 ## 1.0.1 (2026-12-15)
 
 - Install or update the CLI from npm with `npm install -g @ardacankyaa/chalko`.

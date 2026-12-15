@@ -26,6 +26,7 @@ const USER_COMMANDS = [
   'supervisor',
   'install-hooks',
   'api-bridge',
+  'mcp',
 ];
 const HOOK_COMMANDS = ['gate', 'permit', 'guard'];
 

@@ -100,7 +100,7 @@ npm install -g @ardacankyaa/chalko
 chalko --version
 ```
 
-The same package is available from [GitHub Releases](https://github.com/ardacankyaa/chalko/releases/tag/v1.0.1).
+The same package is available from [GitHub Releases](https://github.com/ardacankyaa/chalko/releases/tag/v1.0.2).
 
 Before `npm uninstall -g @ardacankyaa/chalko`, remove its hooks from your projects with `chalko install-hooks . --harness all --uninstall`.
 
@@ -175,6 +175,39 @@ chalko audit . --checks-only --trust-checks
 | 2    | Needs review     | Checks, reviews, or a human decision remain open.                         |
 | 3    | Blocked          | An execution or interrupted-work blocker must be resolved first.          |
 | 1    | Invocation error | Invalid command, folder, or configuration.                                |
+
+## Optional MCP server
+
+After the global install, run `chalko mcp` for stdio discovery. It waits for JSON-RPC on stdin. Clients can initialize, ping and list the five review tools. Without `--config`, every tool call returns an error and the server opens no checkpoint or lock.
+
+To use the tools, copy [review.config.json](examples/review.config.json) to your project's `.chalko/review.config.json`. Set `project.root`, `project.baseUrl`, the goal and the areas to review. Replace `/work/app` with your absolute project path below.
+
+For [Claude Code](https://code.claude.com/docs/en/mcp), run this from the project folder.
+
+```sh
+claude mcp add --transport stdio --scope local chalko -- chalko mcp --config "/work/app/.chalko/review.config.json" --state "/work/app/.chalko/review.state.json"
+```
+
+For other stdio clients that use `mcpServers`, merge this entry into their configuration.
+
+```json
+{
+  "mcpServers": {
+    "chalko": {
+      "command": "chalko",
+      "args": [
+        "mcp",
+        "--config",
+        "/work/app/.chalko/review.config.json",
+        "--state",
+        "/work/app/.chalko/review.state.json"
+      ]
+    }
+  }
+}
+```
+
+Reload the connection and call `get_review_state` to confirm the target and goal. The host performs the review. Repair jobs require explicit `--allow-repair` permission. See the [integration guide](docs/INTEGRATION.md) and [Node launch example](examples/mcp.config.json) for clients that need an absolute script path.
 
 ## What it has caught in measured runs
 

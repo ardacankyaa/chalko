@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+const read = file => JSON.parse(readFileSync(file, 'utf8'));
+const request = (id, method, params) => ({ jsonrpc: '2.0', id, method, params });
+const call = (id, name, args = {}) => request(id, 'tools/call', { name, arguments: args });
+const handshake = [
+  request(1, 'initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'test', version: '1' },
+  }),
+  request(undefined, 'notifications/initialized'),
+  request(2, 'ping'),
+  request(3, 'tools/list'),
+];
+const names = [
+  'get_review_state',
+  'claim_review_job',
+  'report_review_result',
+  'report_review_quota',
+  'set_review_paused',
+];
+
+test('the installed npm package separates stdio discovery from configured review', t => {
+  const root = mkdtempSync(join(tmpdir(), 'chalko-package-'));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 4 }));
+  const project = join(root, 'blank project');
+  mkdirSync(project);
+  writeFileSync(join(root, 'package.json'), '{"private":true}');
+  const npm = (cwd, ...args) => {
+    const cli =
+      process.env.npm_execpath ||
+      (process.platform === 'win32' && join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'));
+    return execFileSync(
+      cli ? process.execPath : 'npm',
+      [...(cli ? [cli] : []), ...args, '--offline', '--ignore-scripts'],
+      { cwd, encoding: 'utf8', timeout: 60000 },
+    );
+  };
+  const [pack] = JSON.parse(npm(process.cwd(), 'pack', '--json', '--pack-destination', root));
+  npm(root, 'install', '--no-audit', '--no-fund', '--omit=optional', './' + pack.filename);
+  const pkg = join(root, 'node_modules/@ardacankyaa/chalko');
+  const manifest = read(join(pkg, 'package.json'));
+  const cli = [join(pkg, manifest.bin.chalko), 'mcp'];
+  const direct = [join(pkg, 'scripts/mcp-server.mjs')];
+  function run(args, messages = handshake, error) {
+    const result = spawnSync(process.execPath, args, {
+      cwd: project,
+      encoding: 'utf8',
+      timeout: 30000,
+      input: messages.map(m => JSON.stringify(m)).join('\n') + '\n',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, error ? 1 : 0, result.stderr);
+    if (error) {
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, error);
+      return;
+    }
+    assert.equal(result.stderr, '');
+    const replies = result.stdout
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    assert.deepEqual(
+      replies.map(r => r.id),
+      messages.filter(m => m.id !== undefined).map(m => m.id),
+    );
+    return replies.map(r => r.result);
+  }
+  function discover(entry) {
+    const [init, ping, list, ...blocked] = run(entry, [
+      ...handshake,
+      ...names.map((name, i) => call(i + 4, name, { paused: true })),
+    ]);
+    assert.equal(init.serverInfo.version, manifest.version);
+    assert.equal(init.protocolVersion, '2025-06-18');
+    assert.match(init.instructions, /--config/);
+    assert.deepEqual(ping, {});
+    assert.deepEqual(
+      list.tools.map(tool => tool.name),
+      names,
+    );
+    for (const result of blocked) {
+      assert.equal(result.isError, true);
+      assert.match(result.content[0].text, /--config/);
+    }
+  }
+  discover(cli);
+  discover(direct);
+  for (const args of [
+    ['--config'],
+    ['--config', '--state', 'x'],
+    ['--state'],
+    ['--state', 'x'],
+    ['--allow-repair'],
+    ['--config', 'a', '--config', 'b'],
+    ['--json'],
+    ['.'],
+  ])
+    run([...cli, ...args], handshake, /^CHALKO: .+\r?\n$/);
+  for (const entry of [cli, direct]) run([...entry, '--config', 'missing.json'], handshake, /ENOENT/);
+  assert.deepEqual(readdirSync(project), []);
+  const config = join(project, 'demo.config.json');
+  const state = join(project, 'review state.json');
+  const configured = [...cli, '--config', config, '--state', state];
+  writeFileSync(config, '{');
+  for (const entry of [configured, direct]) run(entry, handshake, /JSON/i);
+  for (const invalid of [{ project: {} }, { mode: 'demo' }, { project: { root: project, baseUrl: 'invalid' } }]) {
+    writeFileSync(config, JSON.stringify(invalid));
+    run(configured, handshake, /project root|adapter mode/);
+  }
+  assert.deepEqual(readdirSync(project), ['demo.config.json']);
+  writeFileSync(config, JSON.stringify({ project: { root: project, baseUrl: 'http://someone@localhost/' } }));
+  run(configured, handshake, /Do not include credentials/);
+  const example = read(join(pkg, 'examples/review.config.json'));
+  assert.ok(read(join(pkg, 'examples/mcp.config.json')).mcpServers.chalko);
+  example.project.root = project;
+  writeFileSync(config, JSON.stringify({ ...example, areas: [{ ...example.areas[0], risk: 'typo' }] }));
+  run(configured, handshake, /Invalid coverage/);
+  assert.deepEqual(readdirSync(project), ['demo.config.json']);
+  example.policy.autoRepair = true;
+  writeFileSync(config, JSON.stringify(example));
+  discover(cli);
+  assert.deepEqual(readdirSync(project), ['demo.config.json']);
+  const value = result => JSON.parse(result.content[0].text);
+  const lock = join(project, '.chalko/mcp-review.json.lock');
+  mkdirSync(join(project, '.chalko'));
+  writeFileSync(lock, 'reserved');
+  discover(cli);
+  assert.equal(readFileSync(lock, 'utf8'), 'reserved');
+  const results = run(configured, [
+    ...handshake,
+    call(4, 'get_review_state'),
+    call(5, 'set_review_paused', { paused: true }),
+  ]);
+  assert.equal(value(results[3]).policy.autoRepair, false);
+  assert.equal(read(state).status, 'paused');
+  const resumed = run([...direct, '--state', state, '--allow-repair'], [call(1, 'get_review_state')]);
+  assert.equal(value(resumed[0]).status, 'paused');
+  assert.equal(value(resumed[0]).policy.autoRepair, true);
+  assert.equal(value(run(configured, [call(1, 'get_review_state')])[0]).policy.autoRepair, false);
+});

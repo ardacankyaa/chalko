@@ -1,6 +1,6 @@
 {
   "name": "@ardacankyaa/chalko",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "description": "The completion gate for coding agents. Chalko runs the checks your project allows, sends failures back to the agent, and verifies the result before work is marked done.",
   "keywords": [
@@ -57,6 +57,8 @@
     "adapters/antigravity/requirements.txt",
     "examples/adapter.config.json",
     "examples/demo-adapter.mjs",
+    "examples/mcp.config.json",
+    "examples/review.config.json",
     "skills/harness-review/SKILL.md",
     "skills/design-direction/SKILL.md",
     "docs/ADAPTER-PROTOCOL.md",

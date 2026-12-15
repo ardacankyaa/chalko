@@ -6,6 +6,7 @@ import { isDirectModule } from './lib/cli-entry.mjs';
 import { readFile } from 'node:fs/promises';
 import {
   createRun,
+  validateState,
   nextJob,
   claimJob,
   applyResult,
@@ -15,8 +16,9 @@ import {
   resolveRunMode,
 } from '../src/engine.mjs';
 import { reviewContext, assertReviewScope } from '../src/integration.mjs';
-import { loadState, saveState, resolveConfigPath, pathOption, ownCheckpointMigrating } from './runner.mjs';
+import { loadState, saveState, resolveConfigPath, ownCheckpointMigrating } from './runner.mjs';
 import { ownCheckpoint } from './lib/checkpoint-lock.mjs';
+const discovery = 'Discovery only. Restart with --config PATH to use review tools.';
 const empty = { type: 'object', properties: {}, additionalProperties: false };
 // These tools can replace local checkpoint state, but never dispatch the claimed work.
 // Conservatively treat job transitions as non-repeatable across job and quota boundaries.
@@ -130,15 +132,17 @@ export function createBridge({ state, save = async () => {}, now = () => Date.no
           ? message.params.protocolVersion
           : '2025-11-25',
         capabilities: { tools: {} },
-        serverInfo: { name: 'chalko', version: '1.0.1' },
-        instructions:
-          'Use the authorized review scope. Finish discovery before repairs; gather evidence. Model routing is advisory in this bridge: it cannot switch the host model or wake a stopped host.',
+        serverInfo: { name: 'chalko', version: '1.0.2' },
+        instructions: !state
+          ? discovery
+          : 'Use the authorized review scope. Finish discovery before repairs; gather evidence. Model routing is advisory in this bridge: it cannot switch the host model or wake a stopped host.',
       });
     if (message.method === 'ping') return respond({});
     if (message.method === 'tools/list') return respond({ tools: TOOLS });
     if (message.method !== 'tools/call')
       return { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } };
     try {
+      if (!state) throw Error(discovery);
       const { name, arguments: args = {} } = message.params || {};
       let value;
       switch (name) {
@@ -166,16 +170,77 @@ export function createBridge({ state, save = async () => {}, now = () => Date.no
     }
   };
 }
-async function main() {
-  const args = process.argv.slice(2);
-  const config = JSON.parse(await readFile(await resolveConfigPath(pathOption(args, '--config')), 'utf8'));
-  if (config.mode !== undefined && resolveRunMode(config.mode) !== 'adapter')
+
+async function serveStdio(handle) {
+  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  let pending = Promise.resolve();
+  lines.on('line', line => {
+    pending = pending
+      .then(async () => {
+        let response;
+        try {
+          if (line.length > 1048576) throw Error('Oversized request');
+          const m = JSON.parse(line);
+          if (m.jsonrpc !== '2.0' || Array.isArray(m)) throw Error('Invalid request');
+          response = await handle(m);
+        } catch {
+          response = { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON-RPC request' } };
+        }
+        if (response) process.stdout.write(JSON.stringify(response) + '\n');
+      })
+      .catch(() => process.stderr.write('MCP request failed\n'));
+  });
+  await new Promise(r => lines.on('close', r));
+  await pending;
+}
+export function parseMcpArguments(args, { legacyDefaults = false } = {}) {
+  const seen = new Set();
+  let configPath, explicitState;
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i];
+    if (seen.has(flag)) throw Error('Duplicate MCP option ' + flag);
+    seen.add(flag);
+    if (flag === '--config' || flag === '--state') {
+      const path = args[++i];
+      if (!path?.trim() || path.startsWith('-')) throw Error(flag + ' requires a path');
+      if (flag === '--config') configPath = path;
+      else explicitState = path;
+    } else if (flag !== '--allow-repair') throw Error('Unknown MCP option ' + flag);
+  }
+  const allowRepair = seen.has('--allow-repair');
+  if (!legacyDefaults && !configPath && (explicitState || allowRepair))
+    throw Error((explicitState ? '--state' : '--allow-repair') + ' requires --config');
+  return { configPath, explicitState, allowRepair, legacyDefaults };
+}
+
+export async function runMcpServer({ configPath, explicitState, allowRepair, legacyDefaults }) {
+  // Only the original script looks up implicit demo.config.json / harness.config.json.
+  if (!configPath && !legacyDefaults) return serveStdio(createBridge({}));
+  let source;
+  try {
+    source = await readFile(await resolveConfigPath(configPath), 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT' || configPath || explicitState || allowRepair) throw error;
+    return serveStdio(createBridge({}));
+  }
+  let config;
+  try {
+    config = JSON.parse(source);
+  } catch {
+    throw Error('Invalid JSON in MCP review config');
+  }
+  if (config?.mode !== undefined && resolveRunMode(config.mode) !== 'adapter')
     throw Error('MCP bridge requires adapter mode');
-  if (!config.project)
+  const { root, baseUrl } = config?.project ?? {};
+  const url = typeof baseUrl === 'string' && URL.canParse(baseUrl) ? new URL(baseUrl) : null;
+  if (typeof root !== 'string' || !root.trim() || !url || !['http:', 'https:'].includes(url.protocol))
     throw Error(
       'Configure a target project root and app URL in a project-specific review config. See docs/INTEGRATION.md.',
     );
-  const explicitState = pathOption(args, '--state');
+  if (url.username || url.password) throw Error('Do not include credentials in the app URL.');
+  // Reject configurations that would produce an unreadable checkpoint before taking a lock or migrating.
+  const initial = createRun({ ...config, mode: 'adapter' });
+  validateState(initial);
   const path = resolve(explicitState ?? '.chalko/mcp-review.json');
   const release = explicitState
     ? await ownCheckpoint(path)
@@ -183,9 +248,8 @@ async function main() {
   try {
     const previous = await loadState(path);
     if (previous) assertReviewScope(previous, { ...config, mode: 'adapter' });
-    const state =
-      previous || createRun({ ...config, mode: 'adapter', policy: { ...config.policy, autoRepair: false } });
-    state.policy.autoRepair = args.includes('--allow-repair');
+    const state = previous || initial;
+    state.policy.autoRepair = allowRepair;
     if (
       state.policy.autoRepair &&
       state.status === 'awaiting_decision' &&
@@ -197,32 +261,15 @@ async function main() {
     }
     await saveState(path, state);
     const handle = createBridge({ state, save: s => saveState(path, s) });
-    const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
-    let pending = Promise.resolve();
-    lines.on('line', line => {
-      pending = pending
-        .then(async () => {
-          let response;
-          try {
-            if (line.length > 1048576) throw Error('Oversized request');
-            const m = JSON.parse(line);
-            if (m.jsonrpc !== '2.0' || Array.isArray(m)) throw Error('Invalid request');
-            response = await handle(m);
-          } catch {
-            response = { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON-RPC request' } };
-          }
-          if (response) process.stdout.write(JSON.stringify(response) + '\n');
-        })
-        .catch(() => process.stderr.write('MCP request failed\n'));
-    });
-    await new Promise(r => lines.on('close', r));
-    await pending;
+    await serveStdio(handle);
   } finally {
     await release();
   }
 }
 if (isDirectModule(import.meta.url))
-  main().catch(e => {
+  try {
+    await runMcpServer(parseMcpArguments(process.argv.slice(2), { legacyDefaults: true }));
+  } catch (e) {
     console.error(e.message);
     process.exitCode = 1;
-  });
+  }

@@ -50,7 +50,7 @@ npm install -g @ardacankyaa/chalko
 chalko --version
 ```
 
-Aynı paketi [GitHub Releases](https://github.com/ardacankyaa/chalko/releases/tag/v1.0.1) üzerinden de indirebilirsin.
+Aynı paketi [GitHub Releases](https://github.com/ardacankyaa/chalko/releases/tag/v1.0.2) üzerinden de indirebilirsin.
 
 [npm paketini](https://www.npmjs.com/package/@ardacankyaa/chalko) güncellemek için aynı kurulum komutunu tekrar çalıştırabilirsin.
 
@@ -77,6 +77,39 @@ chalko status . --json
 | 2          | Needs review | Kontrol, inceleme ya da insan kararı açık.                 |
 | 3          | Blocked      | Önce çözülmesi gereken bir engel var.                      |
 | 1          | Hata         | Geçersiz komut, klasör veya yapılandırma.                  |
+
+## İsteğe bağlı MCP sunucusu
+
+Genel kurulumdan sonra `chalko mcp` komutunu çalıştırabilirsin. Sunucu standart girdiden JSON-RPC istekleri bekler. İstemci bağlantıyı başlatabilir, `ping` gönderebilir ve beş inceleme aracını listeleyebilir. `--config` olmadan tüm araç çağrıları hata verir. Sunucu durum dosyası açmaz ve kilit almaz.
+
+Araçları kullanmak için [review.config.json](examples/review.config.json) örneğini projendeki `.chalko/review.config.json` konumuna kopyala. `project.root`, `project.baseUrl`, hedef ve inceleme alanlarını düzenle. Aşağıdaki `/work/app` yerine projenin tam yolunu yaz.
+
+[Claude Code](https://code.claude.com/docs/en/mcp) için proje klasöründe şu komutu çalıştır.
+
+```sh
+claude mcp add --transport stdio --scope local chalko -- chalko mcp --config "/work/app/.chalko/review.config.json" --state "/work/app/.chalko/review.state.json"
+```
+
+`mcpServers` kullanan diğer stdio istemcileri için şu kaydı mevcut yapılandırmaya ekle.
+
+```json
+{
+  "mcpServers": {
+    "chalko": {
+      "command": "chalko",
+      "args": [
+        "mcp",
+        "--config",
+        "/work/app/.chalko/review.config.json",
+        "--state",
+        "/work/app/.chalko/review.state.json"
+      ]
+    }
+  }
+}
+```
+
+Bağlantıyı yenile ve `get_review_state` ile projeyi ve hedefi doğrula. İncelemeyi bağlı ajan yapar. Onarım işleri için açıkça `--allow-repair` izni gerekir. Betiğin tam yolunu isteyen istemciler için [Node örneğine](examples/mcp.config.json) ve [entegrasyon kılavuzuna](docs/INTEGRATION.md) bakabilirsin.
 
 ## Ölçülen sonuçlar
 

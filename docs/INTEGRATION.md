@@ -93,6 +93,10 @@ No credentials belong in this file. Provide test accounts through your harness's
 
 ### Optional step 2: Install instructions and the native MCP entry
 
+With the npm CLI on your PATH, use `chalko mcp --config /absolute/path/existing-app/.chalko/review.config.json --state /absolute/path/existing-app/.chalko/review.state.json`. Keep both paths absolute because the client chooses the working directory. Without `--state`, the checkpoint defaults to `.chalko/mcp-review.json` in that directory.
+
+Plain `chalko mcp` always starts in discovery mode. It accepts `initialize`, `ping` and `tools/list` and rejects all tool calls until restarted with `--config`. The standalone `node scripts/mcp-server.mjs` also supports discovery in an empty folder. For compatibility, that script still looks for `demo.config.json` and then `harness.config.json` in its working directory. A missing explicit config or an invalid config fails startup.
+
 Merge the entry into existing configuration; do not overwrite unrelated servers or instructions.
 
 | Harness                     | Skill / instructions                             | Project MCP configuration                                                                                                                                                 |
