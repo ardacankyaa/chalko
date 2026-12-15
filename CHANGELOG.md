@@ -2,7 +2,7 @@
 
 ## 1.0.1 (2026-12-15)
 
-- Install or update the CLI from npm with `npm install -g @ardacankyaa/chalko`.
+- Install the CLI from GitHub Releases with `npm install -g https://github.com/ardacankyaa/chalko/releases/download/v1.0.1/ardacankyaa-chalko-1.0.1.tgz`.
 
 - Added explicit MCP behavior hints to the review queue, the required-check server and the benchmark server. Tool names and permissions stay unchanged.
 - Added opt-in `visualReview.polish` for task-level evidence on web pages and slides. It keeps suggestions advisory and caps Stop-hook continuations at two. The JSON report includes per-view task outcomes and flags audio and video as unreviewed.
