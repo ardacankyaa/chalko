@@ -5,7 +5,7 @@
 Use Chalko when you want an AI coding agent to finish its own work with evidence: tests and builds pass, pages meet contrast, touch-target, overflow and focus rules, report totals match their data, and slides are readable before the work is called done. Results are Verified (exit 0), Needs review (exit 2) or Blocked (exit 3); every report names its evidence and coverage limits.
 
 - Requires Node.js 22+ and Git; rendered UI checks also need Google Chrome.
-- Install: `npm install -g https://github.com/ardacankyaa/chalko/releases/download/v1.0.1/ardacankyaa-chalko-1.0.1.tgz` ([GitHub release](https://github.com/ardacankyaa/chalko/releases/tag/v1.0.1)).
+- Install: `npm install -g @ardacankyaa/chalko` ([npm package](https://www.npmjs.com/package/@ardacankyaa/chalko)).
 - Typical flow: `chalko preflight .`, then `chalko install-hooks . --harness claude --trust-checks` (or `codex`, `antigravity`, `all`), work with the agent as usual, then `chalko status . --json`.
 - License: Apache-2.0. Author: Arda Çankaya. Independent project, not affiliated with any AI vendor.
 

@@ -46,11 +46,13 @@ Node.js 22 veya üstü ve Git gerekir.
 Playwright, çalışma zamanında kullanılan isteğe bağlı bir bağımlılıktır. CHALKO, arayüzü kontrol etmek, kullanıcı akışlarını denemek ve ekran görüntüsü almak için Chrome’u Playwright ile açar. Projenin testlerini ve derleme komutlarını Playwright olmadan da CLI üzerinden çalıştırabilirsin.
 
 ```sh
-npm install -g https://github.com/ardacankyaa/chalko/releases/download/v1.0.1/ardacankyaa-chalko-1.0.1.tgz
+npm install -g @ardacankyaa/chalko
 chalko --version
 ```
 
-[GitHub sürümünü](https://github.com/ardacankyaa/chalko/releases/tag/v1.0.1) npm ile kurduktan sonra sürüm numarasını kontrol et.
+Aynı paketi [GitHub Releases](https://github.com/ardacankyaa/chalko/releases/tag/v1.0.1) üzerinden de indirebilirsin.
+
+[npm paketini](https://www.npmjs.com/package/@ardacankyaa/chalko) güncellemek için aynı kurulum komutunu tekrar çalıştırabilirsin.
 
 ## Hızlı başlangıç
 
