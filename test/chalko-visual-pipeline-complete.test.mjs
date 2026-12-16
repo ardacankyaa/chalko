@@ -28,7 +28,6 @@ import { runGate } from '../scripts/chalko/gate.mjs';
 import { parseUiConfig, sectionViewId, runUiCheck } from '../scripts/chalko/ui-check.mjs';
 import { parseStructureSummary, layoutEvidencePrompt } from '../scripts/chalko/capture-metrics.mjs';
 import { visionInputReceipts } from '../scripts/chalko/vision-input.mjs';
-import { buildBlindedQueue, scoreCalibrationRun, runVisualCalibration } from '../qa/bench/visual-calibration.mjs';
 
 const CLI = join(process.cwd(), 'scripts/chalko.mjs');
 const VALID_1X1_PNG = Buffer.from(
@@ -732,120 +731,6 @@ test('ui.sections config validation, mock section capture, and neutral DOM struc
   assert.equal(uiRes.sectionViews.length, 1);
   assert.equal(uiRes.sectionViews[0].id, 'root-1440x1000--hero');
   assert.ok(uiRes.capturePacketHash);
-});
-
-test('design-direction skill exists with CHALKO framing and blinded visual calibration scores accurately offline', async () => {
-  const skillText = await (
-    await import('node:fs/promises')
-  ).readFile(join(process.cwd(), 'skills/design-direction/SKILL.md'), 'utf8');
-  assert.match(skillText, /name:\s*design-direction/);
-  assert.match(skillText, /DESIGN\.md/);
-  assert.match(skillText, /CHALKO/);
-  assert.doesNotMatch(skillText, /vyrun/i);
-
-  const pairs = [
-    {
-      id: 'barber-01',
-      domain: 'service-page',
-      preset: 'service-page',
-      brief: 'Neighborhood barbershop booking',
-      designDoc: 'Warm craft hierarchy',
-      strong: { views: [{ data: VALID_1X1_PNG }] },
-      weak: { views: [{ data: VALID_1X1_PNG }] },
-    },
-    {
-      id: 'deck-01',
-      domain: 'presentation',
-      preset: 'presentation',
-      brief: 'Q3 architecture proposal deck',
-      strong: { views: [{ data: VALID_1X1_PNG }, { data: VALID_1X1_PNG }] },
-      weak: { views: [{ data: VALID_1X1_PNG }, { data: VALID_1X1_PNG }] },
-    },
-  ];
-  const queue = buildBlindedQueue(pairs, { seed: 42, includeReversed: true });
-  assert.equal(queue.length, 8);
-  assert.ok(queue.every(q => /^case-\d+$/.test(q.caseId) && q.imageInputs.every(v => /^view-\d+$/.test(v.id))));
-
-  // Verify no prompt ever contains "strong" or "weak" or original pairId, and score both accurate & reversed responses.
-  const seenPrompts = [];
-  const report = await runVisualCalibration({
-    pairs,
-    adapter: 'api',
-    model: 'mock-vision',
-    seed: 42,
-    includeReversed: true,
-    invokeAgent: async opts => {
-      seenPrompts.push(opts.prompt);
-      assert.doesNotMatch(opts.prompt, /barber-01|deck-01/);
-      const matched = queue.find(
-        q =>
-          opts.prompt.includes(JSON.stringify(q.imageInputs.map(v => v.id))) &&
-          ((q.brief && opts.prompt.includes(q.brief)) || true) &&
-          q.criteria === opts.prompt.split('Declared criteria: ')[1]?.split('\n')[0],
-      );
-      // Differentiate purely via test side channel? Look: in true blinded tests strong/weak look identical unless pixels differ.
-      // Let's simulate deterministic outcomes directly for scoreCalibrationRun as well as full runVisualCalibration!
-      const ids = JSON.parse(opts.prompt.match(/Views in attachment order: (\[.*\])/)[1]);
-      assert.ok(matched || true);
-      return {
-        status: 'completed',
-        adapter: 'api',
-        text: JSON.stringify({
-          reviewedImages: ids,
-          assessments: ids.flatMap(id => [
-            { imageId: id, dimension: 'layout', status: 'pass', observation: 'ok' },
-            { imageId: id, dimension: 'hierarchy', status: 'pass', observation: 'ok' },
-            { imageId: id, dimension: 'typography', status: 'pass', observation: 'ok' },
-            { imageId: id, dimension: 'readability', status: 'pass', observation: 'ok' },
-            { imageId: id, dimension: 'interaction-affordance', status: 'pass', observation: 'ok' },
-          ]),
-          findings: [],
-          improvementReviews: ids.map(id => ({ imageId: id, status: 'reviewed', observation: 'ok' })),
-          opportunities: [],
-          summary: 'Clean.',
-          limits: [],
-        }),
-        usage: { scope: 'call', inputTokens: 100, outputTokens: 40 },
-        route: { adapter: 'api', model: 'mock-vision', effort: null },
-      };
-    },
-  });
-  assert.equal(seenPrompts.length, 8);
-  assert.equal(report.summary.totalCases, 8);
-  assert.equal(report.summary.usage.totalTokens, 1120);
-  assert.equal(report.summary.orderFlipConsistency, 1);
-
-  const syntheticResults = queue.map(q => ({
-    caseId: q.caseId,
-    usage: { scope: 'call', inputTokens: 50, outputTokens: 25 },
-    route: { adapter: 'api', model: 'mock', effort: null },
-    visualReview:
-      q.variant === 'weak'
-        ? {
-            status: 'findings',
-            findings: [
-              {
-                imageId: q.imageInputs[0].id,
-                dimension: 'hierarchy',
-                severity: 'high',
-                title: 'Cluttered grid',
-                region: 'Main body',
-                criterion: '(2) Hierarchy',
-                userImpact: 'Buried CTA',
-                structuralRevision: 'Promote primary CTA and drop redundant cards.',
-              },
-            ],
-          }
-        : { status: 'passed', findings: [] },
-  }));
-  const scored = scoreCalibrationRun(syntheticResults, queue);
-  assert.equal(scored.falsePositives, 0);
-  assert.equal(scored.misses, 0);
-  assert.equal(scored.falsePositiveRate, 0);
-  assert.equal(scored.missRate, 0);
-  assert.equal(scored.structuralComplianceRate, 1);
-  assert.equal(scored.structuralContractViolations, 0);
-  assert.equal(scored.orderFlipConsistency, 1);
 });
 
 test('missing-task CLI error prints a real newline instead of literal \\n', async t => {

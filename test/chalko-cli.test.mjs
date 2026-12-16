@@ -12,7 +12,7 @@ import { gateHookCommand, permitHookCommand } from '../scripts/chalko/hooks.mjs'
 const exec = promisify(execFile),
   cli = fileURLToPath(new URL('../scripts/chalko.mjs', import.meta.url));
 
-test('CLI and MCP main entry points run through a linked checkout', async t => {
+test('the CLI entry point runs through a linked checkout', async t => {
   const root = await mkdtemp(join(tmpdir(), 'chalko-cli-link-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const checkout = fileURLToPath(new URL('../', import.meta.url)),
@@ -20,10 +20,6 @@ test('CLI and MCP main entry points run through a linked checkout', async t => {
   await symlink(checkout, link, process.platform === 'win32' ? 'junction' : 'dir');
   const version = await exec(process.execPath, [join(link, 'scripts/chalko.mjs'), '--version']);
   assert.match(version.stdout, /^\d+\.\d+\.\d+/);
-  await assert.rejects(
-    exec(process.execPath, [join(link, 'scripts/mcp-server.mjs'), '--config', join(root, 'missing.json')]),
-    error => error.code === 1 && /ENOENT/.test(error.stderr),
-  );
 });
 test('supervisor command has explicit start stop status operations and refuses ignored execution flags', () => {
   const parsed = parseArguments(['supervisor', 'start', 'folder with spaces', '--json']);
@@ -101,14 +97,11 @@ test('a missing or non-folder project path is refused with a clear error and not
     ['accept', '--list'],
     ['doctor', '--hooks-only'],
     ['scan'],
-    ['integrity', 'verify'],
     ['supervisor', 'status'],
   ];
-  // integrity and supervisor take an operation before the folder.
+  // supervisor takes an operation before the folder.
   const withFolder = (args, folder) =>
-    ['integrity', 'supervisor'].includes(args[0])
-      ? [args[0], args[1], folder, ...args.slice(2)]
-      : [args[0], folder, ...args.slice(1)];
+    args[0] === 'supervisor' ? [args[0], args[1], folder, ...args.slice(2)] : [args[0], folder, ...args.slice(1)];
   const results = await Promise.all(
     commands.flatMap(args => [invokeCli(withFolder(args, missing)), invokeCli(withFolder(args, file))]),
   );

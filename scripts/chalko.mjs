@@ -46,8 +46,6 @@ import { readOwnerRecord } from './chalko/owner-records.mjs';
 import { parseInstallArguments, installHooksCommand, projectReadiness } from './chalko/hooks.mjs';
 import { permitCommand, permitFailure } from './chalko/permit.mjs';
 import { guardCommand, guardFailure } from './chalko/guard.mjs';
-import { parseMcpArguments, runMcpServer } from './mcp-server.mjs';
-import { startApiBridge } from './chalko/api-bridge.mjs';
 import { parseAcceptArguments, acceptCommand } from './chalko/accept.mjs';
 import { requestScopeRecheck, normalizeReviewSupport } from './chalko/scope-recheck.mjs';
 import { chalkoCommand, quoteHintArg } from './chalko/command-hint.mjs';
@@ -55,7 +53,6 @@ import { nextStep, handoffLines } from './chalko/handoff.mjs';
 import { initCommand, parseInitArguments } from './chalko/init.mjs';
 import { scanCommand, parseScanArguments } from './chalko/security-scan.mjs';
 import { hasUnsafeControlChars, sanitizeReportText, sanitizeJsonStrings } from './chalko/scan-sanitize.mjs';
-import { integrityCommand, parseIntegrityArguments } from './chalko/integrity.mjs';
 import { failedCheckSummary } from './chalko/check-output.mjs';
 import { formatEvidenceCard } from './chalko/evidence-card.mjs';
 /** General help; Antigravity qualification detail lives in `chalko doctor --agent antigravity`. */
@@ -64,7 +61,7 @@ const HELP =
     'Chalko — The completion gate for coding agents.',
     '',
     'Usage: chalko <preflight|init|install-hooks|status|audit|fix|resume|pause|archive|accept|',
-    '              doctor|scan|integrity|supervisor|mcp|api-bridge|gate|permit|guard> [folder] [options]',
+    '              doctor|scan|supervisor|gate|permit|guard> [folder] [options]',
     '       chalko --version',
     '',
     'Commands you run:',
@@ -98,8 +95,6 @@ const HELP =
     '        [--json]',
     '        Inspect hook health, gate history and provider metadata without a model turn',
     '        Antigravity qualification and limits: run `chalko doctor --agent antigravity`.',
-    '  mcp [--config PATH [--state PATH] [--allow-repair]]',
-    '        Start the stdio review server. Without --config, only discovery is available.',
     '  --version',
     '        Print the CHALKO version',
     '',
@@ -107,13 +102,8 @@ const HELP =
     '  scan [folder] [--pack <name>] [--format text|json|sarif] [--out PATH] [--fail-on LEVEL]',
     '        [--include-tests] [--json]',
     '        [experimental] Run the deterministic offline security scan without running project code',
-    '  integrity <generate|verify> [folder] [--manifest PATH] [--private-key PATH] [--public-key PATH]',
-    '        [--require-signature] [--allow-unsigned] [--json]',
-    '        [experimental] Generate or fail-closed verify an Ed25519-signed SHA-256 manifest',
     '  supervisor start|stop|status|reconcile [folder] [--confirm-unverified-pid] [--json]',
     '        Manage a detached local quota supervisor (required for headless codex exec)',
-    '  api-bridge [--port PORT] [--timeout-seconds N]',
-    '        [experimental] Serve authenticated local Chat Completions with bounded quota retries',
     '',
     'Hook commands (normally invoked by the host harness):',
     '  gate --harness claude|codex|antigravity [--root DIR] [gate options]',
@@ -255,35 +245,11 @@ export function expandEncodedArgs(argv) {
 export function parseArguments(argv) {
   const [command, ...rest] = expandEncodedArgs(argv);
   if (!command || ['--help', '-h', 'help'].includes(command)) return { help: true };
-  if (command === 'mcp') return { command, options: parseMcpArguments(rest) };
   if (command === 'init') return parseInitArguments(rest);
   if (command === 'scan') return parseScanArguments(rest);
-  if (command === 'integrity') return parseIntegrityArguments(rest);
   if (command === '--version') {
     if (rest.length) throw Error('--version takes no arguments');
     return { command };
-  }
-  if (command === 'api-bridge') {
-    const values = {};
-    for (let index = 0; index < rest.length; index += 2) {
-      const key = rest[index],
-        raw = rest[index + 1],
-        value = Number(raw);
-      if (
-        !['--port', '--timeout-seconds'].includes(key) ||
-        Object.hasOwn(values, key) ||
-        !/^\d+$/.test(raw ?? '') ||
-        !Number.isSafeInteger(value) ||
-        value < 1
-      )
-        throw Error('Usage: chalko api-bridge [--port PORT] [--timeout-seconds N]');
-      values[key] = value;
-    }
-    return {
-      command,
-      port: values['--port'],
-      timeoutMs: values['--timeout-seconds'] === undefined ? undefined : values['--timeout-seconds'] * 1000,
-    };
   }
   if (command === 'preflight') {
     const USAGE =
@@ -1094,7 +1060,6 @@ const FOLDER_COMMANDS = new Set([
   'accept',
   'doctor',
   'scan',
-  'integrity',
   'supervisor',
 ]);
 async function requireProjectFolder(root) {
@@ -1137,29 +1102,10 @@ export async function main(
   }
   const { command, root, options, flags } = parsed;
   if (FOLDER_COMMANDS.has(command)) await requireProjectFolder(root);
-  if (command === 'mcp') {
-    await runMcpServer(options);
-    return 0;
-  }
   if (command === 'init') return initCommand(parsed);
   if (command === 'scan') return scanCommand(parsed);
-  if (command === 'integrity') return integrityCommand(parsed);
   if (command === '--version') {
     console.log(JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version);
-    return 0;
-  }
-  if (command === 'api-bridge') {
-    const bridge = await startApiBridge(parsed);
-    console.log('CHALKO API bridge | ' + bridge.baseUrl);
-    await new Promise(done => {
-      const stop = () => {
-        process.removeListener('SIGINT', stop);
-        process.removeListener('SIGTERM', stop);
-        void bridge.close().then(done);
-      };
-      process.once('SIGINT', stop);
-      process.once('SIGTERM', stop);
-    });
     return 0;
   }
   if (command === 'preflight') {

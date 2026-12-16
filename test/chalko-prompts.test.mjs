@@ -4,7 +4,7 @@ import { readFile, mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildReviewPrompt, BACKEND_REVIEW_CHECKLIST } from '../scripts/chalko/prompts.mjs';
-import { buildReviewPrompt as baseline } from '../qa/fixtures/v02-review-prompt.mjs';
+import { buildReviewPrompt as baseline } from './fixtures/v02-review-prompt.mjs';
 const instructions = await readFile(new URL('../skills/harness-review/SKILL.md', import.meta.url), 'utf8');
 const state = {
   root: 'C:/test',

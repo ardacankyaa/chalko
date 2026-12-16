@@ -8,7 +8,6 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { chalkoCommand, quoteHintArg } from '../scripts/chalko/command-hint.mjs';
 import { createTask, saveTask } from '../scripts/chalko/harness.mjs';
-import { buildIntegration, buildSetupGuide } from '../src/integration.mjs';
 const cli = fileURLToPath(new URL('../scripts/chalko.mjs', import.meta.url)),
   exec = promisify(execFile);
 const { CHALKO_COMMAND: _, ...cleanEnv } = process.env;
@@ -174,25 +173,4 @@ test('CLI hints are runnable from the target project, not only from the CHALKO c
   );
   const overridden = await invoke(['status', root], { ...cleanEnv, CHALKO_COMMAND: 'chalko' });
   assert.ok(overridden.stdout.includes('Continue with: chalko resume ' + q), overridden.stdout);
-});
-test('setup guide leads with the chalko command and gives the checkout script by absolute path', () => {
-  const bundle = buildIntegration({
-      harness: 'antigravity',
-      hubRoot: 'C:/Tools/My CHALKO',
-      projectRoot: 'C:/Projects/Shop App',
-    }),
-    guide = buildSetupGuide(bundle);
-  assert.ok(guide.includes("\nchalko preflight 'C:/Projects/Shop App'\n"));
-  assert.ok(guide.includes("\nnode 'C:/Tools/My CHALKO/scripts/chalko.mjs' preflight 'C:/Projects/Shop App'\n"));
-  assert.ok(
-    guide.includes("\nchalko install-hooks 'C:/Projects/Shop App' --harness antigravity --trust-checks --dry-run\n"),
-  );
-  assert.ok(!guide.includes('node scripts/chalko.mjs'));
-  const unix = buildSetupGuide(
-    buildIntegration({ harness: 'claude', hubRoot: "/opt/Bob's CHALKO", projectRoot: '/srv/app' }),
-  );
-  assert.ok(unix.includes(`\nnode '/opt/Bob'"'"'s CHALKO/scripts/chalko.mjs' preflight '/srv/app'\n`));
-  assert.ok(
-    buildSetupGuide({ ...bundle, hubRoot: undefined }).includes('node <CHALKO folder>/scripts/chalko.mjs preflight'),
-  );
 });

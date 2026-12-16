@@ -285,7 +285,6 @@ test('auto native fallback uses saved permission and budget while proposal-only 
             usage: { inputTokens: 1, outputTokens: 1 },
           };
         if (o.readOnly) return review(o);
-        assert.equal(o.registeredProductChecks, false, 'host validation must not be duplicated in a native mutation');
         native++;
         await writeFile(join(root, 'app.js'), 'export const answer=43;\n');
         return { status: 'completed', text: '{}', usage: { inputTokens: 1, outputTokens: 1 } };

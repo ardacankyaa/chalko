@@ -25,8 +25,6 @@ npm test
 | Any code change               | `npm test` and `npm run build`                                  |
 | Unit or end-to-end only       | `npm run test:unit` or `npm run test:e2e` while iterating       |
 | Formatting                    | `npm run format:check` (fix with `npm run format`)              |
-| Panel or other UI             | `node qa/browser.mjs`, then look at the rendered screenshots    |
-| MCP server or setup exports   | `node qa/project-integration.mjs`                               |
 | Anything touching the scanner | `node scripts/chalko.mjs scan . --fail-on low --fail-on-limits` |
 
 CI runs the same commands on Linux, macOS and Windows with Node.js 22 and 24.
@@ -37,7 +35,7 @@ CI runs the same commands on Linux, macOS and Windows with Node.js 22 and 24.
 - **A regression test for behavior changes.** A fix comes with a test that fails without it.
 - **Checks stay as strict as they were.** Never lower a threshold, skip a test or loosen a check to make something pass. If a check is wrong, fix the check and explain why in the pull request.
 - **Honest results.** Failed, partial and unknown outcomes stay in the record. Unknown token usage is not zero. "Verified" is never claimed for something that was not checked.
-- **English for code, messages and docs.** The panel's default language is English; Turkish is an optional translation.
+- **English for code, messages and docs.**
 - **No private data.** Keep credentials, personal data, local run artifacts and machine-specific paths out of commits, tests and screenshots.
 - **Formatted.** Prettier settings are in `.prettierrc.json`; `npm run format:check` must pass.
 
@@ -45,9 +43,9 @@ CI runs the same commands on Linux, macOS and Windows with Node.js 22 and 24.
 
 - `scripts/chalko.mjs` is the CLI entry; the modules it uses are in `scripts/chalko/`.
 - `scripts/chalko/gate*.mjs` implement the Stop-hook completion gate.
-- `src/` and `web/` hold the shared engine and the optional local panel.
+- `src/adapter-contract.mjs` describes what each supported agent client can do.
 - `test/` holds unit tests; `test/e2e/` holds end-to-end and browser tests.
-- `qa/` holds browser QA scripts and the benchmark tooling.
+- `qa/` holds the benchmark tooling.
 
 ## Working with coding agents
 

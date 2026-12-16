@@ -382,7 +382,6 @@ async function invoke(
       readOnly,
       ...(!readOnly
         ? {
-            registeredProductChecks: false,
             protectedPaths: job.protectedPaths,
             ...(job.requiredChecksFile ? { requiredChecksFile: job.requiredChecksFile } : {}),
           }

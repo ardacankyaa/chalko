@@ -2,7 +2,7 @@
 
 The primary CHALKO workflow runs directly from your CLI and agent Stop hook without opening any GUI panel: the agent checks compatibility with `chalko preflight`, initializes missing project checks with `chalko init` when needed, previews and installs project hooks with explicit user permission (`chalko install-hooks`), and receives gate findings or human-decision prompts back in the same agent session via `chalko gate` and `chalko status --json`. Target-app browser and screenshot inspection runs directly from the CLI/target E2E checks without CHALKO's panel.
 
-For CHALKO's own optional local panel and MCP browser queue, see the optional setup section below and the [live controller connection](LIVE-CONNECTION.md).
+For CHALKO's own optional local panel and MCP browser queue, see the optional setup section below and the live controller connection.
 
 ## 1. CLI-first setup (primary path)
 
@@ -162,7 +162,7 @@ Use the generated first-review prompt. The intended sequence is:
 5. Call `report_review_result` with the exact job ID and evidence.
 6. Repeat until the controller has no eligible work.
 
-A discovery result has `findings: []` when nothing is observed; findings need a stable key, title, severity, expected / actual behavior, evidence and reproduction steps. See [ADAPTER-PROTOCOL.md](ADAPTER-PROTOCOL.md).
+A discovery result has `findings: []` when nothing is observed; findings need a stable key, title, severity, expected / actual behavior, evidence and reproduction steps. See ADAPTER-PROTOCOL.md.
 
 Without browser or test tools, the host should report blocked coverage rather than inventing a successful review. Visual evaluation also needs your design criteria and references; the MCP queue alone supplies no aesthetic judgment.
 
@@ -178,7 +178,7 @@ Unknown errors, missing model capacity and changed scope remain separate blocker
 
 In MCP mode, routing is advisory: the server cannot change a client's active model. A stopped client cannot be awakened by this server or by the skill.
 
-For unattended retries and executable routing, implement a trusted command adapter with [ADAPTER-PROTOCOL.md](ADAPTER-PROTOCOL.md), configured real model IDs and supported effort levels, then use `scripts/runner.mjs --config YOUR_CONFIG --state YOUR_STATE --watch`. Do not run it on the MCP checkpoint concurrently.
+For unattended retries and executable routing, implement a trusted command adapter with ADAPTER-PROTOCOL.md, configured real model IDs and supported effort levels, then use `scripts/runner.mjs --config YOUR_CONFIG --state YOUR_STATE --watch`. Do not run it on the MCP checkpoint concurrently.
 
 The static panel can import an exported checkpoint. Imported and fetched snapshots are read-only, including demo-mode records: the panel does not recover, replay or execute their jobs. The project, goal and source appear on Overview. Snapshots use tab-scoped sessionStorage and survive reload; Return to demo restores the prior local demo. If storage is unavailable, a temporary-view notice explains that reload will discard the view. The original disk checkpoint is unchanged.
 

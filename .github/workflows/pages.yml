@@ -24,7 +24,7 @@ jobs:
       # npm test includes the browser end-to-end suite, which needs Chrome as in ci.yml.
       - run: npx playwright install --with-deps chrome
       - run: npm test
-      - run: npm run build -- --pages
+      - run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

@@ -4,12 +4,12 @@ import { readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { builtinModules } from 'node:module';
-import { PUBLIC_PANEL_DOCS } from '../scripts/distribution-files.mjs';
-// Packaging boundary: everything the installed CLI (bin) and MCP server load at runtime must be inside package.json "files";
+// Packaging boundary: everything the installed CLI (bin) loads at runtime must be inside package.json "files";
 // local evidence, agent state, tests and QA tooling must never be. Static source walk only; nothing is packed or published.
 const repo = fileURLToPath(new URL('..', import.meta.url)),
   pkg = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'));
-const ENTRIES = [...Object.values(pkg.bin), 'scripts/mcp-server.mjs'];
+const ENTRIES = Object.values(pkg.bin);
+const PACKAGED_DOCS = pkg.files.filter(path => path.startsWith('docs/') && path.endsWith('.md'));
 const FORBIDDEN = [
   'artifacts/',
   '.chalko/',
@@ -24,9 +24,6 @@ const FORBIDDEN = [
   'docs/history/',
   'docs-history-20261129/',
 ];
-// Repository-only paths the runtime names but never loads in a product run: the benchmark product-check MCP server is only
-// registered when registeredProductChecks is true, which only qa/bench sets (harness.mjs always passes false).
-const DEV_ONLY = new Set(['qa/bench/product-check-server.mjs']);
 const rel = p => relative(repo, p).replaceAll('\\', '/');
 // npm always packs package metadata, the root README and the license.
 const covered = path =>
@@ -66,7 +63,6 @@ function walk() {
   const seen = new Set(),
     files = new Set(),
     bare = new Set(),
-    devOnly = new Set(),
     queue = ENTRIES.map(e => join(repo, e));
   while (queue.length) {
     const file = queue.shift(),
@@ -82,10 +78,6 @@ function walk() {
       }
       const target = resolve(dirname(file), specifier),
         path = rel(target);
-      if (DEV_ONLY.has(path)) {
-        devOnly.add(path);
-        continue;
-      }
       assert.ok(!path.startsWith('..'), key + ' references ' + specifier + ' outside the repository');
       const info = statSync(target, { throwIfNoEntry: false });
       assert.ok(info, key + ' references missing ' + specifier);
@@ -97,7 +89,7 @@ function walk() {
       else files.add(path);
     }
   }
-  return { files, bare, devOnly };
+  return { files, bare };
 }
 
 test('package.json whitelists the published files for public release', () => {
@@ -117,12 +109,9 @@ test('package.json whitelists the published files for public release', () => {
   }
   for (const entry of ENTRIES) assert.ok(covered(entry), 'entry point is packaged: ' + entry);
 });
-test('the package includes the same public guides as the panel and README links stay usable', () => {
-  assert.deepEqual(
-    pkg.files.filter(path => path === 'docs' || path.startsWith('docs/')).sort(),
-    PUBLIC_PANEL_DOCS.map(name => 'docs/' + name).sort(),
-  );
-  const docs = ['README.md', ...PUBLIC_PANEL_DOCS.filter(name => name.endsWith('.md')).map(name => 'docs/' + name)];
+test('README and the packaged guides link only to packaged paths', () => {
+  assert.ok(PACKAGED_DOCS.length, 'the package ships its guides');
+  const docs = ['README.md', ...PACKAGED_DOCS];
   for (const doc of docs) {
     const markdown = readFileSync(join(repo, doc), 'utf8');
     for (const [, target] of markdown.matchAll(/\]\(([^\s)]+)\)/g)) {
@@ -133,13 +122,12 @@ test('the package includes the same public guides as the panel and README links 
     }
   }
 });
-test('every runtime import and import.meta.url asset of the CLI and MCP entry points is inside the whitelist', () => {
-  const { files, bare, devOnly } = walk();
+test('every runtime import and import.meta.url asset of the CLI is inside the whitelist', () => {
+  const { files, bare } = walk();
   for (const path of [
     'scripts/chalko/gate.mjs',
     'scripts/chalko/ui-check.mjs',
     'scripts/chalko/playwright-loader.mjs',
-    'src/engine.mjs',
     'skills/harness-review/SKILL.md',
     'adapters/antigravity/bridge.py',
     'scripts/chalko/windows-job.cs',
@@ -150,7 +138,6 @@ test('every runtime import and import.meta.url asset of the CLI and MCP entry po
   assert.deepEqual(outside, [], 'runtime files missing from "files"');
   for (const path of files)
     assert.ok(!FORBIDDEN.some(bad => path.startsWith(bad)), 'runtime loads a forbidden path: ' + path);
-  assert.deepEqual([...devOnly], ['qa/bench/product-check-server.mjs']);
   const declared = { ...pkg.dependencies, ...pkg.optionalDependencies };
   for (const name of bare) assert.ok(declared[name], 'bare import ' + name + ' is a declared dependency');
   // bridge.py (spawned by antigravity-sdk.mjs) imports its sibling modules; each one must ship with it.
@@ -194,26 +181,6 @@ test('no runtime file reaches another file through a non-literal import, require
     'a dynamic runtime reference must be made literal or allow-listed with its reason',
   );
 });
-test('the packaged runtime never registers the unpackaged benchmark product-check server', () => {
-  // qa/bench/product-check-server.mjs is not published; only qa/bench may enable registeredProductChecks.
-  const { files } = walk(),
-    settings = [];
-  for (const path of files)
-    if (path.endsWith('.mjs'))
-      for (const m of readFileSync(join(repo, path), 'utf8').matchAll(/registeredProductChecks\s*:\s*([^,}]+)/g))
-        settings.push(path + ': ' + m[1].replace(/\s+/g, ''));
-  assert.deepEqual(settings.sort(), [
-    'scripts/chalko/agents.mjs: options.registeredProductChecks??false',
-    'scripts/chalko/harness.mjs: false',
-  ]);
-  for (const path of files)
-    if (path.endsWith('.mjs'))
-      assert.doesNotMatch(
-        readFileSync(join(repo, path), 'utf8'),
-        /registeredProductChecks\s*=\s*true|['"]--registered-product-checks['"]/,
-        path + ' must not enable registered product checks',
-      );
-});
 test('the distributed CLI includes its privacy policy', () => {
   assert.ok(covered('PRIVACY.md'));
   assert.ok(statSync(join(repo, 'PRIVACY.md')).isFile());
@@ -231,18 +198,15 @@ test('playwright is an optional dependency in package.json and package-lock.json
   assert.equal(lock.packages['node_modules/playwright'].version, '1.66.0');
   assert.equal(lock.packages['node_modules/playwright-core'].version, '1.66.0');
 });
-test('adapter guide examples are packaged and Pages workflow stays manual-dispatch', () => {
-  assert.equal(covered('examples/adapter.config.json'), true);
-  assert.equal(covered('examples/demo-adapter.mjs'), true);
+test('the Pages workflow stays manual-dispatch', () => {
   const pages = readFileSync(join(repo, '.github/workflows/pages.yml'), 'utf8');
   assert.doesNotMatch(pages, /^\s*push\s*:/m);
   assert.match(pages, /^\s*workflow_dispatch\s*:/m);
 });
 
 test('every hard-coded CHALKO version label matches package.json', () => {
-  // A release bumps package.json; each literal below must move with it so clients, SARIF and the panel report the same version.
+  // A release bumps package.json; each literal below must move with it so clients and SARIF report the same version.
   const labels = [
-    ['scripts/mcp-server.mjs', /serverInfo: \{ name: 'chalko', version: '([^']+)' \}/],
     [
       'scripts/chalko/required-check-server.mjs',
       /serverInfo: \{ name: 'chalko-required-checks', version: '([^']+)' \}/,
@@ -251,11 +215,6 @@ test('every hard-coded CHALKO version label matches package.json', () => {
     ['scripts/chalko/codex-limits.mjs', /clientInfo: \{ name: 'chalko_quota_probe', [^}]*version: '([^']+)' \}/],
     ['scripts/chalko/sarif.mjs', /toolVersion = '([^']+)'/],
     ['scripts/chalko/sarif.mjs', /toolName: 'CHALKO', toolVersion: '([^']+)'/],
-    [
-      'qa/bench/product-check-server.mjs',
-      /serverInfo: \{ name: 'chalko-registered-product-checks', version: '([^']+)' \}/,
-    ],
-    ['web/index.html', /<footer><span>CHALKO · ([^<]+)<\/span><\/footer>/],
   ];
   for (const [file, pattern] of labels) {
     const found = pattern.exec(readFileSync(join(repo, file), 'utf8'))?.[1];

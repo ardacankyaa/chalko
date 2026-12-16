@@ -23,9 +23,6 @@ import { OPENCODE_ANONYMOUS_MODELS } from '../scripts/chalko/opencode-relay.mjs'
 import { runAntigravitySdk } from '../scripts/chalko/antigravity-sdk.mjs';
 import { createTask, runTask, statusReport, saveTask, loadTask } from '../scripts/chalko/harness.mjs';
 import { main as runCli } from '../scripts/chalko.mjs';
-import { EXPORTS, exportSkill } from '../src/exports.mjs';
-import { buildIntegration, buildSetupGuide } from '../src/integration.mjs';
-import { messages } from '../src/i18n.mjs';
 
 test('Claude preflight qualifies the detected version against the selected profile', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-claude-preflight-')));
@@ -161,7 +158,7 @@ test('codex exec vs interactive and desktop vs CLI separate passive hooks and su
   assert.throws(() => assertCapability(cliLinux, 'sourceReview'), /Fallback to another provider is disabled/);
 });
 
-test('harness, agents, doctor, preflight, exports, integration and i18n share one contract', async t => {
+test('harness, agents, doctor and preflight share one contract', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-contract-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   await writeFile(join(root, 'index.mjs'), 'export const ok=true;\n');
@@ -234,22 +231,7 @@ test('harness, agents, doctor, preflight, exports, integration and i18n share on
   }
   assert.equal(JSON.parse(execOut).adapterContract.clientMode, 'codex-exec');
 
-  // UI exports, setup integration and i18n expose all 4 required distinct status badges cleanly
-  for (const item of EXPORTS) assert.ok(exportSkill(item.id, 'en').contract.statusBadges.length >= 1);
-  const execIntegration = buildIntegration({
-    harness: 'codex-exec',
-    hubRoot: 'C:/Tools/CHALKO',
-    projectRoot: 'C:/Projects/App',
-  });
-  assert.equal(execIntegration.contract.clientMode, 'codex-exec');
-  const execGuide = buildSetupGuide(execIntegration);
-  assert.match(execGuide, /## Capability & support contract/);
-  assert.match(execGuide, /codex exec` does NOT trigger passive/i);
   assert.ok(integrationContractForHarness('antigravity-desktop').capabilities.sessionResume.supported === false);
-  for (const locale of [messages.en, messages.tr]) {
-    for (const b of SUPPORT_BADGES) assert.equal(typeof locale['support.badge.' + b], 'string');
-    for (const k of CAPABILITY_KEYS) assert.equal(typeof locale['capability.' + k], 'string');
-  }
 });
 
 test('non-Claude runners enforce signal abort, unconfirmed termination receipts and non-replayable pauses', async t => {

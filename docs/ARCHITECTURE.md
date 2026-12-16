@@ -3,7 +3,7 @@
 ## Execution environments
 
 - **Static panel:** HTML, CSS and module JavaScript suitable for Pages. The browser demo progresses while its tab is open and checkpoints locally.
-- **Live local controller:** a loopback-only API manages one disk-backed queue shared by the panel, browser worker and stdio MCP proxy. See [LIVE-CONNECTION.md](LIVE-CONNECTION.md).
+- **Live local controller:** a loopback-only API manages one disk-backed queue shared by the panel, browser worker and stdio MCP proxy. See LIVE-CONNECTION.md.
 - **Persistent runner:** a Node process / Actions job using the same state machine. Saves before and after external work.
 - **MCP stdio bridge:** a connected harness claims work and reports evidence. The host performs inspection through its own tools.
 - **Repository CLI and Stop hook:** the CLI tracks required checks, scoped source review, rendered evidence and budgeted repairs against the current source revision. The Stop hook uses the repository gate and can return actionable work to the running host. [CLI and evidence](CHALKO.md) · [Stop-hook lifecycle](COMPLETION-GATE.md)

@@ -292,7 +292,7 @@ You still need to do these steps by hand:
 
 - Rename `vyrun.config.json` to `chalko.config.json` when convenient. Keep the content byte-identical so the policy hash does not change.
 - Owner records moved from `~/.vyrun-owner` to `~/.chalko-owner`. CHALKO does not read the former folder, so check-trust decisions must be granted again, for example with `--trust-checks`. To keep using the former records, set `CHALKO_OWNER_DATA_DIR` (or the former `VYRUN_OWNER_DATA_DIR`) to that folder.
-- External adapters must accept `protocol: "chalko/v1"`. Requests no longer carry `vyrun/v1`. See the [adapter protocol](ADAPTER-PROTOCOL.md).
+- External adapters must accept `protocol: "chalko/v1"`. Requests no longer carry `vyrun/v1`. See the adapter protocol.
 
 ## Agent and panel boundaries
 

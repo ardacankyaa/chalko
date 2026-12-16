@@ -1,7 +1,7 @@
 <h1>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/brand-wordmark-dark.svg">
-    <img src="docs/brand-wordmark.svg" width="236" height="48" alt="CHALKO">
+    <source media="(prefers-color-scheme: dark)" srcset="brand/wordmark-dark.svg">
+    <img src="brand/wordmark.svg" width="236" height="48" alt="CHALKO">
   </picture>
 </h1>
 
@@ -74,7 +74,7 @@ Around the checks:
 - **Budgets.** Continuation rounds, reviewer calls, active review time and, for Claude Code and Codex, an estimated host-token budget.
 - **Permissions.** `install-hooks` pre-approves only the exact trusted checks and read-only Git, in project-local settings. `--guard-destructive` adds an opt-in tripwire for destructive shell commands.
 - **Evidence.** `.chalko/gate-report.md`, `chalko status --json` and a shareable Markdown evidence card (`chalko status --card`). `chalko accept` lets a person accept a finding once.
-- **Without a hook.** `chalko audit`, `fix` and `resume` run the same checks as resumable CLI tasks, with quota waits and a local supervisor. An MCP server, an optional local panel, OpenCode and Chat Completions adapters and an [adapter protocol](docs/ADAPTER-PROTOCOL.md) cover other setups. `chalko integrity` signs and verifies file manifests (experimental).
+- **Without a hook.** `chalko audit`, `fix` and `resume` run the same checks as resumable CLI tasks, with quota waits and a local supervisor.
 
 ## Supported agents and platforms
 
@@ -175,39 +175,6 @@ chalko audit . --checks-only --trust-checks
 | 3    | Blocked          | An execution or interrupted-work blocker must be resolved first.          |
 | 1    | Invocation error | Invalid command, folder, or configuration.                                |
 
-## Optional MCP server
-
-After the global install, run `chalko mcp` for stdio discovery. It waits for JSON-RPC on stdin. Clients can initialize, ping and list the five review tools. Without `--config`, every tool call returns an error and the server opens no checkpoint or lock.
-
-To use the tools, copy [review.config.json](examples/review.config.json) to your project's `.chalko/review.config.json`. Set `project.root`, `project.baseUrl`, the goal and the areas to review. Replace `/work/app` with your absolute project path below.
-
-For [Claude Code](https://code.claude.com/docs/en/mcp), run this from the project folder.
-
-```sh
-claude mcp add --transport stdio --scope local chalko -- chalko mcp --config "/work/app/.chalko/review.config.json" --state "/work/app/.chalko/review.state.json"
-```
-
-For other stdio clients that use `mcpServers`, merge this entry into their configuration.
-
-```json
-{
-  "mcpServers": {
-    "chalko": {
-      "command": "chalko",
-      "args": [
-        "mcp",
-        "--config",
-        "/work/app/.chalko/review.config.json",
-        "--state",
-        "/work/app/.chalko/review.state.json"
-      ]
-    }
-  }
-}
-```
-
-Reload the connection and call `get_review_state` to confirm the target and goal. The host performs the review. Repair jobs require explicit `--allow-repair` permission. See the [integration guide](docs/INTEGRATION.md) and [Node launch example](examples/mcp.config.json) for clients that need an absolute script path.
-
 ## Configuration
 
 Chalko works without configuration for common Node.js and static-page projects. A `chalko.config.json` in the project root can declare checks, pages and viewports, slide frames, data-quality rules, review criteria files and the visual-review preset. See the [completion gate reference](docs/COMPLETION-GATE.md) for every option and the [integration guide](docs/INTEGRATION.md) for connecting an existing project.
@@ -216,12 +183,10 @@ Chalko works without configuration for common Node.js and static-page projects. 
 
 | Guide                                                      | What it covers                                               |
 | ---------------------------------------------------------- | ------------------------------------------------------------ |
-| [Integration guide](docs/INTEGRATION.md)                   | Connecting a project, choosing a harness, MCP and API routes |
+| [Integration guide](docs/INTEGRATION.md)                   | Connecting a project and choosing a harness                  |
 | [Completion gate](docs/COMPLETION-GATE.md)                 | How a stop is decided, every gate option, budgets, limits    |
 | [CLI reference](docs/CHALKO.md)                            | `audit`, `fix`, `resume`, review context and discovery rules |
-| [Security and protection](docs/SECURITY-AND-PROTECTION.md) | The offline security scan, protected files, integrity checks |
-| [Adapter protocol](docs/ADAPTER-PROTOCOL.md)               | Writing an adapter for another agent or harness              |
-| [Local panel](docs/LIVE-CONNECTION.md)                     | The optional browser panel for diagnostics and demos         |
+| [Security and protection](docs/SECURITY-AND-PROTECTION.md) | The offline security scan and protected files                |
 
 ## Limits
 

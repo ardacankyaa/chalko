@@ -22,12 +22,7 @@ import { runApiAgent } from './api-agent.mjs';
 import { runOpenCode } from './opencode.mjs';
 import { prepareVisionInput, MAX_VISUAL_INPUTS } from './vision-input.mjs';
 import { evaluateAdapterContract, assertCapability, SUPPORTED_RUNTIME_ADAPTERS } from '../../src/adapter-contract.mjs';
-import {
-  CODEX_SCOPE,
-  inspectCodexIsolation,
-  codexRegisteredProductArgs,
-  inspectClaudeVersion,
-} from './provider-preflight.mjs';
+import { CODEX_SCOPE, inspectCodexIsolation, inspectClaudeVersion } from './provider-preflight.mjs';
 
 const SOURCE_REVIEW_SCHEMA = JSON.stringify({
   type: 'object',
@@ -372,14 +367,6 @@ function validate(options) {
   )
     throw new TypeError('Invalid contract schema option');
   if (
-    options.registeredProductChecks !== undefined &&
-    (typeof options.registeredProductChecks !== 'boolean' ||
-      (options.registeredProductChecks &&
-        (!['claude', 'codex'].includes(options.adapter) ||
-          ['edit-proposal', 'inline-review', 'visual-review'].includes(options.purpose))))
-  )
-    throw new TypeError('Registered product checks require a scoped file-tool adapter');
-  if (
     options.requiredChecksFile !== undefined &&
     (options.adapter !== 'claude' ||
       options.readOnly !== false ||
@@ -433,19 +420,8 @@ export function buildAgentCommand(options) {
     // sessions get 16 turns because an 8-turn repair can run out before it finishes; output quality takes priority over token use.
     // Each turn re-reads the conversation, so a longer repair costs more tokens; read-only sessions keep 8.
     const required = typeof options.requiredChecksFile === 'string';
-    const mcpTools = [
-      ...(options.registeredProductChecks ? ['mcp__chalko_checks__run_registered_checks'] : []),
-      ...(required ? ['mcp__chalko_required__run_required_checks'] : []),
-    ];
+    const mcpTools = [...(required ? ['mcp__chalko_required__run_required_checks'] : [])];
     const servers = {
-      ...(options.registeredProductChecks
-        ? {
-            chalko_checks: {
-              command: process.execPath,
-              args: [fileURLToPath(new URL('../../qa/bench/product-check-server.mjs', import.meta.url)), options.root],
-            },
-          }
-        : {}),
       ...(required
         ? {
             chalko_required: {
@@ -499,7 +475,6 @@ export function buildAgentCommand(options) {
   if (['edit-proposal', 'visual-review', 'inline-review'].includes(options.purpose))
     args.push('--disable', 'shell_tool');
   for (const name of options.disabledMcpServers ?? []) args.push('--config', 'mcp_servers.' + name + '.enabled=false');
-  if (options.registeredProductChecks) args.push(...codexRegisteredProductArgs(options.root));
   args.push('exec', '--json');
   // The resume subcommand lacks --sandbox in some CLI versions. Repeat the
   // policy as a global config override so a saved repair session cannot widen review access.
@@ -746,7 +721,6 @@ export async function runAgent(options, deps = {}) {
       !['inline-review', 'edit-proposal'].includes(options.purpose) ||
       options.readOnly === false ||
       ['imageInputs', 'imagePaths', 'imageContent', 'imageReceipts'].some(key => options[key] !== undefined) ||
-      (options.registeredProductChecks !== undefined && options.registeredProductChecks !== false) ||
       (options.maxTokens !== undefined && options.maxTokens !== null) ||
       options.maxBudgetUsd !== undefined ||
       options.effort !== undefined
@@ -1032,10 +1006,7 @@ async function runInstalledAgent(
     // disable each by name, then verify the same invocation options before a
     // model can run. Empty-table overrides merge and do NOT clear inherited MCP.
     try {
-      const isolated = await inspectCodexIsolation(
-        { root: options.root, deadline, registeredProductChecks: options.registeredProductChecks ?? false },
-        { execute: inspectMcp },
-      );
+      const isolated = await inspectCodexIsolation({ root: options.root, deadline }, { execute: inspectMcp });
       command = buildAgentCommand({ ...options, disabledMcpServers: isolated.disabledMcpServers });
       isolationArgs = isolated.isolationArgs;
     } catch {

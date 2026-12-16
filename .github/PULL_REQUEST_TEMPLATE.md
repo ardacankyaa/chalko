@@ -9,8 +9,7 @@
 - [ ] `npm test`
 - [ ] `npm run build`
 - [ ] `npm run format:check`
-- [ ] UI changes: `node qa/browser.mjs` and the rendered screenshots were inspected
-- [ ] MCP or setup-export changes: `node qa/project-integration.mjs`
+- [ ] UI check changes: the rendered screenshots were inspected
 
 ## Checklist
 

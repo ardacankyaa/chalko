@@ -60,7 +60,7 @@ test('missing model, effort or version never emits native-verified evidence', ()
 test('documented CLI commands in README and CHALKO.md match parseArguments', async () => {
   // Docs use the `chalko` bin form; the source-checkout form `node scripts/chalko.mjs` is still matched.
   const COMMANDS =
-    'init|preflight|scan|integrity|api-bridge|audit|fix|resume|status|pause|supervisor|doctor|install-hooks|accept|gate|permit|--version';
+    'init|preflight|scan|audit|fix|resume|status|pause|supervisor|doctor|install-hooks|accept|gate|permit|--version';
   const invocation = new RegExp(
     '(?:^|[\\s`(])(?:node scripts/chalko\\.mjs|chalko) ((?:' + COMMANDS + ')\\b[^\\n`]*)',
     'gm',
@@ -102,7 +102,7 @@ test('documented CLI commands in README and CHALKO.md match parseArguments', asy
     // Anti-vacuity: the matcher must keep finding and parsing real invocations.
     assert.ok(parsed >= 5, file + ' has only ' + parsed + ' parsed CLI invocation(s)');
   }
-  for (const command of ['--version', 'gate', 'permit', 'init', 'scan', 'integrity'])
+  for (const command of ['--version', 'gate', 'permit', 'init', 'scan'])
     assert.ok(seen.has(command), 'Expected a documented invocation of ' + command);
 });
 
