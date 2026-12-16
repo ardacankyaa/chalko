@@ -6,6 +6,12 @@ const SENDS_BACK = new Set(['critical', 'high', 'medium']);
 /** Findings the agent is sent back for. Low-severity findings stay in the report for the person. */
 export const blockingFindings = findings => findings.filter(finding => SENDS_BACK.has(finding.severity ?? 'medium'));
 
+/** The status of one evaluation on its own, with no rounds: `chalko check` reports this. */
+export function finalStatus(result) {
+  if (result.findings.some(finding => finding.kind === 'blocked')) return STATUS.blocked;
+  return blockingFindings(result.findings).length || result.coverage.length ? STATUS.needsReview : STATUS.verified;
+}
+
 /**
  * @param {{ findings: object[], coverage: string[], fingerprint: string }} result evaluate() output
  * @param {{ rounds: number, lastFingerprint: string | null }} cycle the current gate cycle
@@ -13,12 +19,6 @@ export const blockingFindings = findings => findings.filter(finding => SENDS_BAC
  * @returns {{ decision: 'continue' | 'allow', status: string, why: string, items: object[] }} items are the findings behind
  *   the decision: the ones sent back, the ones left open, or the ones that blocked it
  */
-/** The status of one evaluation on its own, with no rounds: `chalko check` reports this. */
-export function finalStatus(result) {
-  if (result.findings.some(finding => finding.kind === 'blocked')) return STATUS.blocked;
-  return blockingFindings(result.findings).length || result.coverage.length ? STATUS.needsReview : STATUS.verified;
-}
-
 export function decide(result, cycle, { maxRounds }) {
   // A check that could not run, or a config that no longer matches its pin, is not something the agent can fix by editing code.
   // The gate could not verify the work, so it goes to the person as Blocked.

@@ -2,7 +2,7 @@
 // allow rules for the trusted checks. Only Chalko's own entries are added, replaced or removed; everything else in the
 // harness files is kept as it was.
 import { lstat, mkdir, readFile, realpath, rm } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discover } from '../../scripts/chalko/discovery.mjs';
 import { atomicWrite } from '../platform/atomic-write.mjs';
@@ -77,7 +77,11 @@ export function gateArguments(options = {}) {
   return args;
 }
 
-function launcher(node, cli) {
+// Hook commands are built for the platform the harness runs on, which tests set explicitly: its path rules decide, not the host's.
+const pathsFor = platform => (platform === 'win32' ? win32 : posix);
+
+function launcher(node, cli, platform = process.platform) {
+  const { isAbsolute } = pathsFor(platform);
   if (!isAbsolute(node) || !isAbsolute(cli)) throw Error('Hooks need absolute Node and CLI paths');
   return [slash(node), slash(cli)];
 }
@@ -85,13 +89,13 @@ function launcher(node, cli) {
 // Windows Antigravity splits quoted arguments even though the command passes through cmd.exe. Paths that need quoting go
 // through an encoded PowerShell command, whose single-quoted literals keep the exact paths.
 function antigravityCommand(node, cli, args, { platform = process.platform, env = process.env } = {}) {
-  const paths = launcher(node, cli);
+  const paths = launcher(node, cli, platform);
   const rest = ['gate', '--harness', 'antigravity', '--args', Buffer.from(JSON.stringify(args)).toString('base64url')];
   const direct = [...paths.map(quoteArgument), ...rest].join(' ');
   if (platform !== 'win32' || paths.every(path => PLAIN.test(path))) return direct;
   const systemRoot = env.SystemRoot ?? env.WINDIR ?? '';
-  const powershell = slash(join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
-  if (!isAbsolute(systemRoot) || !PLAIN.test(powershell))
+  const powershell = slash(win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
+  if (!win32.isAbsolute(systemRoot) || !PLAIN.test(powershell))
     throw Error('The Antigravity hook needs the Windows PowerShell path for paths that need quoting');
   const literal = value => "'" + value.replace(/['‘-‛]/g, mark => mark + mark) + "'";
   const script = '& ' + [...paths, ...rest].map(literal).join(' ') + '\nexit $LASTEXITCODE';
@@ -107,7 +111,7 @@ export function hookCommands({ harness, root, options = {}, cli = CLI, node = pr
       prompt: null,
     };
   const base = [
-    ...launcher(node, cli).map(quoteArgument),
+    ...launcher(node, cli, platform).map(quoteArgument),
     'gate',
     '--harness',
     harness,

@@ -124,6 +124,13 @@ test('Chalko recognizes its encoded Windows Antigravity commands from 1.x and 2.
   });
   assert.match(fresh.stop, /-EncodedCommand /);
   assert.ok(isChalkoCommand(fresh.stop));
+  // The target platform's path rules decide, whatever the host is.
+  const posixHook = { harness: 'claude', root: '/proj', cli: '/opt/chalko/bin/chalko.mjs', node: '/usr/bin/node' };
+  assert.match(
+    hookCommands({ ...posixHook, platform: 'linux' }).stop,
+    /^\/usr\/bin\/node \/opt\/chalko\/bin\/chalko\.mjs gate/,
+  );
+  assert.throws(() => hookCommands({ ...posixHook, node: 'C:/node/node.exe', platform: 'linux' }), /absolute/);
 });
 
 test('the prompt snapshot command does not change with gate options', () => {
