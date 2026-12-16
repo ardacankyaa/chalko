@@ -1,4 +1,5 @@
-// chalko check: one evaluation from a terminal or CI. It keeps no gate state; it writes only .chalko/check-report.md.
+// chalko check: one evaluation from a terminal or CI. It keeps no gate state and writes only .chalko/check-report.md. It reads the
+// findings a person accepted, so an accepted finding is not reported again; CI machines have none, so CI counts everything.
 import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -9,6 +10,7 @@ import { GATE_OPTIONS, gateOptionsFrom } from '../gate/options.mjs';
 import { reportMarkdown } from '../gate/report.mjs';
 import { atomicWrite } from '../platform/atomic-write.mjs';
 import { outputFolder } from '../platform/folder.mjs';
+import { ACCEPTED_RECORD, openProjectState } from '../state/store.mjs';
 import { parseCommand, pick } from './args.mjs';
 
 export const EXIT = Object.freeze({ [STATUS.verified]: 0, [STATUS.needsReview]: 2, [STATUS.blocked]: 3 });
@@ -21,15 +23,17 @@ in chalko.config.json and package.json run as they are on disk. Nothing is sent 
 Options:
   --base REF          Count changes since this Git ref (default: HEAD, the uncommitted changes)
   --allow-untested    Do not require a test for changed behavior
+  --ignore-accepted   Also count findings accepted with chalko accept
   --max-minutes N     Time budget for all checks (default 10)
   --json              Print the result as JSON
   -h, --help          Show this help
 
 Exit status: 0 Verified, 2 Needs review, 3 Blocked, 1 the command itself failed.`;
 
-const OPTIONS = {
+export const options = {
   ...pick(GATE_OPTIONS, ['allow-untested', 'max-minutes']),
   base: { type: 'string' },
+  'ignore-accepted': { type: 'boolean' },
   json: { type: 'boolean' },
 };
 
@@ -60,17 +64,24 @@ function text(status, result, reportPath) {
     lines.push('', 'Not covered:');
     for (const gap of result.coverage) lines.push('  - ' + gap);
   }
+  if (result.acceptedCount)
+    lines.push('', result.acceptedCount + ' accepted finding(s) not counted; see chalko accept.');
   lines.push('', 'Report: ' + reportPath);
   return lines.join('\n');
 }
 
-export async function run(argv, { print = console.log, cwd, deps = {} } = {}) {
-  const { values, root: given } = parseCommand(argv, OPTIONS, { cwd });
+export async function run(argv, { print = console.log, cwd, env, deps = {} } = {}) {
+  const { values, root: given } = parseCommand(argv, options, { cwd });
   const root = await realpath(given);
-  const options = { ...gateOptionsFrom(values), trustChecks: true };
+  const gateOptions = { ...gateOptionsFrom(values), trustChecks: true };
   const head = await commitOf(root, values.base ?? 'HEAD');
+  const accepted = values['ignore-accepted']
+    ? new Set()
+    : new Set(
+        ((await (await openProjectState(root, { env })).read(ACCEPTED_RECORD))?.findings ?? []).map(item => item.key),
+      );
   const result = await (deps.evaluate ?? evaluate)(
-    { root, baseline: { head, files: null, validators: [] }, options },
+    { root, baseline: { head, files: null, validators: [] }, options: gateOptions, accepted },
     deps.evaluateDeps,
   );
   const status = finalStatus(result);

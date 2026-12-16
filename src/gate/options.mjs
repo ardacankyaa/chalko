@@ -42,6 +42,14 @@ function model(raw, name) {
   return raw;
 }
 
+/** Everything `chalko gate` accepts: the gate options plus what the installed hook adds. */
+export const GATE_COMMAND_OPTIONS = Object.freeze({
+  ...GATE_OPTIONS,
+  harness: { type: 'string' },
+  root: { type: 'string' },
+  'prompt-snapshot': { type: 'boolean' },
+});
+
 /** Turns parsed GATE_OPTIONS values into gate options, checking each one. */
 export function gateOptionsFrom(values) {
   const reviewer = oneOf(values.agent, 'agent', REVIEWERS) ?? null;
@@ -78,12 +86,7 @@ export function gateOptionsFrom(values) {
 export function parseGateOptions(argv, { requireHarness = true } = {}) {
   const { values, positionals } = parseArgs({
     args: argv,
-    options: {
-      ...GATE_OPTIONS,
-      harness: { type: 'string' },
-      root: { type: 'string' },
-      'prompt-snapshot': { type: 'boolean' },
-    },
+    options: GATE_COMMAND_OPTIONS,
     strict: true,
     allowPositionals: true,
   });

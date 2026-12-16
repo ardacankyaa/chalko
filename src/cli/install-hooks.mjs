@@ -23,7 +23,7 @@ Options:
   --json                Print the result as JSON
   -h, --help            Show this help`;
 
-const OPTIONS = {
+export const options = {
   ...GATE_OPTIONS,
   harness: { type: 'string' },
   'dry-run': { type: 'boolean' },
@@ -38,7 +38,7 @@ const NOTES = {
 };
 
 export async function run(argv, { print = console.log, cwd, env, deps = {} } = {}) {
-  const { values, root: given } = parseCommand(argv, OPTIONS, { cwd });
+  const { values, root: given } = parseCommand(argv, options, { cwd });
   if (!values.harness) throw Error('--harness is required: ' + HARNESSES.join(', ') + ' or all');
   const harnesses = values.harness === 'all' ? [...HARNESSES] : [values.harness];
   if (!HARNESSES.includes(harnesses[0])) throw Error('--harness must be one of ' + HARNESSES.join(', ') + ' or all');

@@ -1,10 +1,12 @@
 // The chalko command: finds the subcommand, prints help, and turns errors into one line and exit status 1.
 import { readFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
 import * as accept from './accept.mjs';
 import * as check from './check.mjs';
 import * as installHooks from './install-hooks.mjs';
 import * as status from './status.mjs';
 import { gateMain } from '../gate/hook.mjs';
+import { GATE_COMMAND_OPTIONS } from '../gate/options.mjs';
 
 const gate = {
   help: `Usage: chalko gate --harness claude|codex|antigravity --root DIR [options]
@@ -14,6 +16,7 @@ it prints one decision as JSON. install-hooks writes this command for you. Any e
 agent stop, with a message saying the work was not verified.
 
 Options: the gate options of install-hooks, plus --prompt-snapshot for the UserPromptSubmit hook.`,
+  options: { ...GATE_COMMAND_OPTIONS, args: { type: 'string' } },
   run: (argv, io) => gateMain(argv, io),
 };
 
@@ -34,6 +37,18 @@ Commands:
 
 Run chalko <command> --help for its options.`;
 
+/** True when --help or -h appears as an option. Tokens keep option values apart, so `--reason -h` is a reason, not a request. */
+function asksForHelp(argv, options) {
+  const { tokens } = parseArgs({
+    args: argv,
+    options: { ...options, help: { type: 'boolean', short: 'h' } },
+    strict: false,
+    allowPositionals: true,
+    tokens: true,
+  });
+  return tokens.some(token => token.kind === 'option' && token.name === 'help');
+}
+
 /** Runs one command and returns its exit status. */
 export async function main(argv, io = {}) {
   const print = io.print ?? console.log;
@@ -52,8 +67,7 @@ export async function main(argv, io = {}) {
     printError('chalko: unknown command ' + JSON.stringify(name) + '. Run chalko --help.');
     return 1;
   }
-  // The gate reads options its hook was installed with; help for it is only shown when asked for directly.
-  if (rest.includes('--help') || rest.includes('-h')) {
+  if (asksForHelp(rest, command.options)) {
     print(command.help);
     return 0;
   }

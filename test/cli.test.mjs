@@ -94,6 +94,24 @@ test('chalko check exits 0, 2 or 3 by status, writes only its report, and keeps 
   assert.equal(bad.code, 1);
 });
 
+test('chalko check skips accepted findings unless --ignore-accepted, and only reads the record', async t => {
+  const root = await project(t);
+  const state = await openProjectState(root);
+  await state.write(ACCEPTED_RECORD, { schema: 1, findings: [{ key: 'review:1', reason: 'ok' }] });
+  const seen = [];
+  const deps = {
+    evaluate: async input => {
+      seen.push([...input.accepted]);
+      return { ...result(), acceptedCount: input.accepted.size };
+    },
+  };
+  const shown = await cli(['check', root], { deps });
+  assert.match(shown.out, /1 accepted finding\(s\) not counted/);
+  await cli(['check', root, '--ignore-accepted'], { deps });
+  assert.deepEqual(seen, [['review:1'], []]);
+  assert.deepEqual((await state.read(ACCEPTED_RECORD)).findings.length, 1);
+});
+
 test('accept lists findings, needs a terminal, and refuses findings the gate could not verify', async t => {
   const root = await project(t);
   const state = await openProjectState(root);
@@ -115,6 +133,12 @@ test('accept lists findings, needs a terminal, and refuses findings the gate cou
   assert.match(piped.err, /interactive terminal/);
   assert.match((await cli(['accept', root, '--id', 'check:1', '--reason', 'ok'], tty)).err, /cannot be accepted/);
   assert.match((await cli(['accept', root, '--id', 'review:1'], tty)).err, /--reason is required/);
+  // An option value of -h is not a help request: the ambiguous form is an error, the explicit form is a reason.
+  const ambiguous = await cli(['accept', root, '--id', 'review:1', '--reason', '-h'], tty);
+  assert.equal(ambiguous.code, 1);
+  assert.doesNotMatch(ambiguous.out, /^Usage:/);
+  assert.equal((await cli(['accept', root, '--id', 'review:1', '--reason=-h'], tty)).code, 0);
+  assert.equal((await state.read(ACCEPTED_RECORD)).findings[0].reason, '-h');
   assert.equal((await cli(['accept', root, '--id', 'review:1', '--reason', 'Wording is intended'], tty)).code, 0);
   assert.deepEqual(
     (await state.read(ACCEPTED_RECORD)).findings.map(item => [item.key, item.reason]),

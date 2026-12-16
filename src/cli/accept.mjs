@@ -17,7 +17,7 @@ Options:
   --clear         Remove every accepted finding
   -h, --help      Show this help`;
 
-const OPTIONS = { id: { type: 'string' }, reason: { type: 'string' }, clear: { type: 'boolean' } };
+export const options = { id: { type: 'string' }, reason: { type: 'string' }, clear: { type: 'boolean' } };
 
 function list(open, accepted) {
   const lines = [];
@@ -35,7 +35,7 @@ export async function run(
   argv,
   { print = console.log, cwd, stdin = process.stdin, stdout = process.stdout, env } = {},
 ) {
-  const { values, root: given } = parseCommand(argv, OPTIONS, { cwd });
+  const { values, root: given } = parseCommand(argv, options, { cwd });
   const root = await realpath(given);
   const state = await openProjectState(root, { env });
   const open = (await state.read(FINDINGS_RECORD))?.findings ?? [];

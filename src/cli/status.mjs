@@ -14,6 +14,8 @@ Options:
   --json        Print the status as JSON
   -h, --help    Show this help`;
 
+export const options = { json: { type: 'boolean' } };
+
 export async function status(root, { env } = {}) {
   const state = await openProjectState(root, { env });
   const install = await state.read(INSTALL_RECORD);
@@ -35,7 +37,7 @@ export async function status(root, { env } = {}) {
 }
 
 export async function run(argv, { print = console.log, cwd, env } = {}) {
-  const { values, root: given } = parseCommand(argv, { json: { type: 'boolean' } }, { cwd });
+  const { values, root: given } = parseCommand(argv, options, { cwd });
   const report = await status(await realpath(given), { env });
   if (values.json) print(JSON.stringify(report, null, 2));
   else
