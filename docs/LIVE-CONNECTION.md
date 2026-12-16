@@ -76,4 +76,4 @@ The design follows [OWASP's CSRF guidance](https://cheatsheetseries.owasp.org/ch
 
 ## Verification
 
-The source checkout's `qa/local-connection.mjs` exercises the loopback controller, rendered panel and real stdio proxy with synthetic tasks. `qa/verification-panel.mjs` checks how the panel reports the saved CLI task. Current checked-in results are in `docs/STATUS.md` in the source checkout.
+The source checkout's `qa/local-connection.mjs` exercises the loopback controller, rendered panel and real stdio proxy with synthetic tasks. `qa/verification-panel.mjs` checks how the panel reports the saved CLI task.

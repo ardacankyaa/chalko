@@ -208,22 +208,6 @@ For other stdio clients that use `mcpServers`, merge this entry into their confi
 
 Reload the connection and call `get_review_state` to confirm the target and goal. The host performs the review. Repair jobs require explicit `--allow-repair` permission. See the [integration guide](docs/INTEGRATION.md) and [Node launch example](examples/mcp.config.json) for clients that need an absolute script path.
 
-## What it has caught in measured runs
-
-Chalko is tested with paired runs: the same task, the same model and the same limits, once with the agent alone (A) and once with the Chalko gate (B), scored by an independent checker the agent never sees. A selection, 3 pairs each:
-
-| Task (defect nobody mentioned)                    | Agent alone | With Chalko | Tokens, B vs A |
-| ------------------------------------------------- | ----------- | ----------- | -------------- |
-| Page with a reflected XSS outside the edited code | 0/3 fixed   | 3/3 fixed   | about 1.0×     |
-| Sentiment model trained on junk and marked rows   | 0/3 fixed   | 3/3 fixed   | about 2×       |
-| Sales report showing a wrong net total            | 0/3 fixed   | 3/3 fixed   | about 1.1×     |
-| Slide deck with 7px text                          | 0/3 fixed   | 3/3 fixed   | about 2×       |
-| Generic "AI-styled" deck against a calm brief     | 0/3 fixed   | 3/3 fixed   | about 2–3×     |
-
-Both Codex and Claude Code (Sonnet 5.5) were used. These are small, synthetic tasks: they show the mechanism works, not that every defect is caught. Failed and partial runs are kept in the [evidence record](https://github.com/ardacankyaa/chalko/blob/main/docs/EVIDENCE.md) alongside these.
-
-Stronger models narrow the gap. On the same five tasks, Chalko turned 0/3 into 3/3 in 4 of 5 tasks on Claude Opus 5.5 and in 3 of 5 on GPT-6.2 Sol, at about 1.0–2.6× tokens including the reviewer. All three stronger models fixed the XSS without Chalko, and Gemini 4 Neon passed every task without it (two tasks with a single pair). With Chalko, Sol still failed the AI-styled deck (0/3, up to 3.7× tokens) because its own visual reviewer missed the problem: model-judged review is only as good as the reviewer model.
-
 ## Configuration
 
 Chalko works without configuration for common Node.js and static-page projects. A `chalko.config.json` in the project root can declare checks, pages and viewports, slide frames, data-quality rules, review criteria files and the visual-review preset. See the [completion gate reference](docs/COMPLETION-GATE.md) for every option and the [integration guide](docs/INTEGRATION.md) for connecting an existing project.
@@ -244,7 +228,7 @@ Chalko works without configuration for common Node.js and static-page projects. 
 - Verification covers the configured checks, declared review scopes, and the pages and viewports actually measured. `dataQuality` findings inform the first round and are advisory.
 - Model-based reviews use tokens. A checks-only gate reports any source-review coverage gaps.
 - Native harness support is qualified per client version; `chalko preflight --verbose` shows what is qualified on your machine.
-- Known open limits are listed on the [status page](https://github.com/ardacankyaa/chalko/blob/main/docs/STATUS.md); native runs, failures included, in the [evidence record](https://github.com/ardacankyaa/chalko/blob/main/docs/EVIDENCE.md); the design in the [architecture overview](https://github.com/ardacankyaa/chalko/blob/main/docs/ARCHITECTURE.md); release notes in the [changelog](https://github.com/ardacankyaa/chalko/blob/main/CHANGELOG.md).
+- The design is described in the [architecture overview](https://github.com/ardacankyaa/chalko/blob/main/docs/ARCHITECTURE.md); release notes are in the [changelog](https://github.com/ardacankyaa/chalko/blob/main/CHANGELOG.md).
 
 ## Contributing
 

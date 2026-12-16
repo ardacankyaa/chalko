@@ -11,17 +11,12 @@ Use Chalko when you want an AI coding agent to finish its own work with evidence
 
 ## Docs
 
-- [README](https://github.com/ardacankyaa/chalko/blob/main/README.md): overview, install, quick start, measured results and limits
+- [README](https://github.com/ardacankyaa/chalko/blob/main/README.md): overview, install, quick start and limits
 - [Integration guide](https://github.com/ardacankyaa/chalko/blob/main/docs/INTEGRATION.md): connecting a project, choosing a harness, MCP and API routes
 - [Completion gate](https://github.com/ardacankyaa/chalko/blob/main/docs/COMPLETION-GATE.md): how a stop is decided, every gate option, budgets and limits
 - [CLI reference](https://github.com/ardacankyaa/chalko/blob/main/docs/CHALKO.md): `audit`, `fix`, `resume`, review context and discovery rules
 - [Security and protection](https://github.com/ardacankyaa/chalko/blob/main/docs/SECURITY-AND-PROTECTION.md): the offline security scan, protected files and integrity checks
 - [Adapter protocol](https://github.com/ardacankyaa/chalko/blob/main/docs/ADAPTER-PROTOCOL.md): writing an adapter for another agent or harness
-
-## Evidence
-
-- [Status](https://github.com/ardacankyaa/chalko/blob/main/docs/STATUS.md): current validation and known open limits
-- [Evidence record](https://github.com/ardacankyaa/chalko/blob/main/docs/EVIDENCE.md): native agent runs, failures included
 
 ## Optional
 

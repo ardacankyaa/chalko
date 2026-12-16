@@ -48,11 +48,10 @@ CI runs the same commands on Linux, macOS and Windows with Node.js 22 and 24.
 - `src/` and `web/` hold the shared engine and the optional local panel.
 - `test/` holds unit tests; `test/e2e/` holds end-to-end and browser tests.
 - `qa/` holds browser QA scripts and the benchmark tooling.
-- `docs/CONTEXT-MAP.md` maps each work area to its source files, guides and tests.
 
 ## Working with coding agents
 
-`AGENTS.md` holds the project instructions coding agents read in this repository, and `.agents/skills/` holds the project's development skills (see `docs/SKILLS.md`). They apply to human contributors as well: the same checks, the same honesty rules.
+`AGENTS.md` holds the instructions coding agents read in this repository. They apply to human contributors as well.
 
 Runs against real model accounts (native smoke runs, A/B pilots) cost money and quota. Do not start them as part of a pull request; the offline tests and saved-output replays are the expected validation. Maintainers run native evaluations separately.
 
