@@ -1,0 +1,164 @@
+// evaluate(): one pass over a project revision. It runs the authorized checks, notices validators edited since the baseline and
+// behavior changes without a test, and returns findings. It keeps no state of its own; the gate decides what to do with them.
+import { createHash } from 'node:crypto';
+import { discover } from '../../scripts/chalko/discovery.mjs';
+import { editedValidators, installHashes, validatorInventory } from '../../scripts/chalko/gate-validators.mjs';
+import { regressionCoverage } from '../../scripts/chalko/gate-regression.mjs';
+import { runValidationCommand } from '../../scripts/chalko/process.mjs';
+import { changedSince, sessionHead } from '../../scripts/chalko/session-changes.mjs';
+
+const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
+const LOG_TAIL_LINES = 20;
+const LOG_TAIL_CHARS = 1500;
+
+const sha256 = text => createHash('sha256').update(text).digest('hex');
+
+/** A finding's key stays the same across rounds and runs for the same problem, so accepted findings and no-progress checks match. */
+export const findingKey = (kind, subject) => kind + ':' + sha256(String(subject)).slice(0, 16);
+
+function logTail(output) {
+  const lines = String(output ?? '')
+    .trimEnd()
+    .split(/\r?\n/);
+  const tail = lines.slice(-LOG_TAIL_LINES).join('\n');
+  return tail.length > LOG_TAIL_CHARS ? '…' + tail.slice(-LOG_TAIL_CHARS) : tail;
+}
+
+/**
+ * Captures what the project looks like before the agent's turn, so the gate can tell this turn's changes from older ones.
+ * @returns {Promise<{ capturedAt: string, head: string | null, files: Record<string, string>, validators: string[] }>}
+ */
+export async function captureBaseline(root, { discoverProject = discover } = {}) {
+  const manifest = await discoverProject(root);
+  const inventory = await validatorInventory(manifest);
+  return {
+    capturedAt: new Date().toISOString(),
+    head: manifest.gitHead ?? (await sessionHead(root).catch(() => null)),
+    files: installHashes(manifest),
+    validators: inventory.paths,
+  };
+}
+
+/** Files that differ from the baseline: by content hash when the baseline has hashes, otherwise by Git against its commit. */
+async function changedFiles(root, baseline, hashes) {
+  if (baseline?.files) {
+    const paths = new Set([...Object.keys(baseline.files), ...Object.keys(hashes)]);
+    return { source: 'snapshot', paths: [...paths].filter(path => baseline.files[path] !== hashes[path]).sort() };
+  }
+  if (baseline?.head) {
+    try {
+      return { source: 'git', paths: (await changedSince(root, baseline.head, undefined, { hashes })).sort() };
+    } catch {
+      return { source: 'unknown', paths: null };
+    }
+  }
+  return { source: 'unknown', paths: null };
+}
+
+async function runChecks(manifest, { deadline, execute }) {
+  const findings = [];
+  const ran = [];
+  for (const check of manifest.checks.filter(c => c.required !== false)) {
+    const subject = 'check ' + check.id;
+    if (check.blockedReason) {
+      findings.push({
+        key: findingKey('check', check.id),
+        kind: 'blocked',
+        severity: 'high',
+        title: subject + ' cannot run',
+        detail: check.blockedReason,
+      });
+      continue;
+    }
+    const remaining = deadline - Date.now();
+    if (remaining < 1000) {
+      findings.push({
+        key: findingKey('time', check.id),
+        kind: 'blocked',
+        severity: 'high',
+        title: subject + ' did not run: time budget reached',
+      });
+      continue;
+    }
+    const result = await execute({
+      command: check.command,
+      cwd: check.cwd ?? manifest.root,
+      timeoutMs: Math.min(remaining, CHECK_TIMEOUT_MS),
+    });
+    ran.push({ id: check.id, command: check.command, status: result.status, exitCode: result.exitCode ?? null });
+    if (result.status !== 'passed')
+      findings.push({
+        key: findingKey('check', check.id),
+        kind: 'check',
+        check: check.id,
+        severity: 'high',
+        title: subject + ' failed',
+        command: check.command.join(' '),
+        detail: result.reason ?? (result.exitCode === null ? 'did not finish' : 'exit code ' + result.exitCode),
+        log: logTail(result.output),
+      });
+  }
+  return { findings, ran };
+}
+
+/**
+ * @param {{ root: string, baseline: object | null, options: { trustChecks: boolean, requireTests: boolean, maxMinutes: number },
+ *   accepted?: Set<string> }} input
+ * @param {{ discoverProject?: Function, execute?: Function }} [deps]
+ */
+export async function evaluate({ root, baseline, options, accepted = new Set() }, deps = {}) {
+  const deadline = Date.now() + options.maxMinutes * 60 * 1000;
+  const manifest = await (deps.discoverProject ?? discover)(root);
+  const hashes = installHashes(manifest);
+  const changed = await changedFiles(root, baseline, hashes);
+  const changedSet = changed.paths ? new Set(changed.paths) : null;
+  const findings = [];
+  const coverage = [];
+
+  const inventory = await validatorInventory(manifest);
+  const snapshot = baseline?.files ? { files: baseline.files, validators: baseline.validators, dependencies: 1 } : null;
+  for (const path of editedValidators(inventory.paths, hashes, snapshot, changedSet, null, inventory.protectedInputs))
+    findings.push({
+      key: findingKey('validator', path),
+      kind: 'validator',
+      severity: 'high',
+      file: path,
+      title: path + ' is a validator and changed during this session',
+    });
+
+  let checks = [];
+  if (!manifest.checks.length) coverage.push('No project checks were found.');
+  else if (!options.trustChecks)
+    coverage.push('Project checks were not run: install the hook with --trust-checks to authorize them.');
+  else {
+    const result = await runChecks(manifest, { deadline, execute: deps.execute ?? runValidationCommand });
+    findings.push(...result.findings);
+    checks = result.ran;
+  }
+
+  if (options.requireTests) {
+    const regression = await regressionCoverage(root, { base: baseline?.head ?? null, manifest, hashes, snapshot });
+    if (regression.status === 'unknown')
+      coverage.push('The regression-test rule was not evaluated: ' + regression.reason + '.');
+    for (const path of [...(regression.uncovered ?? []), ...(regression.notRun ?? [])])
+      findings.push({
+        key: findingKey('regression', path),
+        kind: 'regression',
+        severity: 'medium',
+        file: path,
+        title: path + ' changed behavior without a new or updated test',
+      });
+  }
+
+  const open = findings.filter(finding => !accepted.has(finding.key));
+  return {
+    revision: manifest.revision ?? null,
+    fingerprint: sha256(JSON.stringify(Object.entries(hashes).sort())),
+    changed: changed.paths,
+    changeSource: changed.source,
+    checks,
+    findings: open,
+    acceptedCount: findings.length - open.length,
+    coverage,
+  };
+}

@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, readFile, writeFile, open, lstat, copyFile, realpath } from 'node:fs/promises';
-import { replaceFile, isTransientReplaceError } from '../lib/atomic-replace.mjs';
+import { replaceFile, isTransientReplaceError } from '../../src/platform/atomic-replace.mjs';
 import { join, resolve, relative, sep, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { hash } from './evidence.mjs';

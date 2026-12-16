@@ -31,6 +31,7 @@ if (!inherited) {
   });
 }
 process.env.CHALKO_OWNER_DATA_DIR = process.env.CHALKO_TEST_OWNER_DATA_DIR;
+process.env.CHALKO_STATE_DIR = join(process.env.CHALKO_TEST_OWNER_DATA_DIR, 'state');
 // A faked Codex call that times out with a session ID makes the harness look for that session's usage log under CODEX_HOME/sessions
 // (codex-session-usage.mjs). Tests never read the real ~/.codex: they inject a folder or find nothing in this empty test-only home.
 process.env.CODEX_HOME = join(process.env.CHALKO_TEST_OWNER_DATA_DIR, 'codex-home');

@@ -3,7 +3,7 @@ import { readFile, writeFile, realpath } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { replaceFile } from '../lib/atomic-replace.mjs';
+import { replaceFile } from '../../src/platform/atomic-replace.mjs';
 import { ownCheckpoint, inspectCheckpointLock } from '../lib/checkpoint-lock.mjs';
 import {
   currentProcessIdentity,

@@ -3,7 +3,7 @@ import { lstat, mkdir, open, readdir, realpath, rm, unlink } from 'node:fs/promi
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { replaceFile } from '../lib/atomic-replace.mjs';
+import { replaceFile } from '../../src/platform/atomic-replace.mjs';
 import { ownCheckpoint } from '../lib/checkpoint-lock.mjs';
 
 const LIMITS = Object.freeze({

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rename, rm, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, relative, isAbsolute, sep } from 'node:path';
-import { replaceFile, REPLACE_RETRY_WAITS_MS } from '../scripts/lib/atomic-replace.mjs';
+import { replaceFile, REPLACE_RETRY_WAITS_MS } from '../scripts/../src/platform/atomic-replace.mjs';
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'chalko-atomic-replace-'));
   t.after(async () => {

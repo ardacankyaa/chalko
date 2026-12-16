@@ -1,0 +1,25 @@
+// The gate's decision for one Stop: send the agent back with a numbered list, or let it stop with a status for the person.
+
+export const STATUS = Object.freeze({ verified: 'Verified', needsReview: 'Needs review', blocked: 'Blocked' });
+const SENDS_BACK = new Set(['critical', 'high', 'medium']);
+
+/** Findings the agent is sent back for. Low-severity findings stay in the report for the person. */
+export const blockingFindings = findings => findings.filter(finding => SENDS_BACK.has(finding.severity ?? 'medium'));
+
+/**
+ * @param {{ findings: object[], coverage: string[], fingerprint: string }} result evaluate() output
+ * @param {{ rounds: number, lastFingerprint: string | null }} cycle the current gate cycle
+ * @param {{ maxRounds: number }} options
+ * @returns {{ decision: 'continue' | 'allow', status: string, why: string, items: object[] }}
+ */
+export function decide(result, cycle, { maxRounds }) {
+  const items = blockingFindings(result.findings);
+  if (!items.length) {
+    const status = result.coverage.length ? STATUS.needsReview : STATUS.verified;
+    return { decision: 'allow', status, why: status === STATUS.verified ? 'verified' : 'coverage', items };
+  }
+  if (cycle.rounds >= maxRounds) return { decision: 'allow', status: STATUS.needsReview, why: 'round-limit', items };
+  if (cycle.rounds > 0 && cycle.lastFingerprint === result.fingerprint)
+    return { decision: 'allow', status: STATUS.needsReview, why: 'no-progress', items };
+  return { decision: 'continue', status: STATUS.needsReview, why: 'findings', items };
+}

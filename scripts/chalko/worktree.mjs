@@ -1,7 +1,7 @@
 import { readFile, readdir, copyFile, mkdir, lstat, open, realpath, rm } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { replaceFile } from '../lib/atomic-replace.mjs';
+import { replaceFile } from '../../src/platform/atomic-replace.mjs';
 import { git as runGit } from './session-changes.mjs';
 import { readOwnerRecord, withOwnerRecordLock } from './owner-records.mjs';
 import { loadEvidenceKey, resealCopiedEvidence } from './evidence-seal.mjs';
