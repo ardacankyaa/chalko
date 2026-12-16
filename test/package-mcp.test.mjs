@@ -93,6 +93,9 @@ test('the installed npm package separates stdio discovery from configured review
   }
   discover(cli);
   discover(direct);
+  // Explicit state or repair intent must not silently fall back to discovery without a config.
+  for (const args of [['--state', 'review.json'], ['--allow-repair']]) run([...direct, ...args], handshake, /ENOENT/);
+
   for (const args of [
     ['--config'],
     ['--config', '--state', 'x'],
