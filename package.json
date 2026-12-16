@@ -37,9 +37,10 @@
     "chalko": "node scripts/chalko.mjs"
   },
   "bin": {
-    "chalko": "scripts/chalko.mjs"
+    "chalko": "bin/chalko.mjs"
   },
   "files": [
+    "bin/",
     "scripts/chalko.mjs",
     "scripts/lib/",
     "scripts/chalko/",

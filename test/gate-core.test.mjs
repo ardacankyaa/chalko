@@ -5,7 +5,7 @@ import { link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { openProjectState, sessionRecordName, stateRoot } from '../src/state/store.mjs';
+import { ACCEPTED_RECORD, openProjectState, sessionRecordName, stateRoot } from '../src/state/store.mjs';
 import { pinConfig } from '../src/state/config-pin.mjs';
 import { evaluate } from '../src/evaluate/evaluate.mjs';
 import { formatDecision, GATE_MARKER, MAX_REASON, normalizeStopEvent } from '../src/gate/protocol.mjs';
@@ -34,7 +34,12 @@ function scripted(...results) {
     const next = results[Math.min(calls.length - 1, results.length - 1)];
     return { checks: [], coverage: [], acceptedCount: 0, changed: [], changeSource: 'snapshot', ...next };
   };
-  return { evaluate, calls, captureBaseline: async () => ({ head: null, files: {}, validators: [] }) };
+  return {
+    evaluate,
+    calls,
+    captureBaseline: async () => ({ head: null, files: {}, validators: [] }),
+    sessionHead: async () => null,
+  };
 }
 
 test('gate state lives outside the project; the project .chalko folder holds only the report', async t => {
@@ -224,7 +229,7 @@ test('only critical, high, medium or unknown-severity findings send the agent ba
 test('accepted findings are not sent back', async t => {
   const root = await project(t);
   const state = await openProjectState(root);
-  await state.write('accepted', { findings: [{ key: 'a' }] });
+  await state.write(ACCEPTED_RECORD, { findings: [{ key: 'a' }] });
   const deps = scripted({ findings: [finding('b')], fingerprint: 'f' });
   await runStop({ harness: 'claude', input: stop(root), root: null, options: OPTIONS, deps });
   assert.deepEqual([...deps.calls[0].accepted], ['a']);
@@ -363,7 +368,7 @@ const countingExecute = () => {
   return { runs, execute };
 };
 
-test('without an install record, or after chalko.config.json changes, nothing runs and the stop is Blocked', async t => {
+test('without an install record, after chalko.config.json changes, or when it is a link, nothing runs and the stop is Blocked', async t => {
   for (const change of [
     async () => {},
     async root =>
@@ -371,7 +376,8 @@ test('without an install record, or after chalko.config.json changes, nothing ru
         join(root, 'chalko.config.json'),
         JSON.stringify({ checks: [{ id: 'x', command: ['node', '-e', '1'] }] }),
       ),
-    async root => writeFile(join(root, 'vyrun.config.json'), '{}'),
+    // A junction needs no privilege on Windows and is a link to lstat, like a symlink elsewhere.
+    async root => symlink(await project(t), join(root, 'chalko.config.json'), 'junction'),
   ]) {
     const root = await npmProject(t);
     const pinned = change.length > 0 && (await pinConfig(root));
@@ -386,7 +392,7 @@ test('without an install record, or after chalko.config.json changes, nothing ru
     });
     assert.equal(outcome.status, 'Blocked', String(pinned));
     assert.equal(outcome.decision, 'allow');
-    assert.match(outcome.output.systemMessage, /install-hooks/);
+    assert.match(outcome.output.systemMessage, /install-hooks|is a link/);
     assert.deepEqual(runs, []);
   }
   const root = await npmProject(t);

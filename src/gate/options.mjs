@@ -1,4 +1,4 @@
-// Options shared by `chalko gate` (the Stop hook) and `chalko check` (one run from a terminal or CI).
+// Options shared by `chalko gate` (the Stop hook), `chalko install-hooks` and `chalko check` (one run from a terminal or CI).
 import { parseArgs } from 'node:util';
 import { HARNESSES } from './protocol.mjs';
 
@@ -7,9 +7,8 @@ export const EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
 export const DEFAULTS = Object.freeze({ maxRounds: 3, maxCalls: 8, maxMinutes: 10 });
 const MODEL = /^[a-z0-9][a-z0-9._:/-]{0,127}$/i;
 
-const SPEC = {
-  harness: { type: 'string' },
-  root: { type: 'string' },
+/** Options that shape a gate run; install-hooks writes them into the hook command and `chalko check` accepts them too. */
+export const GATE_OPTIONS = Object.freeze({
   agent: { type: 'string' },
   model: { type: 'string' },
   effort: { type: 'string' },
@@ -22,8 +21,7 @@ const SPEC = {
   'trust-checks': { type: 'boolean' },
   'report-preexisting': { type: 'boolean' },
   'allow-untested': { type: 'boolean' },
-  'prompt-snapshot': { type: 'boolean' },
-};
+});
 
 function count(raw, name, max) {
   if (raw === undefined) return undefined;
@@ -44,45 +42,61 @@ function model(raw, name) {
   return raw;
 }
 
-/**
- * Parses gate options. Unknown options and stray positionals are errors, so a typo never silently widens what the gate trusts.
- * @param {string[]} argv
- * @param {{ requireHarness?: boolean }} [settings]
- */
-export function parseGateOptions(argv, { requireHarness = true } = {}) {
-  const { values, positionals } = parseArgs({ args: argv, options: SPEC, strict: true, allowPositionals: true });
-  if (positionals.length) throw Error('Unexpected argument: ' + positionals[0]);
-  const harness = values.harness;
-  if (requireHarness && !harness) throw Error('--harness is required (' + HARNESSES.join(', ') + ')');
-  if (harness !== undefined && !HARNESSES.includes(harness))
-    throw Error('--harness must be one of ' + HARNESSES.join(', '));
+/** Turns parsed GATE_OPTIONS values into gate options, checking each one. */
+export function gateOptionsFrom(values) {
   const reviewer = oneOf(values.agent, 'agent', REVIEWERS) ?? null;
   const visualReviewer = oneOf(values['visual-agent'], 'visual-agent', REVIEWERS) ?? null;
   if (!reviewer && (values.model || values.effort)) throw Error('--model and --effort need --agent');
   if (!visualReviewer && (values['visual-model'] || values['visual-effort']))
     throw Error('--visual-model and --visual-effort need --visual-agent');
   return {
+    reviewer: reviewer
+      ? { agent: reviewer, model: model(values.model, 'model'), effort: oneOf(values.effort, 'effort', EFFORTS) }
+      : null,
+    visualReviewer: visualReviewer
+      ? {
+          agent: visualReviewer,
+          model: model(values['visual-model'], 'visual-model'),
+          effort: oneOf(values['visual-effort'], 'visual-effort', EFFORTS),
+        }
+      : null,
+    maxRounds: count(values['max-rounds'], 'max-rounds', 10) ?? DEFAULTS.maxRounds,
+    maxCalls: count(values['max-calls'], 'max-calls', 40) ?? DEFAULTS.maxCalls,
+    maxMinutes: count(values['max-minutes'], 'max-minutes', 60) ?? DEFAULTS.maxMinutes,
+    trustChecks: values['trust-checks'] === true,
+    reportPreexisting: values['report-preexisting'] === true,
+    requireTests: values['allow-untested'] !== true,
+  };
+}
+
+/**
+ * Parses the arguments of `chalko gate`. Unknown options and stray positionals are errors, so a typo never silently widens what
+ * the gate trusts.
+ * @param {string[]} argv
+ * @param {{ requireHarness?: boolean }} [settings]
+ */
+export function parseGateOptions(argv, { requireHarness = true } = {}) {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    options: {
+      ...GATE_OPTIONS,
+      harness: { type: 'string' },
+      root: { type: 'string' },
+      'prompt-snapshot': { type: 'boolean' },
+    },
+    strict: true,
+    allowPositionals: true,
+  });
+  if (positionals.length) throw Error('Unexpected argument: ' + positionals[0]);
+  const harness = values.harness;
+  if (requireHarness && !harness) throw Error('--harness is required (' + HARNESSES.join(', ') + ')');
+  if (harness !== undefined && !HARNESSES.includes(harness))
+    throw Error('--harness must be one of ' + HARNESSES.join(', '));
+  return {
     harness: harness ?? null,
     root: values.root ?? null,
     promptSnapshot: values['prompt-snapshot'] === true,
-    options: {
-      reviewer: reviewer
-        ? { agent: reviewer, model: model(values.model, 'model'), effort: oneOf(values.effort, 'effort', EFFORTS) }
-        : null,
-      visualReviewer: visualReviewer
-        ? {
-            agent: visualReviewer,
-            model: model(values['visual-model'], 'visual-model'),
-            effort: oneOf(values['visual-effort'], 'visual-effort', EFFORTS),
-          }
-        : null,
-      maxRounds: count(values['max-rounds'], 'max-rounds', 10) ?? DEFAULTS.maxRounds,
-      maxCalls: count(values['max-calls'], 'max-calls', 40) ?? DEFAULTS.maxCalls,
-      maxMinutes: count(values['max-minutes'], 'max-minutes', 60) ?? DEFAULTS.maxMinutes,
-      trustChecks: values['trust-checks'] === true,
-      reportPreexisting: values['report-preexisting'] === true,
-      requireTests: values['allow-untested'] !== true,
-    },
+    options: gateOptionsFrom(values),
   };
 }
 

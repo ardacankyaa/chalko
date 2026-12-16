@@ -108,11 +108,7 @@ async function runChecks(manifest, { deadline, execute }) {
   return { findings, ran };
 }
 
-function configBlocked(pinned, current) {
-  const detail =
-    pinned === null
-      ? 'Chalko has no install record for this project. Run chalko install-hooks.'
-      : 'chalko.config.json changed after chalko install-hooks. Review the change, then run chalko install-hooks again.';
+function configBlocked(detail, current) {
   return {
     revision: null,
     fingerprint: 'config:' + current,
@@ -136,10 +132,19 @@ function configBlocked(pinned, current) {
  */
 export async function evaluate({ root, baseline, options, accepted = new Set(), configPin }, deps = {}) {
   const deadline = Date.now() + options.maxMinutes * 60 * 1000;
-  if (configPin !== undefined) {
-    const current = await configFingerprint(root);
-    if (configPin !== current) return configBlocked(configPin, current);
+  let current;
+  try {
+    current = await configFingerprint(root);
+  } catch (error) {
+    return configBlocked(error.message + '.', 'unreadable');
   }
+  if (configPin === null)
+    return configBlocked('Chalko has no install record for this project. Run chalko install-hooks.', current);
+  if (configPin !== undefined && configPin !== current)
+    return configBlocked(
+      'chalko.config.json changed after chalko install-hooks. Review the change, then run chalko install-hooks again.',
+      current,
+    );
   const manifest = await (deps.discoverProject ?? discover)(root);
   const hashes = installHashes(manifest);
   const changed = await changedFiles(root, baseline, hashes);
@@ -159,6 +164,9 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
     });
 
   let checks = [];
+  // Source and visual review are not part of this build yet. A requested review that did not run must not read as Verified.
+  if (options.reviewer || options.visualReviewer)
+    coverage.push('Review was requested, but this build has no reviewer yet.');
   if (!manifest.checks.length) coverage.push('No project checks were found.');
   else if (!options.trustChecks)
     coverage.push('Project checks were not run: install the hook with --trust-checks to authorize them.');

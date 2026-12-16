@@ -17,10 +17,9 @@ export const HOOK_FILES = Object.freeze({
   antigravity: '.agents/hooks.json',
 });
 export const ANTIGRAVITY_GROUP = 'chalko-gate';
-const LEGACY_ANTIGRAVITY_GROUP = 'vyrun-gate';
 // Files that 1.x kept in the project. 2.0 keeps permission ownership in the state store and has no Antigravity permit hook.
-const LEGACY_PERMISSION_RECORDS = ['.chalko/installed-permissions.json', '.vyrun/installed-permissions.json'];
-const LEGACY_PROJECT_FILES = ['.chalko/antigravity-permissions.json', '.vyrun/antigravity-permissions.json'];
+const LEGACY_PERMISSION_RECORD = '.chalko/installed-permissions.json';
+const LEGACY_PROJECT_FILES = ['.chalko/antigravity-permissions.json'];
 
 const CLI = fileURLToPath(new URL('../../bin/chalko.mjs', import.meta.url));
 const PROMPT_TIMEOUT_SECONDS = 30;
@@ -29,12 +28,12 @@ const SAFE_ARG = /^[A-Za-z0-9_.\/@+=:,-]+$/;
 const PLAIN = /^[A-Za-z0-9_.:\/@+-]+$/;
 
 // Every hook 1.x or 2.0 installed runs `<node> <...>/chalko.mjs <gate|guard|permit> --harness ...`, the CLI file being
-// scripts/chalko.mjs in 1.x and bin/chalko.mjs in 2.0 (vyrun.mjs before the rename).
-const OWNED = /(?:chalko|vyrun)\.mjs["']?\s+(?:gate|guard|permit)\s+--harness\s/;
+// scripts/chalko.mjs in 1.x and bin/chalko.mjs in 2.0.
+const OWNED = /chalko\.mjs["']?\s+(?:gate|guard|permit)\s+--harness\s/;
 const WINDOWS_ENCODED =
   /^[A-Za-z0-9_.:\/@+-]+\/powershell\.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ([A-Za-z0-9+/=]{1,65536})$/i;
 const ENCODED_SCRIPT =
-  /^& '(?:[^']|'')+' '(?:[^']|'')*\/(?:chalko|vyrun)\.mjs' '(?:gate|guard|permit)' '--harness' 'antigravity'(?: '--deny-unlisted')? '--args' '[A-Za-z0-9_-]+'\nexit \$LASTEXITCODE$/;
+  /^& '(?:[^']|'')+' '(?:[^']|'')*\/chalko\.mjs' '(?:gate|guard|permit)' '--harness' 'antigravity'(?: '--deny-unlisted')? '--args' '[A-Za-z0-9_-]+'\nexit \$LASTEXITCODE$/;
 
 /** True for a hook command that Chalko wrote, in any version. */
 export function isChalkoCommand(command) {
@@ -148,7 +147,6 @@ export function applyHooks(harness, data, entries) {
   if (!next || typeof next !== 'object' || Array.isArray(next))
     throw Error(HOOK_FILES[harness] + ' must contain a JSON object');
   if (harness === 'antigravity') {
-    delete next[LEGACY_ANTIGRAVITY_GROUP];
     if (entries) next[ANTIGRAVITY_GROUP] = { Stop: [entries.stop] };
     else delete next[ANTIGRAVITY_GROUP];
     return next;
@@ -281,12 +279,8 @@ function parseJson(text, file) {
 }
 
 async function legacyOwnedRules(root) {
-  const rules = [];
-  for (const file of LEGACY_PERMISSION_RECORDS) {
-    const data = parseJson(await readText(await projectFile(root, file)), file);
-    if (Array.isArray(data.claude)) rules.push(...data.claude.filter(rule => typeof rule === 'string'));
-  }
-  return rules;
+  const data = parseJson(await readText(await projectFile(root, LEGACY_PERMISSION_RECORD)), LEGACY_PERMISSION_RECORD);
+  return Array.isArray(data.claude) ? data.claude.filter(rule => typeof rule === 'string') : [];
 }
 
 /**
@@ -383,18 +377,19 @@ function commandsIn(value, found = []) {
   return found;
 }
 
-/** True when any harness file of the project still holds a Chalko hook. */
-export async function anyHookInstalled(root) {
-  for (const file of Object.values(HOOK_FILES)) {
+/** The harnesses whose hook file in the project holds a Chalko hook. */
+export async function installedHarnesses(root) {
+  const found = [];
+  for (const [harness, file] of Object.entries(HOOK_FILES)) {
     let data;
     try {
       data = JSON.parse(((await readText(await projectFile(root, file))) ?? '{}').replace(/^\uFEFF/, '') || '{}');
     } catch {
       continue;
     }
-    if (data?.[ANTIGRAVITY_GROUP] || commandsIn(data).some(isChalkoCommand)) return true;
+    if (data?.[ANTIGRAVITY_GROUP] || commandsIn(data).some(isChalkoCommand)) found.push(harness);
   }
-  return false;
+  return found;
 }
 
 /** Plans and, unless dryRun, applies the install or uninstall. */
@@ -419,10 +414,10 @@ export async function installHooks({ dryRun = false, ...input }) {
       if (change.content === null) await rm(change.path, { force: true });
       else await atomicWrite(change.path, change.content, { mode: 0o644 });
     }
-    for (const file of [...LEGACY_PERMISSION_RECORDS, ...LEGACY_PROJECT_FILES])
+    for (const file of [LEGACY_PERMISSION_RECORD, ...LEGACY_PROJECT_FILES])
       await rm(await projectFile(root, file), { force: true });
     // The pin and the rule ownership stay while any harness still has a Chalko hook.
-    if (uninstall && !(await anyHookInstalled(root))) await state.remove(INSTALL_RECORD);
+    if (uninstall && !(await installedHarnesses(root)).length) await state.remove(INSTALL_RECORD);
     else if (uninstall) await state.write(INSTALL_RECORD, { ...previous, schema: 1, claudeAllow: plan.claudeAllow });
     else
       await state.write(INSTALL_RECORD, {

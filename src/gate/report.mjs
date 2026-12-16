@@ -76,12 +76,13 @@ export function allowMessage(verdict, result) {
   return 'Chalko: ' + verdict.status + ' — ' + WHY[verdict.why] + '.' + open + gaps + ' See .chalko/gate-report.md.';
 }
 
-/** The full report for the last Stop, written to the project's .chalko/ folder. */
+/** The full report for the last Stop or `chalko check`, written to the project's .chalko/ folder. */
 export function reportMarkdown({ harness, verdict, result, round, maxRounds, at = new Date() }) {
+  const rounds = round === undefined ? [] : ['round ' + round + ' of ' + maxRounds];
   const lines = [
-    '# Chalko gate report',
+    harness === 'check' ? '# Chalko check report' : '# Chalko gate report',
     '',
-    '**' + verdict.status + '** · ' + harness + ' · round ' + round + ' of ' + maxRounds + ' · ' + at.toISOString(),
+    ['**' + verdict.status + '**', harness, ...rounds, at.toISOString()].join(' · '),
     '',
   ];
   if (result.checks.length) {

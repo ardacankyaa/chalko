@@ -100,12 +100,7 @@ export function editedValidators(paths, hashes, snapshot, changed, baseJourneys 
     : [...(baseJourneys ?? [])];
   return [...new Set([...paths, ...(snapshot?.validators ?? []), ...priorJourneys])]
     .filter(path => {
-      if (
-        (!protectedInputs.has(path) && TEST_FILE.test(path)) ||
-        path === 'chalko.config.json' ||
-        path === 'vyrun.config.json'
-      )
-        return false;
+      if ((!protectedInputs.has(path) && TEST_FILE.test(path)) || path === 'chalko.config.json') return false;
       // A journey that existed before the prompt is protected; one this session added stays editable. Without a pre-prompt snapshot,
       // Git decides: a journey present at the session's base commit that the session changed or removed.
       if (JOURNEY_FILE.test(path))

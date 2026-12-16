@@ -44,7 +44,7 @@ export const exemptPattern = glob =>
         .join('') +
       '$',
   );
-/** Files a person exempted from the regression-test criterion (chalko.config.json or legacy vyrun.config.json regressionTests.exempt), pinned with the rest of the
+/** Files a person exempted from the regression-test criterion (chalko.config.json regressionTests.exempt), pinned with the rest of the
  * file at the session's first stop. Throws on a malformed list, so the criterion is reported as not evaluated rather than passed. */
 export async function testExemptions(root) {
   let config;

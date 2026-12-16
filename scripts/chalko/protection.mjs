@@ -279,7 +279,7 @@ async function analyzeProtection(inv, manifest, entries) {
   // Direct adapters may receive a bare inventory rather than the CLI's
   // discovered policy. Read the known local policy without exposing it to tools.
   if (manifest.criteriaFiles === undefined) {
-    for (const policyName of ['chalko.config.json', 'vyrun.config.json']) {
+    for (const policyName of ['chalko.config.json']) {
       const policyPath = resolve(inv.root, policyName);
       try {
         const info = await lstat(policyPath);

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-export const POLICY_FILES = Object.freeze(['chalko.config.json', 'vyrun.config.json']);
+export const POLICY_FILES = Object.freeze(['chalko.config.json']);
 
 /** Read the current project policy, with legacy filename support. */
 export async function readPolicyFile(root) {

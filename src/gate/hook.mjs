@@ -1,13 +1,14 @@
 // The Stop and UserPromptSubmit hooks. A prompt opens a gate cycle with a baseline; each Stop evaluates the project and either
 // sends the agent back or lets it stop. Any internal error lets the agent stop: a broken gate must never trap a session.
-import { realpath, writeFile } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { atomicWrite } from '../platform/atomic-write.mjs';
-import { ensureRealFolder } from '../platform/folder.mjs';
+import { outputFolder } from '../platform/folder.mjs';
 import { readConfigPin } from '../state/config-pin.mjs';
-import { openProjectState, sessionRecordName } from '../state/store.mjs';
+import { ACCEPTED_RECORD, FINDINGS_RECORD, openProjectState, sessionRecordName } from '../state/store.mjs';
 import { captureBaseline, evaluate } from '../evaluate/evaluate.mjs';
+import { sessionHead } from '../../scripts/chalko/session-changes.mjs';
 import { decide } from './decide.mjs';
 import { expandEncodedArgs, parseGateOptions } from './options.mjs';
 import {
@@ -27,16 +28,6 @@ const ANTIGRAVITY_FINISH = new Set(['model_stop', 'no_tool_call']);
 
 function newCycle(baseline, turnId = null) {
   return { id: randomUUID(), turnId, baseline, rounds: 0, lastFingerprint: null };
-}
-
-async function outputFolder(root) {
-  const folder = join(root, '.chalko');
-  await ensureRealFolder(folder, { mode: 0o755 });
-  // Create only: never write through a .gitignore that already exists, which could be a planted link.
-  await writeFile(join(folder, '.gitignore'), '*\n', { flag: 'wx' }).catch(error => {
-    if (error.code !== 'EEXIST') throw error;
-  });
-  return folder;
 }
 
 async function projectRoot(installedRoot, eventRoot) {
@@ -106,7 +97,8 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
     cycleFor(record, harness, event) ??
     newCycle(
       record.carry ?? {
-        head: (await (deps.captureBaseline ?? captureBaseline)(target)).head,
+        // Only the commit: reading the project here would read chalko.config.json before evaluate() checks its pin.
+        head: await (deps.sessionHead ?? sessionHead)(target),
         files: null,
         validators: [],
         source: 'first-stop',
@@ -118,7 +110,7 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
   env[GATE_MARKER] = '1';
   let result;
   try {
-    const accepted = new Set(((await state.read('accepted'))?.findings ?? []).map(finding => finding.key));
+    const accepted = new Set(((await state.read(ACCEPTED_RECORD))?.findings ?? []).map(finding => finding.key));
     result = await (deps.evaluate ?? evaluate)(
       { root: target, baseline: cycle.baseline, options, accepted, configPin: await readConfigPin(state) },
       deps.evaluateDeps,
@@ -137,6 +129,14 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
     { mode: 0o644 },
   );
   const at = new Date().toISOString();
+  // The latest open findings of the project, for `chalko status` and `chalko accept`.
+  await state.write(FINDINGS_RECORD, {
+    schema: SCHEMA,
+    at,
+    harness,
+    status: verdict.status,
+    findings: result.findings,
+  });
   // A final allow ends the cycle. The next stop without a new prompt starts a fresh one with its own rounds, from the project as
   // this cycle left it.
   await state.write(

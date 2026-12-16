@@ -183,7 +183,7 @@ test(
     await put(root, {
       'index.html': page('1'),
       [source]: '[{"net":1.0000000000000001}]',
-      'vyrun.config.json': JSON.stringify({
+      'chalko.config.json': JSON.stringify({
         ui: {
           viewports: [[800, 650]],
           reportTotals: [{ id: 'sum', selector: '#total', source, field: 'net' }],

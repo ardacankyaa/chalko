@@ -52,7 +52,7 @@ export const snapshot = usage =>
   Object.fromEntries(TOKENS.map(k => [k, Number.isSafeInteger(usage?.[k]) ? usage[k] : null]));
 export const usesPromptBaseline = harness => harness === 'claude' || harness === 'codex';
 
-/** chalko.config.json (or legacy vyrun.config.json) bytes ('absent' when missing). Pinned from a matching pre-prompt snapshot, otherwise at the first stop of each harness session. */
+/** chalko.config.json bytes ('absent' when missing). Pinned from a matching pre-prompt snapshot, otherwise at the first stop of each harness session. */
 export async function policyFingerprint(root) {
   return (await gatePolicySnapshot(root)).fingerprint;
 }

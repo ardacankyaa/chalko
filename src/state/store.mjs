@@ -7,6 +7,11 @@ import { isAbsolute, join } from 'node:path';
 import { atomicWrite } from '../platform/atomic-write.mjs';
 import { ensureRealFolder } from '../platform/folder.mjs';
 
+/** The project's latest open findings, written by the gate and read by `chalko status` and `chalko accept`. */
+export const FINDINGS_RECORD = 'findings';
+/** Findings a person accepted from a terminal. */
+export const ACCEPTED_RECORD = 'accepted';
+
 const MAX_RECORD_BYTES = 4 * 1024 * 1024;
 const NAME = /^[a-z0-9][a-z0-9.-]{0,120}$/;
 

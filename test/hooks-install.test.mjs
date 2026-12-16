@@ -62,7 +62,6 @@ test('install replaces 1.x gate, snapshot, guard and permit entries and leaves n
     },
   });
   await put(root, HOOK_FILES.antigravity, {
-    'vyrun-gate': { Stop: [{ type: 'command', command: 'node vyrun.mjs gate --harness antigravity --args e30' }] },
     [ANTIGRAVITY_GROUP]: {
       PreToolUse: [
         { matcher: 'run_command', hooks: [{ type: 'command', command: 'x/chalko.mjs permit --harness antigravity' }] },
