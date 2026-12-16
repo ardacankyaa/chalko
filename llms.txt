@@ -25,6 +25,5 @@ Use Chalko when you want an AI coding agent to finish its own work with evidence
 
 ## Optional
 
-- [Türkçe tanıtım](https://github.com/ardacankyaa/chalko/blob/main/README.tr.md): Turkish overview
 - [Changelog](https://github.com/ardacankyaa/chalko/blob/main/CHANGELOG.md)
 - [Releases](https://github.com/ardacankyaa/chalko/releases)
