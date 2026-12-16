@@ -1,7 +1,7 @@
 // Gate state lives outside the project. A coding agent can write anywhere in its working folder, so round counts, validator
 // baselines and accepted findings kept there could be edited to get past the gate. The project's own .chalko/ holds only output.
 import { createHash } from 'node:crypto';
-import { lstat, readFile, realpath } from 'node:fs/promises';
+import { lstat, readFile, realpath, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { atomicWrite } from '../platform/atomic-write.mjs';
@@ -47,6 +47,9 @@ export async function openProjectState(root, { env = process.env } = {}) {
         throw error;
       }
       return JSON.parse(text);
+    },
+    async remove(name) {
+      await rm(file(name), { force: true });
     },
     async write(name, data) {
       const text = JSON.stringify(data, null, 2) + '\n';
