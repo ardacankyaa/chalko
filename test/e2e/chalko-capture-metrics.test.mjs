@@ -18,7 +18,7 @@ import {
   buildMetricRecord,
   metricsPrompt,
   measureCaptureMetricsWithExamples,
-} from '../../scripts/chalko/capture-metrics.mjs';
+} from '../../src/checks/ui/metrics.mjs';
 import { parseCaptureMetrics, parseCaptureMetricInfo } from '../../scripts/chalko/visual-apply.mjs';
 // Pure helpers and packet validation only; browser measurement is covered by qa/capture-metrics.mjs with synthetic opportunities.
 test('metric names are stable, unique, bounded and valid criterion names', () => {

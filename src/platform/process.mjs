@@ -284,3 +284,56 @@ export async function runCommand({
     }
   });
 }
+
+/**
+ * Starts a long-running command, such as the project's dev server, and returns a handle to stop it with everything it started.
+ * It never rejects: a command that cannot start is returned with its reason. The last 8 KiB of output are kept for error messages.
+ * @param {{ command: string[], cwd: string, env?: Record<string, string> }} request
+ * @returns {Promise<{ reason: string | null, exited: () => string | null, output: () => string, stop: () => Promise<void> }>}
+ */
+export async function startService({ command, cwd, env = checkEnvironment() }) {
+  const started = Date.now();
+  const idle = reason => ({ reason, exited: () => reason, output: () => '', stop: async () => {} });
+  let argv;
+  try {
+    argv = executableCommand(command, { env });
+    argv[0] = await resolveProgram(argv[0], { cwd, env, searchPath: pathOf(env, process.platform) });
+  } catch (error) {
+    return idle(error.message);
+  }
+  let child;
+  try {
+    child = spawn(argv[0], argv.slice(1), {
+      cwd,
+      env,
+      shell: false,
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    return idle('Could not start: ' + error.message);
+  }
+  let output = '';
+  let exited = null;
+  let exitedAt = null;
+  const keep = data => {
+    output = (output + data).slice(-8192);
+  };
+  child.stdout.on('data', keep);
+  child.stderr.on('data', keep);
+  child.once('error', error => {
+    exited ??= 'could not start: ' + error.message;
+  });
+  child.once('exit', (code, signal) => {
+    exitedAt = Date.now();
+    exited ??= code === null ? 'stopped by ' + signal : 'exit code ' + code;
+  });
+  let stopping = null;
+  const stop = () =>
+    (stopping ??= killTree(child.pid, { since: started, exitedAt }).finally(() => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }));
+  return { reason: null, exited: () => exited, output: () => output, stop };
+}

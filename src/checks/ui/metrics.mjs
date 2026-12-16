@@ -1,4 +1,7 @@
-/** Deterministic per-view measurements for runtime-ui capture producers. Names are stable; reviewers may only reference these in verification.check. */
+/**
+ * Deterministic measurements of one rendered view, taken in the page. The names are stable: ui.thresholds and the report refer to
+ * them.
+ */
 export const CAPTURE_METRICS = Object.freeze([
   {
     name: 'contrast.min',

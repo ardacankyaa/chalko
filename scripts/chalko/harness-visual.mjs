@@ -15,7 +15,7 @@ import {
   parseVisualDiagnosis,
   readVisualDiagnosis,
 } from './visual-diagnosis.mjs';
-import { metricsPrompt, layoutEvidencePrompt, LAYOUT_METRICS } from './capture-metrics.mjs';
+import { metricsPrompt, layoutEvidencePrompt, LAYOUT_METRICS } from '../../src/checks/ui/metrics.mjs';
 import { readVisualContext, formatVisualContext } from './context.mjs';
 import { VISUAL_DEFECT_CONTRACT } from './acceptance-contract.mjs';
 import { recordFinding } from './metrics.mjs';

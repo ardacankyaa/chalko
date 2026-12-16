@@ -14,7 +14,7 @@ import {
   adoptOrchestratorFindings,
   VISUAL_REVIEW_PROTOCOL,
 } from './visual-review.mjs';
-import { parseTextSamples, parseMetricExamples, parseStructureSummary } from './capture-metrics.mjs';
+import { parseTextSamples, parseMetricExamples, parseStructureSummary } from '../../src/checks/ui/metrics.mjs';
 import { uiuxApplyPolicy, parseCaptureMetrics, parseCaptureMetricInfo } from './visual-apply.mjs';
 import {
   DEFAULT_VISUAL_CRITERIA,

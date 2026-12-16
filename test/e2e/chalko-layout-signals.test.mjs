@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { measureCaptureMetricsWithExamples, CAPTURE_METRIC_NAMES } from '../../scripts/chalko/capture-metrics.mjs';
+import { measureCaptureMetricsWithExamples, CAPTURE_METRIC_NAMES } from '../../src/checks/ui/metrics.mjs';
 // Deterministic layout signals for flaws a reviewer otherwise has to guess from pixels: empty bordered output blocks under an
 // empty order, Remove buttons at different x positions in repeated rows, and generic same-row misalignment and clipped text.
 // Real Chrome; no model call.
@@ -62,7 +62,7 @@ test('the measured layout signals and their elements reach the visual reviewer; 
     { createHash } = await import('node:crypto');
   const { createTask, runTask } = await import('../../scripts/chalko/harness.mjs'),
     { UI_CAPTURE_PACKET } = await import('../../scripts/chalko/ui-check.mjs'),
-    { layoutEvidencePrompt } = await import('../../scripts/chalko/capture-metrics.mjs');
+    { layoutEvidencePrompt } = await import('../../src/checks/ui/metrics.mjs');
   assert.equal(layoutEvidencePrompt({ desktop: { 'overlap.area': 0 } }), '', 'no layout signal measured: no block');
   const png = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',

@@ -32,10 +32,7 @@ const IGNORED_DIRECTORIES = new Set([
   'dist-release',
   'coverage',
   'artifacts',
-  '.revunio', // former product-name state directory; may still exist in user repositories
-  '.vyrun', // former product-name state directory; may still exist in user repositories
   '.chalko',
-  '.harness', // legacy state directory of the demo runner and MCP bridge (state now lives under .chalko)
   'playwright-report',
   'test-results',
   'secrets',
@@ -107,7 +104,7 @@ const DATA_EXTENSIONS = new Set([
 ]);
 const LARGE_DATA_BYTES = 256 * 1024;
 const MAX_DATA_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
-const REVIEWABLE_AT_ANY_SIZE = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|(?:chalko|vyrun)\.config\.json)$/i;
+const REVIEWABLE_AT_ANY_SIZE = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|chalko\.config\.json)$/i;
 const isLargeData = (path, size) =>
   size > LARGE_DATA_BYTES && DATA_EXTENSIONS.has(extname(path).toLowerCase()) && !REVIEWABLE_AT_ANY_SIZE.test(path);
 // Line-ending-normalized like fileReviewHashes, streamed: a CRLF pair split across chunks is joined by carrying a trailing CR.

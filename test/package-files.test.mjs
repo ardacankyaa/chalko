@@ -58,7 +58,7 @@ function dynamicReferences(source) {
 }
 // Known non-literal loads, each with its reason. The loader resolves the optional playwright package (or CHALKO_PLAYWRIGHT_PATH),
 // never a repository file, so it cannot escape the whitelist.
-const DYNAMIC_ALLOWED = { 'scripts/chalko/playwright-loader.mjs': ['require(non-literal)'] };
+const DYNAMIC_ALLOWED = { 'src/checks/ui/playwright.mjs': ['require(non-literal)'] };
 function walk() {
   const seen = new Set(),
     files = new Set(),
@@ -127,7 +127,7 @@ test('every runtime import and import.meta.url asset of the CLI is inside the wh
   for (const path of [
     'scripts/chalko/gate.mjs',
     'scripts/chalko/ui-check.mjs',
-    'scripts/chalko/playwright-loader.mjs',
+    'src/checks/ui/playwright.mjs',
     'skills/harness-review/SKILL.md',
     'adapters/antigravity/bridge.py',
     'scripts/chalko/windows-job.cs',

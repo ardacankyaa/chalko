@@ -2,7 +2,7 @@ import '../support/owner-data.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { browserUnavailable } from '../../scripts/chalko/ui-check.mjs';
-import { loadChromium } from '../../scripts/chalko/playwright-loader.mjs';
+import { loadChromium } from '../../src/checks/ui/playwright.mjs';
 import { parseInstallArguments } from '../../scripts/chalko/hooks.mjs';
 
 test('the local product page previews a checks-only hook for every agent without network access', async t => {

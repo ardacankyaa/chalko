@@ -20,7 +20,7 @@ const knownQuality = path =>
   /\.(?:test|spec)\./.test(path) ||
   /(?:^|\/)(?:test_[^/]+|[^/]+_test|tests|conftest)\.py$/i.test(path) ||
   /_test\.(?:go|rs)$/i.test(path) ||
-  /(?:package(?:-lock)?\.json|(?:chalko|vyrun)\.config\.json|tsconfig[^/]*\.json|[^/]*(?:eslint|prettier|vitest|jest|playwright|pytest|ruff)[^/]*|scripts\/build\.mjs)$/.test(
+  /(?:package(?:-lock)?\.json|chalko\.config\.json|tsconfig[^/]*\.json|[^/]*(?:eslint|prettier|vitest|jest|playwright|pytest|ruff)[^/]*|scripts\/build\.mjs)$/.test(
     path,
   );
 const extensions = [

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { measureCaptureMetricsWithExamples, CAPTURE_METRICS } from '../../scripts/chalko/capture-metrics.mjs';
+import { measureCaptureMetricsWithExamples, CAPTURE_METRICS } from '../../src/checks/ui/metrics.mjs';
 import { parseCaptureMetricInfo } from '../../scripts/chalko/visual-apply.mjs';
 // An <img> that failed to load leaves a blank box, and layout.emptyBlocks must not stay 0 just because any <img> counts as visible
 // content. Pages are served from a routed fake origin (missing files answer 404); real Chrome, no model call.

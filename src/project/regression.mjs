@@ -3,9 +3,8 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { changedSince, git } from '../platform/git.mjs';
-import { CONFIG_FILE } from '../state/config-pin.mjs';
 import { behaviorHash } from './behavior.mjs';
-import { readConfig } from './config.mjs';
+import { CONFIG_FILE, readConfig } from './config.mjs';
 import { checkEntries, checkTargetFiles } from './protection.mjs';
 import { moduleImports } from './repository.mjs';
 import { pythonModules, testRuns } from './test-runs.mjs';

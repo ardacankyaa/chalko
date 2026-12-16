@@ -26,7 +26,7 @@ import { gateHookCommand, planHooks } from '../scripts/chalko/hooks.mjs';
 import { parseArguments } from '../scripts/chalko.mjs';
 import { runGate } from '../scripts/chalko/gate.mjs';
 import { parseUiConfig, sectionViewId, runUiCheck } from '../scripts/chalko/ui-check.mjs';
-import { parseStructureSummary, layoutEvidencePrompt } from '../scripts/chalko/capture-metrics.mjs';
+import { parseStructureSummary, layoutEvidencePrompt } from '../src/checks/ui/metrics.mjs';
 import { visionInputReceipts } from '../scripts/chalko/vision-input.mjs';
 
 const CLI = join(process.cwd(), 'scripts/chalko.mjs');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadChromium, PLAYWRIGHT_MISSING } from '../scripts/chalko/playwright-loader.mjs';
+import { loadChromium, PLAYWRIGHT_MISSING } from '../src/checks/ui/playwright.mjs';
 import { runUiCheck, browserUnavailable } from '../scripts/chalko/ui-check.mjs';
 // Offline: no browser is launched; only module resolution and the UI check's failure path are exercised.
 const absent = join(tmpdir(), 'chalko-no-playwright-' + process.pid, 'playwright');

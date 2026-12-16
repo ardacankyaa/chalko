@@ -1,4 +1,4 @@
-import { COUNT_METRICS, CAPTURE_METRIC_NAMES } from './capture-metrics.mjs';
+import { COUNT_METRICS, CAPTURE_METRIC_NAMES } from '../../src/checks/ui/metrics.mjs';
 const METRIC = /^[a-zA-Z0-9_.:-]{1,80}$/,
   OPS = ['>=', '<=', '>', '<', '=='];
 const OPEN = ['pending_verification', 'applied_unverified', 'regressed'],

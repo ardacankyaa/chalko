@@ -80,3 +80,18 @@ test('criteria files are the instruction files plus the configured ones', async 
   await writeFile(join(root, 'docs', 'spec.md'), '# Spec\n');
   assert.deepEqual((await discover(root)).criteriaFiles, ['AGENTS.md', 'docs/spec.md']);
 });
+
+test('a config that is a link is refused even without an install pin', async t => {
+  const root = await project(t);
+  const elsewhere = await realpath(await mkdtemp(join(tmpdir(), 'chalko-config-target-')));
+  t.after(() => rm(elsewhere, { recursive: true, force: true }));
+  // A directory junction needs no privileges on Windows; lstat reports it as a link like any symlink.
+  await symlink(elsewhere, join(root, 'chalko.config.json'), 'junction');
+  await assert.rejects(discover(root), /is a link/);
+  await rm(join(root, 'chalko.config.json'));
+  await mkdir(join(root, 'chalko.config.json'));
+  await assert.rejects(discover(root), /not a regular file/);
+  await rm(join(root, 'chalko.config.json'), { recursive: true });
+  await writeFile(join(root, 'chalko.config.json'), ' '.repeat(1024 * 1024 + 1));
+  await assert.rejects(discover(root), /at most 1 MiB/);
+});

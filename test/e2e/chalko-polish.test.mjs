@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { runGate } from '../../scripts/chalko/gate.mjs';
 import { loadTask, statusReport } from '../../scripts/chalko/harness.mjs';
 import { browserUnavailable, startStaticServer, UI_CAPTURE_PACKET } from '../../scripts/chalko/ui-check.mjs';
-import { loadChromium } from '../../scripts/chalko/playwright-loader.mjs';
+import { loadChromium } from '../../src/checks/ui/playwright.mjs';
 import { visionInputReceipts } from '../../scripts/chalko/vision-input.mjs';
 import { VISUAL_DIMENSIONS } from '../../scripts/chalko/visual-review.mjs';
 

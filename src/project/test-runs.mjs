@@ -50,7 +50,10 @@ const absolute = p => /^(?:[A-Za-z]:)?[\\/]/.test(String(p));
 // The built-in chalko:ui and chalko:security checks name this CHALKO checkout's own scripts by absolute path. A script of the same
 // name elsewhere, or inside the project, can run anything, so only these exact files are known to run no project tests.
 const canonical = p => (process.platform === 'win32' ? resolve(p).replaceAll('\\', '/').toLowerCase() : resolve(p));
-const OWN_UI_CHECK = canonical(fileURLToPath(new URL('../../scripts/chalko/ui-check.mjs', import.meta.url))),
+const OWN_UI_CHECKS = [
+    canonical(fileURLToPath(new URL('../checks/ui/main.mjs', import.meta.url))),
+    canonical(fileURLToPath(new URL('../../scripts/chalko/ui-check.mjs', import.meta.url))),
+  ],
   OWN_CLI = canonical(fileURLToPath(new URL('../../scripts/chalko.mjs', import.meta.url)));
 const ownScript = (p, own) => absolute(p) && canonical(p) === own;
 const within = (dir, path) => {
@@ -439,7 +442,7 @@ export async function testRuns(root, { entries, tests }) {
         if (!positional.length) return unknown('node without a script');
         // CHALKO's own rendered UI check (chalko:ui) and static security scan (chalko:security) run from the CHALKO checkout and execute no project tests.
         if (
-          ownScript(positional[0], OWN_UI_CHECK) ||
+          OWN_UI_CHECKS.some(own => ownScript(positional[0], own)) ||
           (id === 'chalko:security' && ownScript(positional[0], OWN_CLI) && positional[1] === 'scan')
         )
           return;

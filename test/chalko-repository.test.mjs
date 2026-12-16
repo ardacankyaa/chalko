@@ -61,8 +61,6 @@ test('source edits invalidate evidence while generated files and secrets do not'
     const original = await fingerprint(root);
     await put('dist/main.js', 'generated');
     await put('.chalko/state.json', '{}');
-    await put('.revunio/state.json', '{}');
-    await put('.vyrun/state.json', '{}');
     await put('node_modules/pkg/index.js', 'dependency');
     await put('.env.local', 'API_TOKEN=private');
     await put('secrets/prod.json', '{"token":"private"}');

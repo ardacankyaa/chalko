@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { measureCaptureMetrics } from '../../scripts/chalko/capture-metrics.mjs';
+import { measureCaptureMetrics } from '../../src/checks/ui/metrics.mjs';
 import { browserUnavailable } from '../../scripts/chalko/ui-check.mjs';
 // Synthetic pages only. Cards scrolled under a bottom tab bar must not be counted as overlapping controls.
 const skip = browserUnavailable() ?? false;

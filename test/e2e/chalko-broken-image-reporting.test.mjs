@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { parseMediaSummary } from '../../scripts/chalko/capture-metrics.mjs';
+import { parseMediaSummary } from '../../src/checks/ui/metrics.mjs';
 import {
   runUiCheck,
   parseUiConfig,
