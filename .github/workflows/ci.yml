@@ -12,8 +12,8 @@ concurrency:
 jobs:
   test:
     runs-on: ${{ matrix.os }}
-    # The suite takes about 10 minutes; a hung test process must not hold a runner for hours.
-    timeout-minutes: 30
+    # macOS shares one runner per Node version across both suites (30 + 15 minutes).
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -30,7 +30,8 @@ jobs:
         run: npm run format:check
       - if: runner.os == 'Linux'
         run: npx playwright install --with-deps chrome
-      - if: runner.os != 'Linux'
+      - id: chrome
+        if: runner.os != 'Linux'
         run: npx playwright install chrome
       - if: runner.os == 'Windows'
         name: Warm Windows containment launcher cache
@@ -45,6 +46,15 @@ jobs:
       # The scan exits 0 by default; --fail-on low fails on any active finding of any severity, and --fail-on-limits fails when a scan limit cut coverage.
       - name: Security scan (any active finding fails)
         run: node scripts/chalko.mjs scan . --fail-on low --fail-on-limits
+      # Still run panel checks after a test failure if Chrome is ready.
+      - name: macOS panel checks
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.chrome.outcome == 'success' }}
+        timeout-minutes: 15
+        run: |
+          npm run build
+          node qa/browser.mjs
+          node qa/snapshot.mjs
+          node qa/verification-panel.mjs
   # Optional CHALKO local panel checks (`PANEL_CHECKS` in qa/bench/readiness.mjs), separate from core pilot readiness (`LOCAL_CHECKS`).
   # They launch Playwright's 'chrome' channel, so Chrome is installed (or confirmed) first.
   ui:
@@ -53,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         node-version: [22.x, 24.x]
     steps:
       - uses: actions/checkout@v6
