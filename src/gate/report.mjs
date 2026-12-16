@@ -62,10 +62,15 @@ const WHY = {
   coverage: 'not everything could be checked',
   'round-limit': 'the round limit was reached with problems still open',
   'no-progress': 'nothing changed since the last round',
+  blocked: 'the work could not be checked',
 };
 
 /** The short message the person sees when the agent is allowed to stop. */
 export function allowMessage(verdict, result) {
+  if (verdict.why === 'blocked') {
+    const reasons = verdict.items.map(item => item.title + (item.detail ? ': ' + item.detail : '')).slice(0, 3);
+    return 'Chalko: Blocked — ' + WHY.blocked + '. ' + reasons.join(' ') + ' See .chalko/gate-report.md.';
+  }
   const open = verdict.items.length ? ' ' + verdict.items.length + ' problem(s) remain.' : '';
   const gaps = result.coverage.length ? ' ' + result.coverage[0] : '';
   return 'Chalko: ' + verdict.status + ' — ' + WHY[verdict.why] + '.' + open + gaps + ' See .chalko/gate-report.md.';
@@ -87,7 +92,12 @@ export function reportMarkdown({ harness, verdict, result, round, maxRounds, at 
   if (result.findings.length) {
     lines.push('## Open problems', '');
     for (const finding of result.findings)
-      lines.push('- ' + finding.title + (finding.severity === 'low' ? ' (low)' : ''));
+      lines.push(
+        '- ' +
+          finding.title +
+          (finding.detail ? ': ' + finding.detail : '') +
+          (finding.severity === 'low' ? ' (low)' : ''),
+      );
     lines.push('');
   }
   if (result.acceptedCount) lines.push(result.acceptedCount + ' accepted finding(s) were not sent back.', '');

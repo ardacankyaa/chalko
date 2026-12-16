@@ -6,12 +6,19 @@ import { editedValidators, installHashes, validatorInventory } from '../../scrip
 import { regressionCoverage } from '../../scripts/chalko/gate-regression.mjs';
 import { runValidationCommand } from '../../scripts/chalko/process.mjs';
 import { changedSince, sessionHead } from '../../scripts/chalko/session-changes.mjs';
+import { configFingerprint } from '../state/config-pin.mjs';
 
 const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
 const LOG_TAIL_LINES = 20;
 const LOG_TAIL_CHARS = 1500;
 
 const sha256 = text => createHash('sha256').update(text).digest('hex');
+
+/** Findings a person may accept. A failing or blocked check and an edited validator are never accepted: the gate could not
+ * verify the work, and accepting them would turn that into Verified. Behavior without a test is exempted in chalko.config.json
+ * (regressionTests.exempt), where the exemption is pinned and reviewed like the rest of the config. */
+export const ACCEPTABLE_KINDS = Object.freeze(['review', 'visual', 'security', 'ui']);
+export const isAcceptable = finding => ACCEPTABLE_KINDS.includes(finding.kind);
 
 /** A finding's key stays the same across rounds and runs for the same problem, so accepted findings and no-progress checks match. */
 export const findingKey = (kind, subject) => kind + ':' + sha256(String(subject)).slice(0, 16);
@@ -101,13 +108,38 @@ async function runChecks(manifest, { deadline, execute }) {
   return { findings, ran };
 }
 
+function configBlocked(pinned, current) {
+  const detail =
+    pinned === null
+      ? 'Chalko has no install record for this project. Run chalko install-hooks.'
+      : 'chalko.config.json changed after chalko install-hooks. Review the change, then run chalko install-hooks again.';
+  return {
+    revision: null,
+    fingerprint: 'config:' + current,
+    changed: null,
+    changeSource: 'unknown',
+    checks: [],
+    findings: [
+      { key: findingKey('config', current), kind: 'blocked', severity: 'high', title: 'Nothing was run', detail },
+    ],
+    acceptedCount: 0,
+    coverage: [detail],
+    snapshot: null,
+  };
+}
+
 /**
  * @param {{ root: string, baseline: object | null, options: { trustChecks: boolean, requireTests: boolean, maxMinutes: number },
- *   accepted?: Set<string> }} input
+ *   accepted?: Set<string>, configPin?: string | null }} input configPin is the hash recorded by install-hooks (null when there
+ *   is none); leave it out only when a person runs the command directly and the config on disk is what they mean to run.
  * @param {{ discoverProject?: Function, execute?: Function }} [deps]
  */
-export async function evaluate({ root, baseline, options, accepted = new Set() }, deps = {}) {
+export async function evaluate({ root, baseline, options, accepted = new Set(), configPin }, deps = {}) {
   const deadline = Date.now() + options.maxMinutes * 60 * 1000;
+  if (configPin !== undefined) {
+    const current = await configFingerprint(root);
+    if (configPin !== current) return configBlocked(configPin, current);
+  }
   const manifest = await (deps.discoverProject ?? discover)(root);
   const hashes = installHashes(manifest);
   const changed = await changedFiles(root, baseline, hashes);
@@ -150,7 +182,7 @@ export async function evaluate({ root, baseline, options, accepted = new Set() }
       });
   }
 
-  const open = findings.filter(finding => !accepted.has(finding.key));
+  const open = findings.filter(finding => !(isAcceptable(finding) && accepted.has(finding.key)));
   return {
     revision: manifest.revision ?? null,
     fingerprint: sha256(JSON.stringify(Object.entries(hashes).sort())),
@@ -160,5 +192,6 @@ export async function evaluate({ root, baseline, options, accepted = new Set() }
     findings: open,
     acceptedCount: findings.length - open.length,
     coverage,
+    snapshot: { head: manifest.gitHead ?? baseline?.head ?? null, files: hashes, validators: inventory.paths },
   };
 }

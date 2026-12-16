@@ -1,9 +1,11 @@
 // The Stop and UserPromptSubmit hooks. A prompt opens a gate cycle with a baseline; each Stop evaluates the project and either
 // sends the agent back or lets it stop. Any internal error lets the agent stop: a broken gate must never trap a session.
-import { mkdir, realpath, writeFile } from 'node:fs/promises';
+import { realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { atomicWrite } from '../platform/atomic-write.mjs';
+import { ensureRealFolder } from '../platform/folder.mjs';
+import { readConfigPin } from '../state/config-pin.mjs';
 import { openProjectState, sessionRecordName } from '../state/store.mjs';
 import { captureBaseline, evaluate } from '../evaluate/evaluate.mjs';
 import { decide } from './decide.mjs';
@@ -24,13 +26,16 @@ const SCHEMA = 1;
 const ANTIGRAVITY_FINISH = new Set(['model_stop', 'no_tool_call']);
 
 function newCycle(baseline, turnId = null) {
-  return { id: randomUUID(), turnId, baseline, rounds: 0, lastFingerprint: null, lastStatus: null };
+  return { id: randomUUID(), turnId, baseline, rounds: 0, lastFingerprint: null };
 }
 
 async function outputFolder(root) {
   const folder = join(root, '.chalko');
-  await mkdir(folder, { recursive: true });
-  await writeFile(join(folder, '.gitignore'), '*\n').catch(() => {});
+  await ensureRealFolder(folder, { mode: 0o755 });
+  // Create only: never write through a .gitignore that already exists, which could be a planted link.
+  await writeFile(join(folder, '.gitignore'), '*\n', { flag: 'wx' }).catch(error => {
+    if (error.code !== 'EEXIST') throw error;
+  });
   return folder;
 }
 
@@ -56,6 +61,8 @@ export async function runPrompt({ harness, input, root, deps = {}, env = process
     schema: SCHEMA,
     harness,
     sessionId: event.sessionId,
+    last: record?.last ?? null,
+    carry: null,
     cycle: newCycle({ ...baseline, source: 'prompt' }, event.turnId ?? null),
   });
   return { recorded: true };
@@ -92,12 +99,13 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
   const state = await (deps.openState ?? openProjectState)(target, { env });
   const name = sessionRecordName(harness, event.sessionId);
   const record = (await state.read(name)) ?? { schema: SCHEMA, harness, sessionId: event.sessionId };
-  // Without a prompt snapshot (Antigravity, or a session that started before the hook was installed) the baseline is the last
-  // commit: older uncommitted changes then count as this session's.
+  // Without a prompt snapshot the cycle starts from where the session's previous cycle ended (Antigravity has no prompt event, so
+  // each task in a conversation starts there), or, at a session's first stop, from the last commit: older uncommitted changes then
+  // count as this session's.
   const cycle =
     cycleFor(record, harness, event) ??
     newCycle(
-      {
+      record.carry ?? {
         head: (await (deps.captureBaseline ?? captureBaseline)(target)).head,
         files: null,
         validators: [],
@@ -112,7 +120,7 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
   try {
     const accepted = new Set(((await state.read('accepted'))?.findings ?? []).map(finding => finding.key));
     result = await (deps.evaluate ?? evaluate)(
-      { root: target, baseline: cycle.baseline, options, accepted },
+      { root: target, baseline: cycle.baseline, options, accepted, configPin: await readConfigPin(state) },
       deps.evaluateDeps,
     );
   } finally {
@@ -128,16 +136,20 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
     reportMarkdown({ harness, verdict, result, round, maxRounds: options.maxRounds }),
     { mode: 0o644 },
   );
-  await state.write(name, {
-    ...record,
-    cycle: {
-      ...cycle,
-      rounds: round,
-      lastFingerprint: result.fingerprint,
-      lastStatus: verdict.status,
-      lastStopAt: new Date().toISOString(),
-    },
-  });
+  const at = new Date().toISOString();
+  // A final allow ends the cycle. The next stop without a new prompt starts a fresh one with its own rounds, from the project as
+  // this cycle left it.
+  await state.write(
+    name,
+    verdict.decision === 'continue'
+      ? { ...record, cycle: { ...cycle, rounds: round, lastFingerprint: result.fingerprint, lastStopAt: at } }
+      : {
+          ...record,
+          cycle: null,
+          carry: result.snapshot ? { ...result.snapshot, source: 'previous-cycle' } : null,
+          last: { status: verdict.status, why: verdict.why, rounds: round, at },
+        },
+  );
   if (verdict.decision === 'continue')
     return {
       kind: 'continue',

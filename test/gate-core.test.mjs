@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { openProjectState, sessionRecordName, stateRoot } from '../src/state/store.mjs';
+import { pinConfig } from '../src/state/config-pin.mjs';
+import { evaluate } from '../src/evaluate/evaluate.mjs';
 import { formatDecision, GATE_MARKER, MAX_REASON, normalizeStopEvent } from '../src/gate/protocol.mjs';
 import { expandEncodedArgs, parseGateOptions } from '../src/gate/options.mjs';
 import { decide } from '../src/gate/decide.mjs';
@@ -303,6 +305,7 @@ test('the prompt baseline separates files that were already dirty from this turn
   await writeFile(join(root, 'new.mjs'), 'export const b = 1;\n');
   commit();
   await writeFile(join(root, 'old.mjs'), 'export const a = 2;\n');
+  await pinConfig(root);
   await runPrompt({ harness: 'claude', input: prompt(root), root: null });
   await writeFile(join(root, 'new.mjs'), 'export const b = 2;\n');
   const outcome = await runStop({ harness: 'claude', input: stop(root), root: null, options: realOptions });
@@ -316,6 +319,7 @@ test('a validator edited after the prompt is sent back even without Git', async 
   await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'p', scripts: { test: 'node --test' } }));
   await writeFile(join(root, 'sum.test.mjs'), "import test from 'node:test';\ntest('a', () => {});\n");
   await writeFile(join(root, 'eslint.config.mjs'), 'export default [];\n');
+  await pinConfig(root);
   await runPrompt({ harness: 'claude', input: prompt(root), root: null });
   await writeFile(join(root, 'eslint.config.mjs'), 'export default [{ ignores: ["**"] }];\n');
   const outcome = await runStop({
@@ -332,6 +336,7 @@ test('a session that edits only its own tests is not sent back for them', async 
   const root = await project(t);
   await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'p', scripts: { test: 'node --test' } }));
   await writeFile(join(root, 'a.test.mjs'), "import test from 'node:test';\ntest('a', () => {});\n");
+  await pinConfig(root);
   await runPrompt({ harness: 'claude', input: prompt(root), root: null });
   await writeFile(
     join(root, 'a.test.mjs'),
@@ -341,4 +346,118 @@ test('a session that edits only its own tests is not sent back for them', async 
   assert.equal(outcome.decision, 'allow');
   const report = await readFile(join(root, '.chalko', 'gate-report.md'), 'utf8');
   assert.match(report, /Project checks were not run/);
+});
+
+const npmProject = async t => {
+  const root = await project(t);
+  await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'p', scripts: { test: 'node --test' } }));
+  return root;
+};
+const trusted = { ...realOptions, trustChecks: true, requireTests: false };
+const countingExecute = () => {
+  const runs = [];
+  const execute = async ({ command }) => {
+    runs.push(command);
+    return { status: 'failed', exitCode: 1, output: 'boom' };
+  };
+  return { runs, execute };
+};
+
+test('without an install record, or after chalko.config.json changes, nothing runs and the stop is Blocked', async t => {
+  for (const change of [
+    async () => {},
+    async root =>
+      writeFile(
+        join(root, 'chalko.config.json'),
+        JSON.stringify({ checks: [{ id: 'x', command: ['node', '-e', '1'] }] }),
+      ),
+    async root => writeFile(join(root, 'vyrun.config.json'), '{}'),
+  ]) {
+    const root = await npmProject(t);
+    const pinned = change.length > 0 && (await pinConfig(root));
+    await change(root);
+    const { runs, execute } = countingExecute();
+    const outcome = await runStop({
+      harness: 'claude',
+      input: stop(root),
+      root: null,
+      options: trusted,
+      deps: { evaluateDeps: { execute } },
+    });
+    assert.equal(outcome.status, 'Blocked', String(pinned));
+    assert.equal(outcome.decision, 'allow');
+    assert.match(outcome.output.systemMessage, /install-hooks/);
+    assert.deepEqual(runs, []);
+  }
+  const root = await npmProject(t);
+  await pinConfig(root);
+  const { runs, execute } = countingExecute();
+  const outcome = await runStop({
+    harness: 'claude',
+    input: stop(root),
+    root: null,
+    options: trusted,
+    deps: { evaluateDeps: { execute } },
+  });
+  assert.equal(outcome.kind, 'continue');
+  assert.equal(runs.length, 1);
+});
+
+test('a blocked finding goes to the person as Blocked and is never sent back', () => {
+  const blocked = { ...finding('t'), kind: 'blocked', title: 'check test did not run: time budget reached' };
+  const verdict = decide({ findings: [finding('a'), blocked], coverage: [], fingerprint: 'f' }, { rounds: 0 }, OPTIONS);
+  assert.equal(verdict.decision, 'allow');
+  assert.equal(verdict.status, 'Blocked');
+  assert.deepEqual(verdict.items, [blocked]);
+});
+
+test('accepting a failing check or an edited validator does not hide it', async t => {
+  const root = await npmProject(t);
+  await writeFile(join(root, 'eslint.config.mjs'), 'export default [];\n');
+  const baseline = { head: null, files: { 'eslint.config.mjs': 'old' }, validators: ['eslint.config.mjs'] };
+  const run = accepted =>
+    evaluate({ root, baseline, options: trusted, accepted }, { execute: countingExecute().execute });
+  const first = await run(new Set());
+  const kinds = first.findings.map(item => item.kind).sort();
+  assert.ok(kinds.includes('check') && kinds.includes('validator'), kinds.join());
+  const again = await run(new Set(first.findings.map(item => item.key)));
+  assert.deepEqual(again.findings.map(item => item.kind).sort(), kinds);
+  assert.equal(again.acceptedCount, 0);
+});
+
+test('an Antigravity conversation starts a fresh cycle after a final allow', async t => {
+  const root = await project(t);
+  const options = { ...OPTIONS, maxRounds: 1 };
+  const deps = scripted(
+    { findings: [finding('a')], fingerprint: 'f1', snapshot: { head: null, files: { 'a.mjs': '1' }, validators: [] } },
+    { findings: [finding('a')], fingerprint: 'f2', snapshot: { head: null, files: { 'a.mjs': '2' }, validators: [] } },
+    { findings: [finding('b')], fingerprint: 'f3', snapshot: { head: null, files: { 'a.mjs': '3' }, validators: [] } },
+  );
+  const event = { workspacePaths: [root], conversationId: 'c1', fullyIdle: true, terminationReason: 'MODEL_STOP' };
+  const kinds = [];
+  for (let i = 0; i < 3; i++)
+    kinds.push((await runStop({ harness: 'antigravity', input: event, root: null, options, deps })).kind);
+  assert.deepEqual(kinds, ['continue', 'round-limit', 'continue']);
+  assert.deepEqual(deps.calls[2].baseline.files, { 'a.mjs': '2' }, 'the next task starts where the last one ended');
+  const record = await (await openProjectState(root)).read(sessionRecordName('antigravity', 'c1'));
+  assert.equal(record.cycle.rounds, 1);
+});
+
+test('the gate refuses a project .chalko folder that is a link', async t => {
+  const root = await project(t);
+  const elsewhere = await project(t);
+  await symlink(elsewhere, join(root, '.chalko'), 'junction');
+  const deps = scripted({ findings: [], fingerprint: 'f' });
+  await assert.rejects(
+    runStop({ harness: 'claude', input: stop(root), root: null, options: OPTIONS, deps }),
+    /linked folder/,
+  );
+  assert.deepEqual(await readdir(elsewhere), []);
+  await rm(join(root, '.chalko'));
+  await mkdir(join(root, '.chalko'));
+  // A hard link stands for any existing file the gate could write through; unlike a file symlink it needs no privilege on Windows.
+  await writeFile(join(elsewhere, 'target.txt'), 'keep');
+  await link(join(elsewhere, 'target.txt'), join(root, '.chalko', '.gitignore'));
+  await runStop({ harness: 'claude', input: stop(root), root: null, options: OPTIONS, deps });
+  assert.equal(await readFile(join(elsewhere, 'target.txt'), 'utf8'), 'keep');
 });

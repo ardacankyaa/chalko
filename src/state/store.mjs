@@ -1,10 +1,11 @@
 // Gate state lives outside the project. A coding agent can write anywhere in its working folder, so round counts, validator
 // baselines and accepted findings kept there could be edited to get past the gate. The project's own .chalko/ holds only output.
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
+import { lstat, readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { atomicWrite } from '../platform/atomic-write.mjs';
+import { ensureRealFolder } from '../platform/folder.mjs';
 
 const MAX_RECORD_BYTES = 4 * 1024 * 1024;
 const NAME = /^[a-z0-9][a-z0-9.-]{0,120}$/;
@@ -23,15 +24,6 @@ export function stateRoot(env = process.env) {
 export async function projectKey(root, platform = process.platform) {
   const real = await realpath(root);
   return sha256(platform === 'win32' ? real.toLowerCase() : real).slice(0, 32);
-}
-
-async function privateFolder(path) {
-  try {
-    if ((await lstat(path)).isSymbolicLink()) throw Error('Refusing a linked state folder: ' + path);
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-  }
-  await mkdir(path, { recursive: true, mode: 0o700 });
 }
 
 /** Opens the state folder of one project. Records are small JSON files written atomically; a missing record reads as null. */
@@ -59,7 +51,7 @@ export async function openProjectState(root, { env = process.env } = {}) {
     async write(name, data) {
       const text = JSON.stringify(data, null, 2) + '\n';
       if (Buffer.byteLength(text) > MAX_RECORD_BYTES) throw Error('State record is too large: ' + name);
-      await privateFolder(folder);
+      await ensureRealFolder(folder);
       await atomicWrite(file(name), text);
     },
   };
