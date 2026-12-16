@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { discover, readPolicy } from '../scripts/chalko/discovery.mjs';
-import { protectedValidationFiles } from '../scripts/chalko/protection.mjs';
+import { protectedValidationFiles } from '../src/project/protection.mjs';
 import { productJourney } from '../scripts/chalko/product-journeys.mjs';
 import { parseArguments } from '../scripts/chalko.mjs';
 
@@ -247,7 +247,7 @@ test('chalko init scenario verification rejects tampered PNGs, duplicate records
     join(dir, 'ui-runner.mjs'),
     `import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { inspectRepository } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'scripts/chalko/repository.mjs')).href)};
+import { inspectRepository } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'src/project/repository.mjs')).href)};
 import { productJourney } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'scripts/chalko/product-journeys.mjs')).href)};
 const manifest = await inspectRepository(process.cwd());
 const plan = productJourney(JSON.parse(readFileSync('checks/added/checkout-flow.journey.json', 'utf8')));
@@ -341,7 +341,7 @@ test('chalko init verifies scenario links from source-bound journey capture pack
     join(dir, 'ui-runner.mjs'),
     `import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { inspectRepository } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'scripts/chalko/repository.mjs')).href)};
+import { inspectRepository } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'src/project/repository.mjs')).href)};
 import { productJourney } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'scripts/chalko/product-journeys.mjs')).href)};
 const mode = readFileSync(${JSON.stringify(modeFile)}, 'utf8').trim();
 const manifest = await inspectRepository(process.cwd());

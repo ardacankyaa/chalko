@@ -1,9 +1,13 @@
+// The regression rule: every changed behavior file is referenced by an added or changed test that a required check runs, or a
+// person exempted it. A reference is evidence that the test exercises the file, not proof.
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
+import { changedSince, git } from '../platform/git.mjs';
+import { CONFIG_FILE } from '../state/config-pin.mjs';
+import { behaviorHash } from './behavior.mjs';
+import { readConfig } from './config.mjs';
 import { checkEntries, checkTargetFiles } from './protection.mjs';
-import { readPolicyFile } from './discovery.mjs';
 import { moduleImports } from './repository.mjs';
-import { git, changedSince } from './session-changes.mjs';
 import { pythonModules, testRuns } from './test-runs.mjs';
 
 const clip = (v, n) => {
@@ -12,7 +16,7 @@ const clip = (v, n) => {
     .trim();
   return s.length > n ? s.slice(0, n - 1) + '…' : s;
 };
-const HARNESS_PRIVATE = /^(?:\.chalko|\.vyrun|\.claude|\.codex|\.agents)\//;
+const HARNESS_PRIVATE = /^(?:\.chalko|\.claude|\.codex|\.agents)\//;
 
 export const TEST_FILE =
   /(?:^|\/)(?:test|tests|__tests__|spec)\/|\.(?:test|spec)\.[^/]+$|(?:^|\/)(?:test|test-[^/]+)\.[cm]?[jt]s$|[._-]test\.[cm]?[jt]s$|(?:^|\/)(?:test_[^/]+|tests)\.py$|_test\.(?:go|py)$/i;
@@ -31,6 +35,7 @@ const MAX_TEST_BYTES = 1048576,
   MAX_TEST_TOTAL = 8 * 1048576,
   MAX_TESTS = 500,
   MAX_EXEMPT = 100,
+  MAX_BASE_READS = 200,
   escapeRegExp = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** regressionTests.exempt glob → RegExp: `**\/` any directories, `**` anything, `*` within one segment, `?` one character. */
 export const exemptPattern = glob =>
@@ -44,20 +49,12 @@ export const exemptPattern = glob =>
         .join('') +
       '$',
   );
-/** Files a person exempted from the regression-test criterion (chalko.config.json regressionTests.exempt), pinned with the rest of the
- * file at the session's first stop. Throws on a malformed list, so the criterion is reported as not evaluated rather than passed. */
+/** Files a person exempted from the regression rule (regressionTests.exempt in chalko.config.json, which the install pins).
+ * Throws on a malformed list, so the rule is reported as not evaluated rather than met. */
 export async function testExemptions(root) {
-  let config;
-  let source = 'chalko.config.json';
-  try {
-    const loaded = await readPolicyFile(root);
-    if (!loaded) return [];
-    source = loaded.file;
-    config = JSON.parse(loaded.text.replace(/^\uFEFF/, ''));
-  } catch (e) {
-    throw Error(source + ' is unreadable (' + clip(e.message, 120) + ')');
-  }
-  const list = config?.regressionTests?.exempt;
+  const source = CONFIG_FILE;
+  const config = await readConfig(root);
+  const list = config.regressionTests?.exempt;
   if (list === undefined) return [];
   if (
     !Array.isArray(list) ||
@@ -126,17 +123,15 @@ async function referencedFiles(root, tests, behavior) {
     ]),
   );
 }
-/** Paths changed since the session's first observed commit; the criterion is met when every changed behavior file is referenced by an
- * added or changed test file or exempted by a person. A referencing test is evidence of intent, not proof that it exercises the change. */
-/** With a pre-prompt snapshot (Claude Code and Codex, captured on UserPromptSubmit before the agent can edit) the changed paths are the
- * behavior and test files whose content differs from it, so commits made before the first stop and earlier uncommitted work are
- * classified correctly. Without one, the session's Git baseline and carried hashes apply as before. Deleted files do not count. */
-/** The check targets are validators, not behavior files: with the inventory (manifest) they are resolved through package.json scripts as
- * repair protection does, so `npm run test` → `node checks/public.mjs` makes checks/public.mjs one. A referencing test counts only when a
- * required check runs it, as far as test-runs.mjs can read that; without checks or a manifest that part is not evaluated. */
+/**
+ * Changed paths come from the snapshot when there is one (taken before the prompt, or carried from the last evaluation), else from
+ * Git since base. Deleted files do not count. Check targets are validators, not behavior files: with the inventory they are
+ * resolved through package.json scripts, so `npm run test` → `node checks/public.mjs` makes checks/public.mjs one. A referencing
+ * test counts only when a required check runs it, as far as test-runs.mjs can read that.
+ */
 export async function regressionCoverage(
   root,
-  { base, checks, manifest = null, carried = null, hashes = {}, snapshot = null },
+  { base, checks, manifest = null, hashes = {}, snapshot = null },
   run = git,
 ) {
   const none = { behavior: [], tests: [], covered: [], uncovered: [], exempt: [] },
@@ -155,10 +150,13 @@ export async function regressionCoverage(
       .sort();
   else
     try {
-      paths = await changedSince(root, base, run, { carried, hashes });
+      paths = (await changedSince(root, base, run)).filter(isEvidencePath);
     } catch (error) {
       return { status: 'unknown', reason: 'Git diff failed (' + clip(error.message, 160) + ')', source, ...none };
     }
+  // A change to comments or layout alone is not behavior: it needs no test, and a test changed that way is not a new one.
+  const layoutOnly = await layoutOnlyChanges(root, paths, { manifest, snapshot, base, run });
+  paths = paths.filter(path => !layoutOnly.has(path));
   try {
     exempt = await testExemptions(root);
   } catch (error) {
@@ -208,6 +206,7 @@ export async function regressionCoverage(
     source,
     behavior,
     tests,
+    layoutOnly: [...layoutOnly].sort(),
     covered,
     uncovered,
     notRun,
@@ -215,6 +214,32 @@ export async function regressionCoverage(
     exempt: exempted,
     ...(runs ? { runs: { evaluated: true, opaque: runs.opaque, locations: runs.locations, checks: runs.checks } } : {}),
   };
+}
+/** The changed paths whose behavior text (behavior.mjs) is the same as before: from the snapshot's behavior hashes, or from the
+ * file at base when Git is the source. A file new since then, or in a language behavior.mjs does not cover, is a real change. */
+async function layoutOnlyChanges(root, paths, { manifest, snapshot, base, run }) {
+  const out = new Set();
+  let reads = 0;
+  for (const path of paths) {
+    const now = manifest?.behaviorHashes ? manifest.behaviorHashes[path] : await currentBehavior(root, path);
+    if (!now) continue;
+    let before = null;
+    if (snapshot) before = snapshot.behavior?.[path] ?? null;
+    else if (base && reads++ < MAX_BASE_READS)
+      before = await run(root, ['cat-file', 'blob', base + ':' + path]).then(
+        text => behaviorHash(text, path),
+        () => null,
+      );
+    if (before === now) out.add(path);
+  }
+  return out;
+}
+async function currentBehavior(root, path) {
+  try {
+    return behaviorHash(await readFile(join(root, path), 'utf8'), path);
+  } catch {
+    return null;
+  }
 }
 // Without the inventory (direct callers and tests): each check's argv words that are existing files, and its npm script text.
 async function argvEntries(root, checks) {

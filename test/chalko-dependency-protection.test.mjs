@@ -6,11 +6,11 @@ import { mkdtemp, mkdir, readFile, writeFile, rm, realpath } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
-import { inspectRepository } from '../scripts/chalko/repository.mjs';
-import { protectedValidationFiles } from '../scripts/chalko/protection.mjs';
+import { inspectRepository } from '../src/project/repository.mjs';
+import { protectedValidationFiles } from '../src/project/protection.mjs';
 import { runGate, sessionHead, validatorPaths } from '../scripts/chalko/gate.mjs';
 import { createTask, runTask } from '../scripts/chalko/harness.mjs';
-import { isDependencyFile } from '../scripts/chalko/dependency-files.mjs';
+import { isDependencyFile } from '../src/project/dependency-files.mjs';
 
 // An agent must not change what gets installed without a person seeing it. A lockfile over the 256 KiB data limit must stay in
 // the inventory, so an edit to it alone (a swapped `resolved` URL, a dropped `integrity`) is still visible to protection, and

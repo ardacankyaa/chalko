@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inspectRepository } from '../scripts/chalko/repository.mjs';
-import { protectedValidationFiles } from '../scripts/chalko/protection.mjs';
+import { inspectRepository } from '../src/project/repository.mjs';
+import { protectedValidationFiles } from '../src/project/protection.mjs';
 test('literal local URL resources used by validators are protected alongside imported modules', async t => {
   const root = await mkdtemp(join(tmpdir(), 'chalko-validator-resource-'));
   t.after(() => rm(root, { recursive: true, force: true }));

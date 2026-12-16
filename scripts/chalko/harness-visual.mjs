@@ -1,4 +1,4 @@
-import { fingerprint } from './repository.mjs';
+import { fingerprint } from '../../src/project/repository.mjs';
 import { hash } from './evidence.mjs';
 import { visualReviewerOptions } from './execution-options.mjs';
 import {

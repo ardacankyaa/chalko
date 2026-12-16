@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, relative, isAbsolute, sep } from 'node:path';
-import { inspectRepository } from '../scripts/chalko/repository.mjs';
+import { inspectRepository } from '../src/project/repository.mjs';
 import { createTask, runTask } from '../scripts/chalko/harness.mjs';
 async function fixture(t, scripts) {
   const root = await mkdtemp(join(tmpdir(), 'chalko-script-policy-'));

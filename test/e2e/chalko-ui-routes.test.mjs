@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { routeFromFile, detectRouter, affectedRoutes, uiPlan } from '../../scripts/chalko/ui-routes.mjs';
-import { inspectRepository } from '../../scripts/chalko/repository.mjs';
+import { inspectRepository } from '../../src/project/repository.mjs';
 import { sessionHead } from '../../scripts/chalko/gate.mjs';
 import { uiViewId } from '../../scripts/chalko/ui-check.mjs';
 

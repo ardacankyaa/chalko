@@ -4,8 +4,8 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, relative, isAbsolute, sep } from 'node:path';
 import { runCommand } from '../scripts/chalko/process.mjs';
-import { protectedValidationFiles } from '../scripts/chalko/protection.mjs';
-import { inspectRepository } from '../scripts/chalko/repository.mjs';
+import { protectedValidationFiles } from '../src/project/protection.mjs';
+import { inspectRepository } from '../src/project/repository.mjs';
 import { createTask, runTask, statusReport, parseReview, buildReviewJobs } from '../scripts/chalko/harness.mjs';
 import { withVerdicts } from './support/prior-verdicts.mjs';
 async function fixture(t) {

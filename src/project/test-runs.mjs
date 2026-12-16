@@ -50,8 +50,8 @@ const absolute = p => /^(?:[A-Za-z]:)?[\\/]/.test(String(p));
 // The built-in chalko:ui and chalko:security checks name this CHALKO checkout's own scripts by absolute path. A script of the same
 // name elsewhere, or inside the project, can run anything, so only these exact files are known to run no project tests.
 const canonical = p => (process.platform === 'win32' ? resolve(p).replaceAll('\\', '/').toLowerCase() : resolve(p));
-const OWN_UI_CHECK = canonical(fileURLToPath(new URL('./ui-check.mjs', import.meta.url))),
-  OWN_CLI = canonical(fileURLToPath(new URL('../chalko.mjs', import.meta.url)));
+const OWN_UI_CHECK = canonical(fileURLToPath(new URL('../../scripts/chalko/ui-check.mjs', import.meta.url))),
+  OWN_CLI = canonical(fileURLToPath(new URL('../../scripts/chalko.mjs', import.meta.url)));
 const ownScript = (p, own) => absolute(p) && canonical(p) === own;
 const within = (dir, path) => {
   if (absolute(path)) return null;

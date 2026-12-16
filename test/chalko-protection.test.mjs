@@ -3,12 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inspectRepository } from '../scripts/chalko/repository.mjs';
-import {
-  protectedValidationFiles,
-  checkTargetFiles,
-  inspectValidationProtection,
-} from '../scripts/chalko/protection.mjs';
+import { inspectRepository } from '../src/project/repository.mjs';
+import { protectedValidationFiles, checkTargetFiles, inspectValidationProtection } from '../src/project/protection.mjs';
 import { projectReadiness } from '../scripts/chalko/hooks.mjs';
 import { createTask, runTask, statusReport } from '../scripts/chalko/harness.mjs';
 async function fixture(t, files, scripts = { test: 'node scripts/validate.mjs' }) {

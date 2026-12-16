@@ -1,9 +1,9 @@
 // evaluate(): one pass over a project revision. It runs the authorized checks, notices validators edited since the baseline and
 // behavior changes without a test, and returns findings. It keeps no state of its own; the gate decides what to do with them.
 import { createHash } from 'node:crypto';
-import { discover } from '../../scripts/chalko/discovery.mjs';
-import { editedValidators, installHashes, validatorInventory } from '../../scripts/chalko/gate-validators.mjs';
-import { regressionCoverage } from '../../scripts/chalko/gate-regression.mjs';
+import { discover } from '../project/discovery.mjs';
+import { editedValidators, installHashes, validatorInventory } from '../project/validators.mjs';
+import { regressionCoverage } from '../project/regression.mjs';
 import { changedSince, sessionHead } from '../platform/git.mjs';
 import { runCommand } from '../platform/process.mjs';
 import { configFingerprint } from '../state/config-pin.mjs';
@@ -33,7 +33,9 @@ function logTail(output) {
 
 /**
  * Captures what the project looks like before the agent's turn, so the gate can tell this turn's changes from older ones.
- * @returns {Promise<{ capturedAt: string, head: string | null, files: Record<string, string>, validators: string[] }>}
+ * behavior holds the behavior hashes (project/behavior.mjs), so a later comment-only edit is not taken for a code change.
+ * @returns {Promise<{ capturedAt: string, head: string | null, files: Record<string, string>, behavior: Record<string, string>,
+ *   validators: string[] }>}
  */
 export async function captureBaseline(root, { discoverProject = discover } = {}) {
   const manifest = await discoverProject(root);
@@ -42,6 +44,7 @@ export async function captureBaseline(root, { discoverProject = discover } = {})
     capturedAt: new Date().toISOString(),
     head: manifest.gitHead ?? (await sessionHead(root).catch(() => null)),
     files: installHashes(manifest),
+    behavior: manifest.behaviorHashes ?? {},
     validators: inventory.paths,
   };
 }
@@ -153,7 +156,9 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
   const coverage = [];
 
   const inventory = await validatorInventory(manifest);
-  const snapshot = baseline?.files ? { files: baseline.files, validators: baseline.validators, dependencies: 1 } : null;
+  const snapshot = baseline?.files
+    ? { files: baseline.files, behavior: baseline.behavior, validators: baseline.validators, dependencies: 1 }
+    : null;
   for (const path of editedValidators(inventory.paths, hashes, snapshot, changedSet, null, inventory.protectedInputs))
     findings.push({
       key: findingKey('validator', path),
@@ -200,6 +205,11 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
     findings: open,
     acceptedCount: findings.length - open.length,
     coverage,
-    snapshot: { head: manifest.gitHead ?? baseline?.head ?? null, files: hashes, validators: inventory.paths },
+    snapshot: {
+      head: manifest.gitHead ?? baseline?.head ?? null,
+      files: hashes,
+      behavior: manifest.behaviorHashes ?? {},
+      validators: inventory.paths,
+    },
   };
 }

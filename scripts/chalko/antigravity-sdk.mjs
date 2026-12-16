@@ -9,8 +9,8 @@ import {
   prepareProcessLaunch,
   processLaunchTimedOut,
 } from './process.mjs';
-import { inspectRepository } from './repository.mjs';
-import { protectedValidationFiles } from './protection.mjs';
+import { inspectRepository } from '../../src/project/repository.mjs';
+import { protectedValidationFiles } from '../../src/project/protection.mjs';
 import { resolveHostProgram } from './host-program.mjs';
 const bridge = fileURLToPath(new URL('../../adapters/antigravity/bridge.py', import.meta.url));
 const SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

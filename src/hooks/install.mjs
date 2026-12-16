@@ -4,7 +4,7 @@
 import { lstat, mkdir, readFile, realpath, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { discover } from '../../scripts/chalko/discovery.mjs';
+import { discover } from '../project/discovery.mjs';
 import { atomicWrite } from '../platform/atomic-write.mjs';
 import { configFingerprint, INSTALL_RECORD } from '../state/config-pin.mjs';
 import { openProjectState } from '../state/store.mjs';

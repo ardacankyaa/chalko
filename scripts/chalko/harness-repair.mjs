@@ -1,11 +1,11 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fingerprint } from './repository.mjs';
+import { fingerprint } from '../../src/project/repository.mjs';
 import { hash } from './evidence.mjs';
 import { parseRepairPlan } from './repair-plan.mjs';
 import { readScopeContext, formatScopeContext, readReviewCriteria, formatReviewCriteria } from './context.mjs';
 import { MAX_REQUIRED_CHECK_RUNS, MAX_CHECKS } from './required-check-server.mjs';
-import { ISOLATED_REGRESSION_LIMITS } from './test-runs.mjs';
+import { ISOLATED_REGRESSION_LIMITS } from '../../src/project/test-runs.mjs';
 import { sameScope, SECOND_OPINION_SUFFIX, SMALL_REPO_MAX_FILES, SMALL_REPO_MAX_BYTES } from './review-planner.mjs';
 import { event } from './task-events.mjs';
 import { isSourceFinding } from './repair-loop.mjs';

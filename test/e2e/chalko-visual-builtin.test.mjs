@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { createTask, runTask, statusReport } from '../../scripts/chalko/harness.mjs';
 import { runUiCheck, browserUnavailable, UI_CAPTURE_PACKET } from '../../scripts/chalko/ui-check.mjs';
 import { DEFAULT_VISUAL_CRITERIA } from '../../scripts/chalko/visual-phase.mjs';
-import { inspectRepository } from '../../scripts/chalko/repository.mjs';
+import { inspectRepository } from '../../src/project/repository.mjs';
 // Synthetic fixtures only: fake reviewers and a fake capture, plus one real-Chrome capture when a browser is installed.
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',

@@ -1,3 +1,5 @@
+import { reviewCriteriaFiles } from '../../src/project/criteria.mjs';
+export { reviewCriteriaFiles };
 import { readFile, lstat, realpath } from 'node:fs/promises';
 import { resolve, relative, isAbsolute, sep } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -5,28 +7,6 @@ const inside = (root, path) => {
   const rel = relative(root, path);
   return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep);
 };
-export function reviewCriteriaFiles(manifest, additional = manifest.criteriaFiles ?? []) {
-  const designCriteria = (manifest.visualContextFiles ?? []).filter(
-    p => /^(?:BRIEF|DESIGN)\.md$/i.test(p) && manifest.files.includes(p),
-  );
-  if (
-    !Array.isArray(additional) ||
-    additional.length > 27 + designCriteria.filter(p => additional.includes(p)).length ||
-    additional.some(
-      p => typeof p !== 'string' || !manifest.files.includes(p) || p.includes('\\') || /[\x00-\x1f]/.test(p),
-    )
-  )
-    throw Error('Configured criteria must be inventoried repository paths');
-  return [
-    ...new Set([
-      ...manifest.files.filter(p =>
-        /^(?:AGENTS|CLAUDE|GEMINI|TASK|REQUIREMENTS|ACCEPTANCE(?:-CRITERIA)?)\.md$/i.test(p),
-      ),
-      ...designCriteria,
-      ...additional,
-    ]),
-  ].sort();
-}
 export function visualReferenceFiles(manifest, additional = []) {
   if (
     !Array.isArray(additional) ||

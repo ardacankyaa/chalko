@@ -1,4 +1,4 @@
-import { fingerprint } from './repository.mjs';
+import { fingerprint } from '../../src/project/repository.mjs';
 import { hash, checkCwdMatches, checkJourneysMatch } from './evidence.mjs';
 import {
   BASELINE_PROTOCOL,

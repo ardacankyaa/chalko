@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import * as testRunsModule from '../scripts/chalko/test-runs.mjs';
+import * as testRunsModule from '../src/project/test-runs.mjs';
 import { discover } from '../scripts/chalko/discovery.mjs';
 
 /** The regression runner executes each added test under node --permission with read access to the project only, so writes, including

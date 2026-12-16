@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTask, runTask, buildReviewJobs } from '../scripts/chalko/harness.mjs';
-import { inspectRepository } from '../scripts/chalko/repository.mjs';
+import { inspectRepository } from '../src/project/repository.mjs';
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'chalko-combined-'));
   t.after(() => rm(root, { recursive: true, force: true }));

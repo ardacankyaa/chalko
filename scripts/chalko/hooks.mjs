@@ -40,8 +40,8 @@ import {
   visualReviewerOptions,
 } from './execution-options.mjs';
 import { withSecondOpinions } from './review-planner.mjs';
-import { inspectValidationProtection } from './protection.mjs';
-import { inspectRepository, testScriptCoverage, unrunTestScripts } from './repository.mjs';
+import { inspectValidationProtection } from '../../src/project/protection.mjs';
+import { inspectRepository, testScriptCoverage, unrunTestScripts } from '../../src/project/repository.mjs';
 import { checkCommandLines } from './permit.mjs';
 import { inspectClaudeVersion } from './provider-preflight.mjs';
 import { builtInUiCheck, discoverUiTarget, parseUiConfig } from './ui-check.mjs';

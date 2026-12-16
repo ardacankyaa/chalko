@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { discoverUiTarget, parseUiConfig } from '../scripts/chalko/ui-check.mjs';
-import { testScriptCoverage, unrunTestScripts } from '../scripts/chalko/repository.mjs';
+import { testScriptCoverage, unrunTestScripts } from '../src/project/repository.mjs';
 
 const dir = async t => {
   const root = await mkdtemp(join(tmpdir(), 'chalko-gaps-'));

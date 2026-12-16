@@ -6,7 +6,7 @@ import { join, resolve, relative, isAbsolute, sep, delimiter } from 'node:path';
 import { runCommand } from '../scripts/chalko/process.mjs';
 import { runAgent } from '../scripts/chalko/agents.mjs';
 import { probeCodexLimits } from '../scripts/chalko/codex-limits.mjs';
-import { inspectRepository } from '../scripts/chalko/repository.mjs';
+import { inspectRepository } from '../src/project/repository.mjs';
 import { runAntigravitySdk } from '../scripts/chalko/antigravity-sdk.mjs';
 let base, trusted, project, previousPath;
 const windows = { skip: process.platform !== 'win32', timeout: 30000 };

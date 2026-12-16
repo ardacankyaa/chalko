@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { discover } from '../scripts/chalko/discovery.mjs';
 import { readReviewCriteria, readVisualContext, formatVisualContext } from '../scripts/chalko/context.mjs';
-import { protectedValidationFiles } from '../scripts/chalko/protection.mjs';
+import { protectedValidationFiles } from '../src/project/protection.mjs';
 import { visualPhase, earlierVisualFindings } from '../scripts/chalko/harness-visual.mjs';
 import { sealed } from '../scripts/chalko/harness-seals.mjs';
 import { parseVisualDiagnosis } from '../scripts/chalko/visual-diagnosis.mjs';
@@ -529,7 +529,7 @@ test('runGate executes separate visual reviewer under Antigravity checks-only mo
       "import { mkdirSync, writeFileSync } from 'node:fs';",
       "import { createHash } from 'node:crypto';",
       'import { inspectRepository } from ' +
-        JSON.stringify(pathToFileURL(join(process.cwd(), 'scripts/chalko/repository.mjs')).href) +
+        JSON.stringify(pathToFileURL(join(process.cwd(), 'src/project/repository.mjs')).href) +
         ';',
       'const m = await inspectRepository(process.cwd());',
       "const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');",

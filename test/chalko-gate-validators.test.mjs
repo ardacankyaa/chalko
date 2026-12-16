@@ -15,11 +15,11 @@ import {
   validatorPaths,
   gatePolicy,
 } from '../scripts/chalko/gate.mjs';
-import { checkEntries, checkTargetFiles } from '../scripts/chalko/protection.mjs';
-import { testRuns, ISOLATED_REGRESSION_LIMITS } from '../scripts/chalko/test-runs.mjs';
+import { checkEntries, checkTargetFiles } from '../src/project/protection.mjs';
+import { testRuns, ISOLATED_REGRESSION_LIMITS } from '../src/project/test-runs.mjs';
 import { verificationGate } from '../scripts/chalko/evidence.mjs';
 import { discover } from '../scripts/chalko/harness.mjs';
-import { inspectRepository } from '../scripts/chalko/repository.mjs';
+import { inspectRepository } from '../src/project/repository.mjs';
 // Synthetic fixtures modelled on a delivery-worker project (npm test runs node checks/public.mjs, package.json protected).
 // No provider or model calls: runTask and statusReport are fakes, Git is real.
 const PUBLIC =

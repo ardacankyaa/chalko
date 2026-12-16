@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inspectRepository } from '../scripts/chalko/repository.mjs';
+import { inspectRepository } from '../src/project/repository.mjs';
 import { discover } from '../scripts/chalko/discovery.mjs';
 import { verificationGate } from '../scripts/chalko/evidence.mjs';
 import { projectReadiness } from '../scripts/chalko/hooks.mjs';

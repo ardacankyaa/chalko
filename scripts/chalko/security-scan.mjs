@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { atomicWrite } from '../lib/atomic-write.mjs';
 import { resolveHostProgram } from './host-program.mjs';
-import { inspectRepository } from './repository.mjs';
+import { inspectRepository } from '../../src/project/repository.mjs';
 import { scanNpmLockfiles } from './dependency-scan.mjs';
 import { findingsToSarif } from './sarif.mjs';
 import {

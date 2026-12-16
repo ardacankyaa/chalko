@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, relative, isAbsolute, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { inspectRepository, fingerprint } from '../scripts/chalko/repository.mjs';
+import { inspectRepository, fingerprint } from '../src/project/repository.mjs';
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'chalko-discovery-boundary-'));
   t.after(async () => {

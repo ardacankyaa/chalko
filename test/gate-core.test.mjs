@@ -319,6 +319,30 @@ test('the prompt baseline separates files that were already dirty from this turn
   assert.doesNotMatch(outcome.output.reason, /old\.mjs/);
 });
 
+test('a comment-only edit is not sent back for a test, in this cycle or the next', async t => {
+  const root = await project(t);
+  const commit = gitProject(root);
+  await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'p', scripts: { test: 'node --test' } }));
+  await writeFile(join(root, 'cart.mjs'), 'export const total = items => items.length;\n');
+  commit();
+  await pinConfig(root);
+  await runPrompt({ harness: 'claude', input: prompt(root), root: null });
+  await writeFile(join(root, 'cart.mjs'), '// One per item.\nexport const total = items => items.length;\n');
+  const first = await runStop({ harness: 'claude', input: stop(root), root: null, options: realOptions });
+  assert.equal(first.decision, 'allow');
+  assert.doesNotMatch(await readFile(join(root, '.chalko', 'gate-report.md'), 'utf8'), /cart\.mjs changed behavior/);
+  // A stop with no prompt before it starts the next cycle from the carried snapshot, which keeps the behavior hashes.
+  await writeFile(join(root, 'cart.mjs'), '/** One per item. */\nexport const total = items => items.length;\n');
+  assert.equal(
+    (await runStop({ harness: 'claude', input: stop(root), root: null, options: realOptions })).decision,
+    'allow',
+  );
+  await writeFile(join(root, 'cart.mjs'), 'export const total = items => items.length * 2;\n');
+  const real = await runStop({ harness: 'claude', input: stop(root), root: null, options: realOptions });
+  assert.equal(real.kind, 'continue');
+  assert.match(real.output.reason, /cart\.mjs changed behavior/);
+});
+
 test('a validator edited after the prompt is sent back even without Git', async t => {
   const root = await project(t);
   await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'p', scripts: { test: 'node --test' } }));

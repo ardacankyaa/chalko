@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseReview } from '../scripts/chalko/harness.mjs';
-import { inspectRepository, lineCount } from '../scripts/chalko/repository.mjs';
+import { inspectRepository, lineCount } from '../src/project/repository.mjs';
 // A reviewer can describe a real defect with an invented line number; repairs, acceptance and the gate's pre-existing rule key on path:line.
 const job = { id: 'source-0', kind: 'source', files: ['app.mjs', 'empty.mjs'], criteriaFiles: [] };
 const finding = (path, line) => ({

@@ -1379,7 +1379,7 @@ export async function runUiCheck(rootDir, { config, launch } = {}) {
   const extraServices = [];
   // Screens the current session's changes reach are rendered too; the inventory also binds the capture packet to its revision.
   try {
-    const { inspectRepository } = await import('./repository.mjs');
+    const { inspectRepository } = await import('../../src/project/repository.mjs');
     manifest = await inspectRepository(root);
   } catch (error) {
     result.captureError = clip('Inventory unavailable: ' + error.message, 300);

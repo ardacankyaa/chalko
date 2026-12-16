@@ -1,6 +1,9 @@
-import { lstat, realpath } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { inspectRepository, deduplicateChecks } from './repository.mjs';
+import { inspectRepository, deduplicateChecks } from '../../src/project/repository.mjs';
+import {
+  resolveSafeCheckCwd,
+  validateRelativeCheckCwd,
+  validCheckId as validNewCheckId,
+} from '../../src/project/discovery.mjs';
 import { hash } from './evidence.mjs';
 import { readProductJourneys, productJourneysDigest, journeyCaptureViews } from './product-journeys.mjs';
 import { visualPolicy, isVisualShorthand, expandVisualShorthand } from './visual-phase.mjs';
@@ -28,69 +31,9 @@ export { readPolicyFile, POLICY_FILES } from './policy-file.mjs';
 export const MAX_ISOLATED_REGRESSIONS = 64;
 export const REGRESSION_INVENTORY_CHECK = 'regression/inventory';
 export const isolatedRegression = p => /^checks\/added\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,100}\.test\.mjs$/.test(p);
-const CHECK_ID = /^[a-zA-Z0-9:_./-]{1,120}$/;
-
-function validCheckId(id) {
-  return (
-    typeof id === 'string' &&
-    CHECK_ID.test(id) &&
-    !id.includes('..') &&
-    !id.includes('//') &&
-    !id.startsWith('/') &&
-    !id.endsWith('/') &&
-    !id.startsWith('.') &&
-    id !== REGRESSION_INVENTORY_CHECK &&
-    !id.startsWith('regression:')
-  );
-}
-
-export function validateRelativeCheckCwd(cwd) {
-  if (
-    typeof cwd !== 'string' ||
-    !cwd ||
-    cwd.length > 240 ||
-    /[\x00-\x1f\x7f]/.test(cwd) ||
-    cwd.includes('\\') ||
-    cwd.includes(':') ||
-    cwd.startsWith('/') ||
-    cwd.endsWith('/')
-  ) {
-    throw Error('Check working directory (cwd) must be a relative POSIX directory path inside the selected repository');
-  }
-  const segments = cwd.split('/');
-  if (segments.some(seg => !seg || seg === '.' || seg === '..' || /[. ]$/.test(seg))) {
-    throw Error('Check working directory (cwd) contains invalid path segments');
-  }
-  return cwd;
-}
-
-export async function resolveSafeCheckCwd(root, relCwd) {
-  validateRelativeCheckCwd(relCwd);
-  const realRoot = await realpath(resolve(root));
-  let current = realRoot;
-  for (const segment of relCwd.split('/')) {
-    current = join(current, segment);
-    let info;
-    try {
-      info = await lstat(current);
-    } catch {
-      throw Error('Check working directory does not exist inside the selected repository: ' + relCwd);
-    }
-    if (info.isSymbolicLink())
-      throw Error('Check working directory must not traverse a symbolic link or junction: ' + relCwd);
-    if (!info.isDirectory()) throw Error('Check working directory must be a directory: ' + relCwd);
-  }
-  const target = join(realRoot, relCwd);
-  const rel = relative(realRoot, target);
-  if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep))
-    throw Error('Check working directory escapes the selected repository: ' + relCwd);
-  const realTarget = await realpath(target);
-  const realRel = relative(realRoot, realTarget);
-  if (!realRel || isAbsolute(realRel) || realRel === '..' || realRel.startsWith('..' + sep) || realTarget !== target) {
-    throw Error('Check working directory resolves outside or differently from the selected repository path: ' + relCwd);
-  }
-  return target;
-}
+// The 1.x pipeline reserves the ids of its added regression checks.
+const validCheckId = id => validNewCheckId(id) && id !== REGRESSION_INVENTORY_CHECK && !id.startsWith('regression:');
+export { resolveSafeCheckCwd, validateRelativeCheckCwd };
 
 export async function readPolicy(root) {
   const loaded = await readPolicyFile(root);

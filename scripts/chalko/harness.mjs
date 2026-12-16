@@ -1,7 +1,7 @@
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { fingerprint } from './repository.mjs';
+import { fingerprint } from '../../src/project/repository.mjs';
 import { hash, coversReviewJob } from './evidence.mjs';
 import { loadEvidenceKey, takeKeyRotation } from './evidence-seal.mjs';
 import { runValidationCommand } from './process.mjs';
@@ -9,8 +9,8 @@ import { interruptionUnresolved, supervisorRecoveryBlock } from './process-recov
 import { runAgent } from './agents.mjs';
 import { API_THROTTLE_BACKOFF_MS } from './api-agent.mjs';
 import { applyRepairPlan } from './repair-plan.mjs';
-import { protectedValidationFiles } from './protection.mjs';
-import { validationHashes } from './dependency-files.mjs';
+import { protectedValidationFiles } from '../../src/project/protection.mjs';
+import { validationHashes } from '../../src/project/dependency-files.mjs';
 import { readAccepted } from './accept.mjs';
 import { accumulateUsage, initializeUsage, normalizeUsage } from './usage.mjs';
 import { callKind, callTimeoutMs, SIZED_ADAPTERS } from './call-timeout.mjs';

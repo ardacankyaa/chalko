@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createTask, runTask, buildReviewJobs, saveTask, loadTask } from '../scripts/chalko/harness.mjs';
 import { reviewPromptHashes, reviewPromptTemplate } from '../scripts/chalko/review-context.mjs';
-import { inspectRepository } from '../scripts/chalko/repository.mjs';
+import { inspectRepository } from '../src/project/repository.mjs';
 import { prepareDelta } from '../scripts/chalko/review-delta.mjs';
 import { BACKEND_REVIEW_CHECKLIST } from '../scripts/chalko/prompts.mjs';
 // The backend/HTTP checklist (prompts.mjs) changes what a server-code scope's reviewer is asked, so a review cached before it existed

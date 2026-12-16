@@ -18,14 +18,14 @@ import {
   inspectSavedProcessLogs,
   recordTaskAuthority,
 } from './harness.mjs';
-import { validationHashes } from './dependency-files.mjs';
-import { regressionCoverage } from './gate-regression.mjs';
+import { validationHashes } from '../../src/project/dependency-files.mjs';
+import { regressionCoverage as coverageSince } from '../../src/project/regression.mjs';
 import { initializeUsage } from './usage.mjs';
 import { hash, REGRESSION_EVIDENCE_REASON, REGRESSION_EVIDENCE_VERSION, VALIDATOR_EDIT_REASON } from './evidence.mjs';
 import { readAccepted } from './accept.mjs';
 import { isOwnerRecordError, readOwnerRecord, writeOwnerRecord, MAX_REMEMBERED_JOURNEYS } from './owner-records.mjs';
 import { selectProviderQuota } from './quota-profile.mjs';
-import { sessionHead, dirtyHashes, sessionChanges, reachedFiles } from './session-changes.mjs';
+import { git as sessionGit, sessionHead, dirtyHashes, sessionChanges, reachedFiles } from './session-changes.mjs';
 import { gateTarget, seedWorktreeState, readWorktreeBaseline } from './worktree.mjs';
 import { withProcessSignal } from './process.mjs';
 import { interruptionUnresolved, supervisorRecoveryBlock } from './process-recovery.mjs';
@@ -97,7 +97,19 @@ import {
 import { preexistingUiFailures } from './ui-baseline.mjs';
 import { hostUsageSince, roundBudget } from './host-usage.mjs';
 
-export { exemptPattern, regressionCoverage, testExemptions } from './gate-regression.mjs';
+export { exemptPattern, testExemptions } from '../../src/project/regression.mjs';
+/** The 1.x rule also leaves out files an earlier session left uncommitted and that are unchanged since (carried hashes). */
+export function regressionCoverage(root, { carried = null, hashes = {}, ...rest }, run = sessionGit) {
+  const withoutCarried = async (cwd, args) => {
+    const out = await run(cwd, args);
+    if (!carried || (args[0] !== 'diff' && args[0] !== 'ls-files')) return out;
+    return out
+      .split('\0')
+      .filter(path => !(Object.hasOwn(carried, path) && hashes[path] === carried[path]))
+      .join('\0');
+  };
+  return coverageSince(root, { ...rest, hashes }, withoutCarried);
+}
 export { sessionHead, dirtyHashes, sessionChanges };
 export {
   policyFingerprint,

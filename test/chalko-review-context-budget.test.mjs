@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join, relative, resolve, isAbsolute, sep } from 'node:path';
 import { tmpdir } from 'node:os';
-import { inspectRepository } from '../scripts/chalko/repository.mjs';
+import { inspectRepository } from '../src/project/repository.mjs';
 import { readScopeContext } from '../scripts/chalko/context.mjs';
 import { buildReviewJobs } from '../scripts/chalko/harness.mjs';
 test('source review batches fit serialized inline context without losing or duplicating assigned files', async t => {

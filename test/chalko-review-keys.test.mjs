@@ -12,7 +12,7 @@ import {
   saveTask,
   loadTask,
 } from '../scripts/chalko/harness.mjs';
-import { inspectRepository } from '../scripts/chalko/repository.mjs';
+import { inspectRepository } from '../src/project/repository.mjs';
 import { reviewPromptHashes, reviewPromptTemplate } from '../scripts/chalko/review-context.mjs';
 // Review scope keys (docs/COMPLETION-GATE.md, Reviewer efficiency): what a key holds, and which earlier checkpoint keys remain
 // reusable. A formula-only migration may preserve a review when its original prompt hash still matches; changed wording must re-review.

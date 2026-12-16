@@ -28,7 +28,7 @@ import {
   ADAPTIVE_CALL_CAP,
 } from '../scripts/chalko/gate.mjs';
 import { createTask, saveTask, readTaskSnapshot } from '../scripts/chalko/harness.mjs';
-import { inspectRepository } from '../scripts/chalko/repository.mjs';
+import { inspectRepository } from '../src/project/repository.mjs';
 import { ownCheckpoint } from '../scripts/lib/checkpoint-lock.mjs';
 import { planReviewJobs } from '../scripts/chalko/harness-policy.mjs';
 import { buildReviewPrompt } from '../scripts/chalko/prompts.mjs';
@@ -1066,7 +1066,7 @@ test('regression coverage classifies changes against the session baseline with r
   assert.match(base, /^[0-9a-f]{40}$/);
   assert.equal((await regressionCoverage(root, { base })).status, 'not_needed');
   await writeFile(join(root, 'README.md'), 'docs\n');
-  await writeFile(join(root, 'check.mjs'), 'import "./main.js";//\n');
+  await writeFile(join(root, 'check.mjs'), 'import "./main.js";\nexport const ready = true;\n');
   assert.equal(
     (await regressionCoverage(root, { base, checks: [{ command: ['node', 'check.mjs'] }] })).status,
     'not_needed',

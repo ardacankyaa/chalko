@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { inspectRepository } from '../scripts/chalko/repository.mjs';
-import { protectedValidationFiles } from '../scripts/chalko/protection.mjs';
+import { inspectRepository } from '../src/project/repository.mjs';
+import { protectedValidationFiles } from '../src/project/protection.mjs';
 import { parseRepairPlan, applyRepairPlan } from '../scripts/chalko/repair-plan.mjs';
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'chalko-plan-'));

@@ -1,9 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { inspectRepository, unrunTestScripts } from './repository.mjs';
+import { inspectRepository, unrunTestScripts } from '../../src/project/repository.mjs';
 import { hash, checkCwdMatches, checkJourneysMatch, verificationGate, coversReviewJob } from './evidence.mjs';
 import { loadEvidenceKey, cachedEvidenceKey, SEAL_LIMIT } from './evidence-seal.mjs';
-import { inspectValidationProtection, protectedValidationFiles } from './protection.mjs';
+import { inspectValidationProtection, protectedValidationFiles } from '../../src/project/protection.mjs';
 import {
   currentRouteFor,
   jobReviewerOptions,

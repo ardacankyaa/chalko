@@ -6,7 +6,7 @@ import { join, relative, isAbsolute, sep, basename } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createTask, runTask, loadTask, saveTask, statusReport } from '../scripts/chalko/harness.mjs';
 import { hash } from '../scripts/chalko/evidence.mjs';
-import { protectedValidationFiles } from '../scripts/chalko/protection.mjs';
+import { protectedValidationFiles } from '../src/project/protection.mjs';
 import { runAgent } from '../scripts/chalko/agents.mjs';
 import { runSupervisor } from '../scripts/chalko/supervisor.mjs';
 import { withVerdicts } from './support/prior-verdicts.mjs';

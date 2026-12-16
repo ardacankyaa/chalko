@@ -4,7 +4,8 @@ import { promisify } from 'node:util';
 import { lstat, readdir, realpath, readFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { resolveHostProgram } from './host-program.mjs';
+import { resolveProgram } from '../platform/program.mjs';
+import { behaviorHash } from './behavior.mjs';
 import { isDependencyFile } from './dependency-files.mjs';
 import { inspectValidationChain, scriptTokens } from './script-policy.mjs';
 import { hasComputedModuleImports, linkWebAssets } from './web-dependencies.mjs';
@@ -216,7 +217,7 @@ function excludeFile(path) {
 
 async function gitInventory(root) {
   try {
-    const git = await resolveHostProgram('git', { cwd: root });
+    const git = await resolveProgram('git', { cwd: root });
     // Git discovery must not execute repository-configured filesystem helpers.
     const prefix = ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-C', root];
     const { stdout } = await execute(
@@ -1266,6 +1267,13 @@ export async function inspectRepository(selectedRoot, { deduplicate = true } = {
     fileHashes,
     fileReviewHashes,
     fileReviewCrlfBytes,
+    // What each covered source file does apart from comments and layout (behavior.mjs), so a later evaluation can tell them apart.
+    behaviorHashes: Object.fromEntries(
+      files.flatMap(file => {
+        const hash = behaviorHash(sourceText(file), file);
+        return hash ? [[file, hash]] : [];
+      }),
+    ),
     fileImports: moduleImports(files, sourceText),
     computedImportFiles,
     fileSizes: Object.fromEntries(files.map(file => [file, contents.get(file).length])),

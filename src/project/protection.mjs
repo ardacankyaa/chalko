@@ -1,6 +1,6 @@
 import { readFile, lstat, realpath } from 'node:fs/promises';
 import { resolve, relative, dirname, basename, isAbsolute, sep } from 'node:path';
-import { reviewCriteriaFiles } from './context.mjs';
+import { reviewCriteriaFiles } from './criteria.mjs';
 import { scriptTokens as tokens, npmScriptReferences, npmWorkspaceArgs } from './script-policy.mjs';
 import { isDependencyFile } from './dependency-files.mjs';
 

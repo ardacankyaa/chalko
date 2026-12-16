@@ -10,7 +10,7 @@ import { runUiCheck, browserUnavailable, UI_CAPTURE_PACKET } from '../../scripts
 import { measuredContradiction, visualFindingId } from '../../scripts/chalko/visual-review.mjs';
 import { parseAcceptArguments, acceptCommand, readAccepted } from '../../scripts/chalko/accept.mjs';
 import { runGate } from '../../scripts/chalko/gate.mjs';
-import { inspectRepository } from '../../scripts/chalko/repository.mjs';
+import { inspectRepository } from '../../src/project/repository.mjs';
 // Synthetic fixtures: fake reviewers and a fake capture, plus one real-Chrome
 // measurement when a browser is installed. Never provider or participant evidence.
 const png = Buffer.from(

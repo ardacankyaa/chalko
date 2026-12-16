@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildAgentCommand } from '../scripts/chalko/agents.mjs';
 import { createTask, runTask } from '../scripts/chalko/harness.mjs';
-import * as testRunsModule from '../scripts/chalko/test-runs.mjs';
+import * as testRunsModule from '../src/project/test-runs.mjs';
 test('Claude native repairs deny protected manifest writes while retaining read and source edit tools', () => {
   for (const sessionId of [undefined, '12345678-1234-1234-1234-123456789012']) {
     const c = buildAgentCommand({

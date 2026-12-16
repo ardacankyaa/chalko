@@ -93,7 +93,7 @@ test('declarative journeys require a consuming check and become immutable valida
     path = await import('node:path'),
     os = await import('node:os');
   const { createTask } = await import('../scripts/chalko/harness.mjs'),
-    { protectedValidationFiles } = await import('../scripts/chalko/protection.mjs');
+    { protectedValidationFiles } = await import('../src/project/protection.mjs');
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'chalko-journey-policy-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   await fs.mkdir(path.join(root, 'checks/added'), { recursive: true });

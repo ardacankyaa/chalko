@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm, symlink, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inspectRepository } from '../scripts/chalko/repository.mjs';
+import { inspectRepository } from '../src/project/repository.mjs';
 import { readScopeContext } from '../scripts/chalko/context.mjs';
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'chalko-context-'));

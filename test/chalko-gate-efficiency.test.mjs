@@ -14,7 +14,7 @@ import {
   inlineFits,
   INLINE_BUDGET,
 } from '../scripts/chalko/harness.mjs';
-import { inspectRepository } from '../scripts/chalko/repository.mjs';
+import { inspectRepository } from '../src/project/repository.mjs';
 import { unifiedDiff, DELTA_BUDGET } from '../scripts/chalko/review-delta.mjs';
 import { gatePolicy, runGate } from '../scripts/chalko/gate.mjs';
 import { suppliedPriorFindings } from './support/prior-verdicts.mjs';

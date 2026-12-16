@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
-import { inspectRepository } from './repository.mjs';
+import { inspectRepository } from '../../src/project/repository.mjs';
 import { readScopeContext, formatScopeContext } from './context.mjs';
 import { hash } from './evidence.mjs';
 export const RECHECK_LIMITS = Object.freeze({ supportFiles: 8, supportBytes: 24000, pending: 8, history: 32 });
