@@ -4,8 +4,8 @@ import { createHash } from 'node:crypto';
 import { discover } from '../../scripts/chalko/discovery.mjs';
 import { editedValidators, installHashes, validatorInventory } from '../../scripts/chalko/gate-validators.mjs';
 import { regressionCoverage } from '../../scripts/chalko/gate-regression.mjs';
-import { runValidationCommand } from '../../scripts/chalko/process.mjs';
-import { changedSince, sessionHead } from '../../scripts/chalko/session-changes.mjs';
+import { changedSince, sessionHead } from '../platform/git.mjs';
+import { runCommand } from '../platform/process.mjs';
 import { configFingerprint } from '../state/config-pin.mjs';
 
 const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
@@ -54,7 +54,7 @@ async function changedFiles(root, baseline, hashes) {
   }
   if (baseline?.head) {
     try {
-      return { source: 'git', paths: (await changedSince(root, baseline.head, undefined, { hashes })).sort() };
+      return { source: 'git', paths: (await changedSince(root, baseline.head)).sort() };
     } catch {
       return { source: 'unknown', paths: null };
     }
@@ -171,7 +171,7 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
   else if (!options.trustChecks)
     coverage.push('Project checks were not run: install the hook with --trust-checks to authorize them.');
   else {
-    const result = await runChecks(manifest, { deadline, execute: deps.execute ?? runValidationCommand });
+    const result = await runChecks(manifest, { deadline, execute: deps.execute ?? runCommand });
     findings.push(...result.findings);
     checks = result.ran;
   }

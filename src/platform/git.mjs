@@ -1,0 +1,53 @@
+// Read-only Git queries. Optional locks, fsmonitor and the untracked cache are off, so a query never writes to the repository
+// or starts a helper the project configured.
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { resolveProgram } from './program.mjs';
+
+// Harness settings and Chalko output change during a session without being the agent's work.
+const HARNESS_PRIVATE = /^(?:\.chalko|\.claude|\.codex|\.agents)\//;
+const execute = promisify(execFile);
+
+/** Runs git in root and returns its standard output; rejects when git fails. */
+export async function git(root, args) {
+  const program = await resolveProgram('git', { cwd: root });
+  const options = ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-C', root];
+  return (
+    await execute(program, [...options, ...args], {
+      encoding: 'utf8',
+      maxBuffer: 16 * 1024 * 1024,
+      timeout: 15000,
+      windowsHide: true,
+    })
+  ).stdout;
+}
+
+/** The current commit, or null outside a repository or before the first commit. */
+export async function sessionHead(root, run = git) {
+  try {
+    return (await run(root, ['rev-parse', '--verify', 'HEAD'])).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The commit a ref names, or null when it names none. */
+export async function commitOf(root, ref, run = git) {
+  if (typeof ref !== 'string' || !/^[A-Za-z0-9._\/^~@{}-]{1,200}$/.test(ref) || ref.startsWith('-')) return null;
+  try {
+    return (await run(root, ['rev-parse', '--verify', '--end-of-options', ref + '^{commit}'])).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Paths added, modified or renamed since base, plus untracked files, sorted. Rejects when Git fails. */
+export async function changedSince(root, base, run = git) {
+  const changed = [
+    ...(await run(root, ['diff', '--name-only', '--diff-filter=ACMR', '-z', base, '--'])).split('\0'),
+    ...(await run(root, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0'),
+  ];
+  return [
+    ...new Set(changed.map(path => path.replaceAll('\\', '/')).filter(path => path && !HARNESS_PRIVATE.test(path))),
+  ].sort();
+}

@@ -1,15 +1,14 @@
 // chalko check: one evaluation from a terminal or CI. It keeps no gate state and writes only .chalko/check-report.md. It reads the
 // findings a person accepted, so an accepted finding is not reported again; CI machines have none, so CI counts everything.
-import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import { evaluate } from '../evaluate/evaluate.mjs';
 import { finalStatus, STATUS } from '../gate/decide.mjs';
 import { GATE_OPTIONS, gateOptionsFrom } from '../gate/options.mjs';
 import { reportMarkdown } from '../gate/report.mjs';
 import { atomicWrite } from '../platform/atomic-write.mjs';
 import { outputFolder } from '../platform/folder.mjs';
+import { commitOf, sessionHead } from '../platform/git.mjs';
 import { ACCEPTED_RECORD, openProjectState } from '../state/store.mjs';
 import { parseCommand, pick } from './args.mjs';
 
@@ -37,18 +36,11 @@ export const options = {
   json: { type: 'boolean' },
 };
 
-const git = promisify(execFile);
-
-async function commitOf(root, ref) {
-  if (!/^[A-Za-z0-9._\/^~@{}-]{1,200}$/.test(ref) || ref.startsWith('-')) throw Error('Invalid --base: ' + ref);
-  try {
-    return (
-      await git('git', ['rev-parse', '--verify', '--end-of-options', ref + '^{commit}'], { cwd: root })
-    ).stdout.trim();
-  } catch {
-    if (ref === 'HEAD') return null;
-    throw Error('--base ' + ref + ' is not a commit in this repository');
-  }
+async function baseCommit(root, ref) {
+  if (ref === undefined) return sessionHead(root);
+  const commit = await commitOf(root, ref);
+  if (!commit) throw Error('--base ' + ref + ' is not a commit in this repository');
+  return commit;
 }
 
 function text(status, result, reportPath) {
@@ -74,7 +66,7 @@ export async function run(argv, { print = console.log, cwd, env, deps = {} } = {
   const { values, root: given } = parseCommand(argv, options, { cwd });
   const root = await realpath(given);
   const gateOptions = { ...gateOptionsFrom(values), trustChecks: true };
-  const head = await commitOf(root, values.base ?? 'HEAD');
+  const head = await baseCommit(root, values.base);
   const accepted = values['ignore-accepted']
     ? new Set()
     : new Set(

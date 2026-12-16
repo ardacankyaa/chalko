@@ -8,7 +8,7 @@ import { outputFolder } from '../platform/folder.mjs';
 import { readConfigPin } from '../state/config-pin.mjs';
 import { ACCEPTED_RECORD, FINDINGS_RECORD, openProjectState, sessionRecordName } from '../state/store.mjs';
 import { captureBaseline, evaluate } from '../evaluate/evaluate.mjs';
-import { sessionHead } from '../../scripts/chalko/session-changes.mjs';
+import { sessionHead } from '../platform/git.mjs';
 import { decide } from './decide.mjs';
 import { expandEncodedArgs, parseGateOptions } from './options.mjs';
 import {
