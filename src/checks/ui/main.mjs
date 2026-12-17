@@ -14,7 +14,7 @@ try {
   });
   const result = await runUiCheck(await realpath(resolve(values.root)));
   console.log(values.json ? JSON.stringify({ ...result, text: undefined }) : result.text);
-  process.exitCode = result.passed ? 0 : 1;
+  process.exitCode = result.passed ? 0 : result.unavailable ? 2 : 1;
 } catch (error) {
   console.log('The Chalko UI check could not run: ' + String(error.message).slice(0, 400));
   process.exitCode = 2;

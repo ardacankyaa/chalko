@@ -89,7 +89,8 @@ async function playJourneys(browser, result, { origin, allowedOrigins, routes, v
 }
 
 /**
- * Runs the check for a project root. config is the parsed ui config; it is read from chalko.config.json when left out.
+ * Runs the check for a project root. unavailable is set when it could not run at all (nothing to render, Chrome would not start);
+ * a server of the app's that will not start is the app's failure, so it fails the check instead. config is the parsed ui config; it is read from chalko.config.json when left out.
  * @returns {Promise<object>} the result, with passed and the report text
  */
 export async function runUiCheck(rootDir, { config, launch = launchBrowser } = {}) {
@@ -115,6 +116,7 @@ export async function runUiCheck(rootDir, { config, launch = launchBrowser } = {
   };
   if (target.kind === 'none') {
     result.error = 'No UI to render: ' + target.reason;
+    result.unavailable = true;
     return finish(result, null, root);
   }
   const evidence = await evidenceFolder(root);
@@ -134,7 +136,10 @@ export async function runUiCheck(rootDir, { config, launch = launchBrowser } = {
         : 'server ' +
           server.origin +
           (target.framework ? ' (' + target.framework + ' dev server)' : target.start ? ' (ui.start)' : '');
-    browser = await launch();
+    browser = await launch().catch(error => {
+      result.unavailable = true;
+      throw Error('Chrome could not start: ' + error.message);
+    });
     const mediaBudget = { remainingMs: MEDIA_BUDGET_MS };
     for (const route of result.routes)
       for (const viewport of viewports) {

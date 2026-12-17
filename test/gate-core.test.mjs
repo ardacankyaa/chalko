@@ -491,3 +491,30 @@ test('the gate refuses a project .chalko folder that is a link', async t => {
   await runStop({ harness: 'claude', input: stop(root), root: null, options: OPTIONS, deps });
   assert.equal(await readFile(join(elsewhere, 'target.txt'), 'utf8'), 'keep');
 });
+
+test("a built-in check that exits 2 could not run and is Blocked; a project check's exit 2 is an ordinary failure", async t => {
+  const root = await npmProject(t);
+  const manifest = {
+    root,
+    files: [],
+    checks: [
+      { id: 'chalko:ui', command: ['node', 'ui.mjs'], builtIn: true },
+      { id: 'test', command: ['npm', 'test'] },
+    ],
+  };
+  const execute = async () => ({
+    status: 'failed',
+    exitCode: 2,
+    output: 'starting\nChrome could not start: no display',
+  });
+  const result = await evaluate(
+    { root, baseline: null, options: trusted },
+    { discoverProject: async () => manifest, execute },
+  );
+  const byCheck = Object.fromEntries(result.findings.map(finding => [finding.check, finding]));
+  assert.equal(byCheck['chalko:ui'].kind, 'blocked');
+  assert.equal(byCheck['chalko:ui'].detail, 'Chrome could not start: no display');
+  assert.equal(byCheck.test.kind, 'check');
+  const verdict = decide(result, { rounds: 0 }, OPTIONS);
+  assert.deepEqual([verdict.decision, verdict.status], ['allow', 'Blocked']);
+});

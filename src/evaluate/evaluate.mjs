@@ -17,7 +17,9 @@ const sha256 = text => createHash('sha256').update(text).digest('hex');
 /** Findings a person may accept. A failing or blocked check and an edited validator are never accepted: the gate could not
  * verify the work, and accepting them would turn that into Verified. Behavior without a test is exempted in chalko.config.json
  * (regressionTests.exempt), where the exemption is pinned and reviewed like the rest of the config. */
-export const ACCEPTABLE_KINDS = Object.freeze(['review', 'visual', 'security', 'ui']);
+// A rendered UI problem is a failing check like any other: what the project tolerates is set in ui.thresholds, which the install
+// pin covers, not accepted finding by finding.
+export const ACCEPTABLE_KINDS = Object.freeze(['review', 'visual', 'security']);
 export const isAcceptable = finding => ACCEPTABLE_KINDS.includes(finding.kind);
 
 /** A finding's key stays the same across rounds and runs for the same problem, so accepted findings and no-progress checks match. */
@@ -96,7 +98,22 @@ async function runChecks(manifest, { deadline, execute }) {
       timeoutMs: Math.min(remaining, CHECK_TIMEOUT_MS),
     });
     ran.push({ id: check.id, command: check.command, status: result.status, exitCode: result.exitCode ?? null });
-    if (result.status !== 'passed')
+    // Chalko's own checks exit 2 when they could not run at all, without Chrome or with nothing to render. That is for the person
+    // to fix, so it is Blocked rather than sent back to the agent.
+    if (result.status !== 'passed' && check.builtIn && result.exitCode === 2)
+      findings.push({
+        key: findingKey('check', check.id),
+        kind: 'blocked',
+        check: check.id,
+        severity: 'high',
+        title: subject + ' could not run',
+        detail:
+          String(result.output ?? '')
+            .trim()
+            .split('\n')
+            .at(-1) || 'exit code 2',
+      });
+    else if (result.status !== 'passed')
       findings.push({
         key: findingKey('check', check.id),
         kind: 'check',

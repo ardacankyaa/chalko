@@ -1,10 +1,11 @@
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseUiConfig } from '../src/checks/ui/config.mjs';
-import { builtInUiCheck, UI_CHECK_SCRIPT } from '../src/checks/ui/run.mjs';
+import { builtInUiCheck, runUiCheck, UI_CHECK_SCRIPT } from '../src/checks/ui/run.mjs';
 import { discoverUiTarget, resolveStaticFile } from '../src/checks/ui/target.mjs';
 import { discover } from '../src/project/discovery.mjs';
 import { validatorInventory } from '../src/project/validators.mjs';
@@ -136,4 +137,24 @@ test('the built-in check is left out, replaced or blocked as the config says', a
     discover(await project(t, { 'chalko.config.json': JSON.stringify({ ui: { sections: [] } }) })),
     /unknown key ui\.sections/,
   );
+});
+
+test('the UI check exits 2 when it cannot run at all, and 1 when the app fails', async t => {
+  const main = UI_CHECK_SCRIPT;
+  const status = root => spawnSync(process.execPath, [main, '--root', root], { encoding: 'utf8' });
+  const empty = status(await project(t));
+  assert.equal(empty.status, 2, empty.stdout);
+  assert.match(empty.stdout, /could not run: No UI to render/);
+  const site = await project(t, { 'index.html': page });
+  const noChrome = await runUiCheck(site, { config: null, launch: async () => Promise.reject(Error('no display')) });
+  assert.equal(noChrome.unavailable, true);
+  assert.match(noChrome.text, /Chrome could not start: no display/);
+  const broken = await project(t, { 'server.mjs': 'process.exit(3)' });
+  const config = parseUiConfig({ url: 'http://127.0.0.1:1/', start: ['node', 'server.mjs'], startTimeoutMs: 5000 });
+  const failed = await runUiCheck(broken, {
+    config,
+    launch: async () => assert.fail('no browser before the app is up'),
+  });
+  assert.equal(failed.passed, false);
+  assert.equal(failed.unavailable, undefined, failed.text);
 });

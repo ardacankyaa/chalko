@@ -140,7 +140,7 @@ test('journeys play in the app; a failed step, an app error or a blocked write f
     'index.html': html(
       '<label>Qty <input id="qty"></label><button id="add">Add</button><output id="out">0</output><button id="send">Send</button><button id="crash">Crash</button>' +
         '<script>add.onclick=()=>{out.textContent=String(Number(out.textContent)+Number(qty.value||1))};' +
-        'send.onclick=()=>fetch("https://api.example.test/orders",{method:"POST"}).catch(()=>{});crash.onclick=()=>{setTimeout(()=>{null.x})}</script>',
+        'send.onclick=()=>fetch("https://api.example.test/orders",{method:"POST"}).catch(()=>{});crash.onclick=()=>{setTimeout(()=>{null.x},50)}</script>',
     ),
   });
   const qty = { action: 'type', target: { role: 'textbox', name: 'Qty' }, value: '2' };

@@ -19,6 +19,10 @@ const STEP_BUDGET_MS = 10000;
 export const JOURNEY_WALL_MS = 30000;
 export const JOURNEYS_TOTAL_MS = 60000;
 const ACTION_TIMEOUT_MS = 1000;
+// An error the app throws this soon after an action, from a timer or a promise the action started, belongs to that action. The wait
+// runs on the page's own timer queue, so an app timer set earlier with a shorter delay always fires first, and its pageerror
+// event arrives before the wait ends.
+const AFTER_ACTION_MS = 100;
 const ROLES = ['button', 'textbox', 'combobox', 'checkbox', 'link'];
 export const PRESS_KEYS = Object.freeze([
   'Enter',
@@ -331,6 +335,14 @@ export async function playJourney(
           });
           if (!passed || failure) return;
           continue;
+        }
+        if (action !== 'reload') {
+          const waiting = now();
+          // A navigation the action caused ends the page's context; that is no error of the wait.
+          await inTime(() =>
+            page.evaluate(ms => new Promise(done => setTimeout(done, ms)), AFTER_ACTION_MS).catch(() => {}),
+          );
+          waitedMs += now() - waiting;
         }
         if (stepErrors.length) {
           steps.push({ ...record, passed: false, reason: stepErrors[0] });
