@@ -51,8 +51,8 @@ Validators are the files that decide whether work passes. An edit to one by the 
 could make failing work pass:
 
 - the files the checks run, also through npm scripts (`npm run test` → `scripts/check.mjs`);
-- criteria files: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `TASK.md`, `REQUIREMENTS.md`, `ACCEPTANCE.md`, design briefs and
-  `criteriaFiles`;
+- criteria files: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `TASK.md`, `REQUIREMENTS.md`, `ACCEPTANCE.md`,
+  `ACCEPTANCE-CRITERIA.md`, `DESIGN.md`, `BRIEF.md` and `SKILL.md` at any depth, and the files in `criteriaFiles`;
 - tool configuration: `tsconfig*.json`, ESLint, Prettier, Vitest, Jest, Playwright, pytest and Ruff configs;
 - dependency files of any ecosystem: manifests, lockfiles and package-manager configs. `.npmrc` is never read.
 

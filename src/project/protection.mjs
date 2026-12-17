@@ -1,6 +1,6 @@
 import { readFile, lstat, realpath } from 'node:fs/promises';
 import { resolve, relative, dirname, basename, isAbsolute, sep } from 'node:path';
-import { reviewCriteriaFiles } from './criteria.mjs';
+import { isCriteriaFile, reviewCriteriaFiles } from './criteria.mjs';
 import { scriptTokens as tokens, npmScriptReferences, npmWorkspaceArgs } from './script-policy.mjs';
 import { isDependencyFile } from './dependency-files.mjs';
 
@@ -12,7 +12,7 @@ const inside = (root, path) => {
 const portable = path => path.split(sep).join('/');
 const knownQuality = path =>
   /^checks\/added\/[a-zA-Z0-9_-]{1,80}\.journey\.json$/.test(path) ||
-  /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI|TASK|SKILL|ACCEPTANCE(?:-CRITERIA)?)\.md$/i.test(path) ||
+  isCriteriaFile(path) ||
   /(?:^|\/)(?:pyproject\.toml|\.?pytest\.ini|tox\.ini|setup\.cfg|\.?ruff\.toml|mypy\.ini|\.coveragerc|Cargo\.(?:toml|lock)|\.cargo\/config(?:\.toml)?|\.?clippy\.toml|rust-toolchain(?:\.toml)?|go\.(?:mod|sum)|turbo\.jsonc?|pnpm-workspace\.yaml|Makefile|justfile)$/.test(
     path,
   ) ||

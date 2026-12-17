@@ -1,5 +1,6 @@
 // Validators are the files that decide whether work passes: tests, check scripts, criteria, lint and build configuration,
 // dependency manifests. An edit to one by the agent being gated is reported, since it could make failing work pass.
+import { isCriteriaFile } from './criteria.mjs';
 import { checkTargetFiles, protectedValidationFiles } from './protection.mjs';
 import { isDependencyFile } from './dependency-files.mjs';
 import { TEST_FILE } from './regression.mjs';
@@ -19,9 +20,10 @@ export function validatorPaths(paths, manifest, items = [], checkTargets = []) {
     p =>
       !targets.has(p) &&
       (commands.has(p) ||
-        /(?:^|\/)(?:test|tests|__tests__|qa|spec)\/|\.(?:test|spec)\.|(?:^|\/)test_[^/]+\.py$|(?:^|\/)(?:AGENTS|CLAUDE|GEMINI|TASK|SKILL|ACCEPTANCE(?:-CRITERIA)?)\.md$|(?:package(?:-lock)?\.json|chalko\.config\.json|tsconfig[^/]*\.json)$|(?:eslint|prettier|vitest|jest|playwright|pytest|ruff)[^/]*$/i.test(
+        /(?:^|\/)(?:test|tests|__tests__|qa|spec)\/|\.(?:test|spec)\.|(?:^|\/)test_[^/]+\.py$|(?:package(?:-lock)?\.json|chalko\.config\.json|tsconfig[^/]*\.json)$|(?:eslint|prettier|vitest|jest|playwright|pytest|ruff)[^/]*$/i.test(
           p,
         ) ||
+        isCriteriaFile(p) ||
         isDependencyFile(p)),
   );
 }
