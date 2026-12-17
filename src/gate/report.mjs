@@ -7,7 +7,10 @@ const MAX_ITEM_CHARS = 2000;
 /** Shortens text without collapsing its line breaks, so a log excerpt keeps its shape. */
 const truncate = (text, max) => (text.length > max ? text.slice(0, max - 1) + '…' : text);
 
+const EARLIER = ' (already there before this session)';
+
 function itemText(finding) {
+  if (finding.preexisting) return itemText({ ...finding, preexisting: false }).replace(/\.$/, EARLIER + '.');
   switch (finding.kind) {
     case 'check':
       return [
@@ -62,6 +65,7 @@ const WHY = {
   coverage: 'not everything could be checked',
   'round-limit': 'the round limit was reached with problems still open',
   'no-progress': 'nothing changed since the last round',
+  preexisting: 'the problems left were already there before this session',
   blocked: 'the work could not be checked',
 };
 
@@ -97,7 +101,8 @@ export function reportMarkdown({ harness, verdict, result, round, maxRounds, at 
         '- ' +
           finding.title +
           (finding.detail ? ': ' + finding.detail : '') +
-          (finding.severity === 'low' ? ' (low)' : ''),
+          (finding.severity === 'low' ? ' (low)' : '') +
+          (finding.preexisting ? EARLIER : ''),
       );
     lines.push('');
   }

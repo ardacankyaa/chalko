@@ -203,33 +203,24 @@ test('a finding this session brought in is sent back; one that was already there
   const baseline = await captureBaseline(root);
   await writeFile(join(root, 'src/new.js'), 'export const t = "' + OTHER + '";\n');
   const result = await evaluate({ root, baseline, options: OPTIONS });
-  assert.deepEqual(
-    result.findings.map(finding => finding.title),
-    ['secret.token: an Anthropic API key in src/new.js:1'],
-  );
-  assert.match(
-    result.coverage.join('\n'),
-    /1 security finding\(s\) were already there and are not sent back: secret\.token: a GitHub token in src\/old\.js:1\./,
-  );
+  const marked = findings => findings.map(finding => finding.file + (finding.preexisting ? ' (older)' : ''));
+  assert.deepEqual(marked(result.findings), ['src/new.js', 'src/old.js (older)']);
   assert.equal(decide(result, { rounds: 0 }, GATE).decision, 'continue');
   // The next cycle starts from where this one ended, so the new finding is old there, even in a file the agent edits again.
   await writeFile(join(root, 'src/new.js'), 'export const t = "' + OTHER + '";\nexport const more = 1;\n');
   const next = await evaluate({ root, baseline: result.snapshot, options: OPTIONS });
-  assert.deepEqual(next.findings, []);
-  assert.match(next.coverage.join('\n'), /^2 security finding\(s\) were already there/);
+  assert.deepEqual(marked(next.findings), ['src/new.js (older)', 'src/old.js (older)']);
   // Without recorded keys, Git decides: a committed file is older than the session, a changed one is not.
   const fromCommit = await evaluate({
     root,
     baseline: { head: baseline.head, files: null, validators: [] },
     options: OPTIONS,
   });
-  assert.deepEqual(
-    fromCommit.findings.map(finding => finding.file),
-    ['src/new.js'],
-  );
-  // A person's accept removes it from the findings.
-  const accepted = await evaluate({ root, baseline, options: OPTIONS, accepted: new Set([result.findings[0].key]) });
-  assert.deepEqual([accepted.findings.length, accepted.acceptedCount], [0, 1]);
+  assert.deepEqual(marked(fromCommit.findings), ['src/new.js', 'src/old.js (older)']);
+  // A person's accept removes a finding, older or not.
+  const keys = new Set(result.findings.map(finding => finding.key));
+  const accepted = await evaluate({ root, baseline, options: OPTIONS, accepted: keys });
+  assert.deepEqual([accepted.findings.length, accepted.acceptedCount], [0, 2]);
 });
 
 test('security: false turns the check off, and anything but a boolean is refused', async t => {

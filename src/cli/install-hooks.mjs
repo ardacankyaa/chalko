@@ -18,6 +18,12 @@ Options:
   --max-rounds N        Times the agent is sent back before the person decides (default 3)
   --max-minutes N       Time budget per stop (default 10)
   --allow-untested      Do not require a test for changed behavior
+  --agent NAME          Review the changed source with claude or codex (your own signed-in CLI)
+  --model ID            The reviewer's model
+  --effort LEVEL        The reviewer's effort: low, medium, high, xhigh or max
+  --max-calls N         Reviewer calls per prompt (default 8)
+  --report-preexisting  Report problems measured before the session instead of sending the
+                        agent back once for them
   --dry-run             Show the changes without writing anything
   --uninstall           Remove Chalko's hooks and allow rules
   --json                Print the result as JSON

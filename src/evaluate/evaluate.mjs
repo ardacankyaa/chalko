@@ -9,6 +9,8 @@ import { runCommand } from '../platform/process.mjs';
 import { configFingerprint } from '../state/config-pin.mjs';
 import { scanSecurity } from '../checks/security/scan.mjs';
 import { findingKey } from './finding-key.mjs';
+import { blockingFindings } from '../gate/decide.mjs';
+import { reviewSource } from '../review/source.mjs';
 
 const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
 const LOG_TAIL_LINES = 20;
@@ -57,7 +59,8 @@ const securityKeys = async manifest =>
   manifest.security === false ? [] : (await scanSecurity(manifest)).findings.map(finding => finding.key);
 
 /**
- * Security findings, split into the ones this session brought in and the ones that were already there. A finding is old when the
+ * Security findings, split into the ones this session brought in and the ones that were already there. Both are findings, so a
+ * person can accept an older one; the gate decides how far each goes (decide.mjs). A finding is old when the
  * baseline recorded its key, or, for a baseline without keys, when it is in a file the session did not change. With no way to
  * tell, it counts as new.
  */
@@ -163,12 +166,43 @@ function configBlocked(detail, current) {
 }
 
 /**
- * @param {{ root: string, baseline: object | null, options: { trustChecks: boolean, requireTests: boolean, maxMinutes: number },
- *   accepted?: Set<string>, configPin?: string | null }} input configPin is the hash recorded by install-hooks (null when there
- *   is none); leave it out only when a person runs the command directly and the config on disk is what they mean to run.
- * @param {{ discoverProject?: Function, execute?: Function }} [deps]
+ * Source review, when a reviewer is configured. It waits while measured problems are being sent back, since the code will change
+ * anyway, and reuses the last answer while the project is unchanged. Calls count against --max-calls for the gate cycle.
+ * @returns {Promise<{ findings: object[], coverage: string[], state: object | null }>}
  */
-export async function evaluate({ root, baseline, options, accepted = new Set(), configPin }, deps = {}) {
+async function sourceReview({ root, manifest, changed, baseline, options, fingerprint, previous, waiting }, deps) {
+  const none = (coverage = []) => ({ findings: [], coverage, state: previous });
+  if (!options.reviewer) return none();
+  if (!changed.paths)
+    return none(['Source review needs to know what this session changed: use Git or the prompt hook.']);
+  const listed = new Set(manifest.files ?? []);
+  const paths = changed.paths.filter(path => listed.has(path));
+  if (!paths.length) return none();
+  if (blockingFindings(waiting.filter(finding => !finding.preexisting)).length)
+    return none(['Source review waits until the problems sent back this round are fixed.']);
+  if (previous?.fingerprint === fingerprint)
+    return { findings: previous.findings, coverage: previous.coverage, state: previous };
+  const calls = previous?.calls ?? 0;
+  if (calls >= options.maxCalls)
+    return none([
+      'The reviewer call budget of ' + options.maxCalls + ' for this prompt is used up; source review did not run.',
+    ]);
+  const result = await reviewSource(
+    { root, paths, criteria: manifest.criteriaFiles ?? [], base: baseline?.head ?? null, reviewer: options.reviewer },
+    { ask: deps.ask },
+  );
+  return { ...result, state: { calls: calls + 1, fingerprint, findings: result.findings, coverage: result.coverage } };
+}
+
+/**
+ * @param {{ root: string, baseline: object | null, options: { trustChecks: boolean, requireTests: boolean, maxMinutes: number,
+ *   reviewer?: object | null, maxCalls?: number }, accepted?: Set<string>, configPin?: string | null, review?: object | null }} input
+ *   configPin is the hash recorded by install-hooks (null when there is none); leave it out only when a person runs the command
+ *   directly and the config on disk is what they mean to run. review is the review state the gate cycle keeps (the result's
+ *   review): the calls made and the last answer.
+ * @param {{ discoverProject?: Function, execute?: Function, ask?: Function }} [deps]
+ */
+export async function evaluate({ root, baseline, options, accepted = new Set(), configPin, review = null }, deps = {}) {
   const deadline = Date.now() + options.maxMinutes * 60 * 1000;
   let current;
   try {
@@ -204,20 +238,7 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
     });
 
   const security = await securityFindings(manifest, baseline, changedSet);
-  findings.push(...security.found);
-  // Reported rather than sent back: the agent is steered by what it changed, and a person decides about the rest.
-  const earlier = security.earlier.filter(finding => !accepted.has(finding.key));
-  if (earlier.length)
-    coverage.push(
-      earlier.length +
-        ' security finding(s) were already there and are not sent back: ' +
-        earlier
-          .slice(0, 5)
-          .map(finding => finding.title)
-          .join('; ') +
-        (earlier.length > 5 ? '; and ' + (earlier.length - 5) + ' more' : '') +
-        '.',
-    );
+  findings.push(...security.found, ...security.earlier.map(finding => ({ ...finding, preexisting: true })));
   if (security.skipped.length)
     coverage.push(
       'The security check did not read ' +
@@ -227,9 +248,8 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
     );
 
   let checks = [];
-  // Source and visual review are not part of this build yet. A requested review that did not run must not read as Verified.
-  if (options.reviewer || options.visualReviewer)
-    coverage.push('Review was requested, but this build has no reviewer yet.');
+  // Visual review is not part of this build yet. A requested review that did not run must not read as Verified.
+  if (options.visualReviewer) coverage.push('Visual review was requested, but this build has no visual reviewer yet.');
   if (!manifest.checks.length) coverage.push('No project checks were found.');
   else if (!options.trustChecks)
     coverage.push('Project checks were not run: install the hook with --trust-checks to authorize them.');
@@ -253,10 +273,20 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
       });
   }
 
-  const open = findings.filter(finding => !(isAcceptable(finding) && accepted.has(finding.key)));
+  const fingerprint = sha256(JSON.stringify(Object.entries(hashes).sort()));
+  const unaccepted = list => list.filter(finding => !(isAcceptable(finding) && accepted.has(finding.key)));
+  const reviewed = await sourceReview(
+    { root, manifest, changed, baseline, options, fingerprint, previous: review, waiting: unaccepted(findings) },
+    deps,
+  );
+  findings.push(...reviewed.findings);
+  coverage.push(...reviewed.coverage);
+
+  const open = unaccepted(findings);
   return {
     revision: manifest.revision ?? null,
-    fingerprint: sha256(JSON.stringify(Object.entries(hashes).sort())),
+    fingerprint,
+    review: reviewed.state,
     changed: changed.paths,
     changeSource: changed.source,
     checks,

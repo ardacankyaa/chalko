@@ -159,9 +159,10 @@ export async function killTree(pid, { since = Date.now(), exitedAt = null, platf
 /**
  * Runs one command and resolves with its result; it never rejects.
  * @param {{ command: string[], cwd: string, timeoutMs?: number, maxOutputBytes?: number, input?: string,
- *   env?: Record<string, string>, signal?: AbortSignal }} request
+ *   maxInputBytes?: number, separateErrors?: boolean, env?: Record<string, string>, signal?: AbortSignal }} request
+ *   separateErrors keeps standard error out of output, for a program whose output is parsed line by line.
  * @returns {Promise<{ command: string[], startedAt: string, finishedAt: string, exitCode: number | null,
- *   status: 'passed' | 'failed' | 'blocked', output: string, reason: string | null }>}
+ *   status: 'passed' | 'failed' | 'blocked', output: string, errors?: string, reason: string | null }>}
  */
 export async function runCommand({
   command,
@@ -169,6 +170,8 @@ export async function runCommand({
   timeoutMs = 120000,
   maxOutputBytes = 1024 * 1024,
   input,
+  maxInputBytes = 65536,
+  separateErrors = false,
   env = checkEnvironment(),
   signal,
 }) {
@@ -186,8 +189,8 @@ export async function runCommand({
   let argv;
   try {
     if (!(timeoutMs >= 1) || !(maxOutputBytes >= 1)) throw Error('A command needs positive time and output limits');
-    if (input !== undefined && (typeof input !== 'string' || Buffer.byteLength(input) > 65536))
-      throw Error('Command input must be text of at most 64 KiB');
+    if (input !== undefined && (typeof input !== 'string' || Buffer.byteLength(input) > maxInputBytes))
+      throw Error('Command input must be text of at most ' + Math.floor(maxInputBytes / 1024) + ' KiB');
     argv = executableCommand(command, { env });
     argv[0] = await resolveProgram(argv[0], { cwd, env, searchPath: pathOf(env, process.platform) });
   } catch (error) {
@@ -211,6 +214,7 @@ export async function runCommand({
       return;
     }
     const chunks = [];
+    const errorChunks = [];
     let size = 0;
     let reason = null;
     let exitCode = null;
@@ -234,6 +238,7 @@ export async function runCommand({
           result(error ? 'blocked' : exitCode === 0 && !reason ? 'passed' : 'failed', {
             exitCode,
             output: Buffer.concat(chunks).toString('utf8'),
+            ...(separateErrors ? { errors: Buffer.concat(errorChunks).toString('utf8') } : {}),
             reason: error ? 'Could not start: ' + error.message : reason,
           }),
         ),
@@ -255,14 +260,14 @@ export async function runCommand({
     const timer = setTimeout(() => stop('Timed out after ' + Math.round(timeoutMs / 1000) + ' s'), timeoutMs);
     signal?.addEventListener('abort', onAbort, { once: true });
 
-    const collect = data => {
+    const collect = into => data => {
       if (stopping) return;
       size += data.length;
       if (size > maxOutputBytes) return stop('Output exceeded ' + maxOutputBytes + ' bytes');
-      chunks.push(data);
+      into.push(data);
     };
-    child.stdout.on('data', collect);
-    child.stderr.on('data', collect);
+    child.stdout.on('data', collect(chunks));
+    child.stderr.on('data', collect(separateErrors ? errorChunks : chunks));
     child.once('error', error => finish(error));
     child.once('exit', code => {
       exitCode = code;

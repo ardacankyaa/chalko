@@ -112,7 +112,14 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
   try {
     const accepted = new Set(((await state.read(ACCEPTED_RECORD))?.findings ?? []).map(finding => finding.key));
     result = await (deps.evaluate ?? evaluate)(
-      { root: target, baseline: cycle.baseline, options, accepted, configPin: await readConfigPin(state) },
+      {
+        root: target,
+        baseline: cycle.baseline,
+        options,
+        accepted,
+        configPin: await readConfigPin(state),
+        review: cycle.review ?? null,
+      },
       deps.evaluateDeps,
     );
   } finally {
@@ -142,7 +149,17 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
   await state.write(
     name,
     verdict.decision === 'continue'
-      ? { ...record, cycle: { ...cycle, rounds: round, lastFingerprint: result.fingerprint, lastStopAt: at } }
+      ? {
+          ...record,
+          cycle: {
+            ...cycle,
+            rounds: round,
+            lastFingerprint: result.fingerprint,
+            lastStopAt: at,
+            ...(result.review ? { review: result.review } : {}),
+            ...(verdict.preexistingRound ? { preexistingRound: true } : {}),
+          },
+        }
       : {
           ...record,
           cycle: null,

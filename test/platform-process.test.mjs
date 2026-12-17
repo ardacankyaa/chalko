@@ -137,6 +137,32 @@ test('a command passes input, reports its exit code, and a missing program is bl
   );
 });
 
+test('a parsed output can keep standard error apart, and a larger input can be allowed', async t => {
+  const root = await folder(t);
+  const script =
+    'process.stdin.on("data", () => {}).on("end", () => { for (let i = 0; i < 200; i++) { process.stdout.write("{\\"n\\":" + i + "}\\n"); process.stderr.write("noise ".repeat(50)); } })';
+  const big = 'x'.repeat(100 * 1024);
+  const merged = await runCommand({ command: ['node', '-e', script], cwd: root, input: big });
+  assert.equal(merged.status, 'blocked');
+  assert.match(merged.reason, /at most 64 KiB/);
+  const apart = await runCommand({
+    command: ['node', '-e', script],
+    cwd: root,
+    input: big,
+    maxInputBytes: 200 * 1024,
+    separateErrors: true,
+  });
+  assert.equal(apart.status, 'passed', apart.reason);
+  assert.deepEqual(
+    apart.output
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line).n),
+    [...Array(200).keys()],
+  );
+  assert.match(apart.errors, /^noise /);
+});
+
 test('checks get host paths and locale, not credentials or Node preload options', () => {
   const env = checkEnvironment(
     {

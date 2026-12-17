@@ -5,7 +5,13 @@ import { link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { ACCEPTED_RECORD, openProjectState, sessionRecordName, stateRoot } from '../src/state/store.mjs';
+import {
+  ACCEPTED_RECORD,
+  FINDINGS_RECORD,
+  openProjectState,
+  sessionRecordName,
+  stateRoot,
+} from '../src/state/store.mjs';
 import { pinConfig } from '../src/state/config-pin.mjs';
 import { evaluate } from '../src/evaluate/evaluate.mjs';
 import { formatDecision, GATE_MARKER, MAX_REASON, normalizeStopEvent } from '../src/gate/protocol.mjs';
@@ -517,4 +523,73 @@ test("a built-in check that exits 2 could not run and is Blocked; a project chec
   assert.equal(byCheck.test.kind, 'check');
   const verdict = decide(result, { rounds: 0 }, OPTIONS);
   assert.deepEqual([verdict.decision, verdict.status], ['allow', 'Blocked']);
+});
+
+test('a measured problem already there goes back once per cycle, stays open for accept, and only reports with --report-preexisting', async t => {
+  const older = {
+    key: 'security:old',
+    kind: 'security',
+    severity: 'critical',
+    preexisting: true,
+    title: 'secret.token: a GitHub token in a.js:1',
+  };
+  const opinion = { ...older, key: 'review:old', kind: 'review', title: 'The error message is vague' };
+  const once = decide({ findings: [older, opinion], coverage: [], fingerprint: 'f' }, { rounds: 0 }, OPTIONS);
+  assert.deepEqual([once.decision, once.preexistingRound], ['continue', true]);
+  assert.deepEqual(
+    once.items.map(item => item.key),
+    ['security:old'],
+  );
+  assert.match(
+    continuationReason(once.items, { round: 1, maxRounds: 3 }),
+    /a\.js:1 \(already there before this session\)\./,
+  );
+  const after = decide(
+    { findings: [older], coverage: [], fingerprint: 'g' },
+    { rounds: 1, preexistingRound: true },
+    OPTIONS,
+  );
+  assert.deepEqual([after.decision, after.status, after.why], ['allow', 'Needs review', 'preexisting']);
+  const reported = decide(
+    { findings: [older], coverage: [], fingerprint: 'f' },
+    { rounds: 0 },
+    { ...OPTIONS, reportPreexisting: true },
+  );
+  assert.deepEqual([reported.decision, reported.status], ['allow', 'Needs review']);
+  // With the agent's own problem in the same round, the older one rides along once.
+  const own = { ...finding('new'), kind: 'security' };
+  assert.deepEqual(
+    decide({ findings: [own, older], coverage: [], fingerprint: 'f' }, { rounds: 0 }, OPTIONS).items.length,
+    2,
+  );
+
+  const root = await project(t);
+  const deps = scripted({ findings: [older], fingerprint: 'f1' }, { findings: [older], fingerprint: 'f2' });
+  const first = await runStop({ harness: 'claude', input: stop(root), root: null, options: OPTIONS, deps });
+  const second = await runStop({ harness: 'claude', input: stop(root), root: null, options: OPTIONS, deps });
+  assert.deepEqual([first.kind, second.kind], ['continue', 'preexisting']);
+  assert.match(
+    second.output.systemMessage,
+    /Needs review — the problems left were already there before this session\. 1 problem\(s\) remain\./,
+  );
+  const state = await openProjectState(root);
+  assert.deepEqual((await state.read(FINDINGS_RECORD)).findings, [older]);
+});
+
+test('the review state goes from one stop to the next in the cycle, and a new prompt starts without it', async t => {
+  const root = await project(t);
+  const state = { calls: 1, fingerprint: 'f1', findings: [], coverage: [] };
+  const deps = scripted(
+    { findings: [finding('a')], fingerprint: 'f1', review: state },
+    { findings: [finding('a')], fingerprint: 'f2', review: { ...state, calls: 2 } },
+  );
+  await runStop({ harness: 'claude', input: stop(root), root: null, options: OPTIONS, deps });
+  await runStop({ harness: 'claude', input: stop(root), root: null, options: OPTIONS, deps });
+  assert.deepEqual(
+    deps.calls.map(call => call.review),
+    [null, state],
+  );
+  await runPrompt({ harness: 'claude', input: prompt(root), root: null, options: OPTIONS, deps });
+  await runStop({ harness: 'claude', input: stop(root), root: null, options: OPTIONS, deps });
+  assert.equal(deps.calls[2].review, null);
 });
