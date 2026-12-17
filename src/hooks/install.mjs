@@ -381,6 +381,39 @@ function commandsIn(value, found = []) {
   return found;
 }
 
+const PLAIN_CLI = /(?:"([^"]*chalko\.mjs)"|(\S*chalko\.mjs))\s+(gate|guard|permit)\s+--harness\s/;
+const ENCODED_CLI = /'((?:[^']|'')*\/chalko\.mjs)' '(gate|guard|permit)'/;
+
+/** The CLI file and subcommand a Chalko hook command runs, or null for another command. */
+export function chalkoInvocation(command) {
+  if (!isChalkoCommand(command)) return null;
+  const encoded = WINDOWS_ENCODED.exec(command)?.[1];
+  if (encoded) {
+    const match = ENCODED_CLI.exec(Buffer.from(encoded, 'base64').toString('utf16le'));
+    return match && { cli: match[1].replaceAll("''", "'"), action: match[2] };
+  }
+  const match = PLAIN_CLI.exec(command);
+  return match && { cli: match[1] ?? match[2], action: match[3] };
+}
+
+/** Every Chalko hook in the project's hook files, with the harness it belongs to. */
+export async function chalkoHooks(root) {
+  const found = [];
+  for (const [harness, file] of Object.entries(HOOK_FILES)) {
+    let data;
+    try {
+      data = JSON.parse(((await readText(await projectFile(root, file))) ?? '{}').replace(/^\uFEFF/, '') || '{}');
+    } catch {
+      continue;
+    }
+    for (const command of commandsIn(data)) {
+      const invocation = chalkoInvocation(command);
+      if (invocation) found.push({ harness, file, ...invocation });
+    }
+  }
+  return found;
+}
+
 /** The harnesses whose hook file in the project holds a Chalko hook. */
 export async function installedHarnesses(root) {
   const found = [];
@@ -429,6 +462,7 @@ export async function installHooks({ dryRun = false, ...input }) {
         config: await configFingerprint(root),
         pinnedAt: new Date().toISOString(),
         claudeAllow: plan.claudeAllow,
+        reviewers: [input.options?.reviewer?.agent, input.options?.visualReviewer?.agent].filter(Boolean),
       });
   }
   return {

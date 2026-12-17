@@ -62,18 +62,26 @@ function text(status, result, reportPath) {
   return lines.join('\n');
 }
 
-export async function run(argv, { print = console.log, cwd, env, deps = {} } = {}) {
-  const { values, root: given } = parseCommand(argv, options, { cwd });
-  const root = await realpath(given);
-  const gateOptions = { ...gateOptionsFrom(values), trustChecks: true };
-  const head = await baseCommit(root, values.base);
-  const accepted = values['ignore-accepted']
+/**
+ * One evaluation, with the report written to .chalko/check-report.md.
+ * @param {string} root the project folder, resolved
+ * @param {{ base?: string, ignoreAccepted?: boolean, trustChecks?: boolean, options: object }} request options are the gate
+ *   options; trustChecks is false only where the caller is not the person, so project checks do not run on their say
+ * @returns {Promise<{ status: string, result: object, report: string }>}
+ */
+export async function runCheck(
+  root,
+  { base, ignoreAccepted = false, trustChecks = true, options },
+  { env, deps = {} } = {},
+) {
+  const head = await baseCommit(root, base);
+  const accepted = ignoreAccepted
     ? new Set()
     : new Set(
         ((await (await openProjectState(root, { env })).read(ACCEPTED_RECORD))?.findings ?? []).map(item => item.key),
       );
   const result = await (deps.evaluate ?? evaluate)(
-    { root, baseline: { head, files: null, validators: [] }, options: gateOptions, accepted },
+    { root, baseline: { head, files: null, validators: [] }, options: { ...options, trustChecks }, accepted },
     deps.evaluateDeps,
   );
   const status = finalStatus(result);
@@ -85,7 +93,17 @@ export async function run(argv, { print = console.log, cwd, env, deps = {} } = {
       mode: 0o644,
     },
   );
+  return { status, result, report: '.chalko/check-report.md' };
+}
+
+export async function run(argv, { print = console.log, cwd, env, deps = {} } = {}) {
+  const { values, root: given } = parseCommand(argv, options, { cwd });
+  const { status, result, report } = await runCheck(
+    await realpath(given),
+    { base: values.base, ignoreAccepted: values['ignore-accepted'], options: gateOptionsFrom(values) },
+    { env, deps },
+  );
   if (values.json) print(JSON.stringify({ status, ...result, snapshot: undefined }, null, 2));
-  else print(text(status, result, '.chalko/check-report.md'));
+  else print(text(status, result, report));
   return EXIT[status];
 }

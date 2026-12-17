@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import * as accept from './accept.mjs';
 import * as check from './check.mjs';
+import * as doctor from './doctor.mjs';
+import * as init from './init.mjs';
 import * as installHooks from './install-hooks.mjs';
+import * as mcp from './mcp.mjs';
 import * as status from './status.mjs';
 import { gateMain } from '../gate/hook.mjs';
 import { GATE_COMMAND_OPTIONS } from '../gate/options.mjs';
@@ -20,7 +23,7 @@ Options: the gate options of install-hooks, plus --prompt-snapshot for the UserP
   run: (argv, io) => gateMain(argv, io),
 };
 
-const COMMANDS = { 'install-hooks': installHooks, check, status, accept, gate };
+const COMMANDS = { init, 'install-hooks': installHooks, check, status, doctor, accept, mcp, gate };
 
 export const version = () => JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
 
@@ -29,10 +32,13 @@ export const help = () => `Chalko ${version()}: a completion gate for coding age
 Usage: chalko <command> [folder] [options]
 
 Commands:
+  init            Show what the gate will run here and how to install it
   install-hooks   Add the Stop hook for Claude Code, Codex or Antigravity
   check           Run the checks once and print the result (exit 0, 2 or 3)
   status          Show the hooks, the config pin and the last gate result
+  doctor          Find what would stop the gate from working here, with fixes
   accept          Accept a review finding (interactive terminal only)
+  mcp             Serve the gate to an agent over MCP (stdio)
   gate            The Stop hook itself; agent harnesses run it
 
 Run chalko <command> --help for its options.`;
@@ -72,7 +78,7 @@ export async function main(argv, io = {}) {
     return 0;
   }
   try {
-    return await command.run(rest, { ...io, print });
+    return await command.run(rest, { ...io, print, version: version() });
   } catch (error) {
     printError('chalko ' + name + ': ' + String(error?.message ?? error));
     return 1;
