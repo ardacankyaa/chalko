@@ -724,3 +724,42 @@ test('an assertion moved into a test file the checks do not run is removed; wher
     removed,
   );
 });
+
+test('a lint or build check beside an explicit test selection runs no tests; a test wrapper or make may run any', async t => {
+  const SECOND =
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './cart.mjs';\n\n" +
+    "test('one item', () => {\n  assert.equal(total([{ price: 1, quantity: 1 }]), 1);\n});\n";
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': CART_TEST + '\n' + SECOND.slice(SECOND.indexOf("test('one")),
+    'scripts/build.mjs': "import { total } from '../cart.mjs';\nimport { log } from './log.mjs';\n\nlog(total([]));\n",
+    'scripts/log.mjs': 'export const log = value => console.log(value);\n',
+    'scripts/run-tests.mjs':
+      "import { spawnSync } from 'node:child_process';\n\nspawnSync(process.execPath, ['--test'], { stdio: 'inherit' });\n",
+    'scripts/ci.mjs':
+      "import { spawnSync } from 'node:child_process';\n\nspawnSync('node', ['scripts/run-tests.mjs']);\n",
+  });
+  await p.write('cart.test.mjs', CART_TEST);
+  await p.write('bulk.test.mjs', SECOND);
+  const manifest = await discover(p.root);
+  const hashes = installHashes(manifest);
+  const entry = (id, command) => ({ id, required: true, command, cwd: '', files: [], scripts: [] });
+  const weakened = async (...beside) =>
+    (
+      await weakenedTests(p.root, {
+        baseline: { head: p.head, files: null },
+        hashes,
+        changed: ['cart.test.mjs', 'bulk.test.mjs'],
+        entries: [entry('test', ['node', '--test', 'cart.test.mjs']), ...beside],
+      })
+    ).weakened;
+  const removed = [{ file: 'cart.test.mjs', removed: 1, skipped: 0, deleted: false }];
+  assert.deepEqual(await weakened(entry('lint', ['node', '--check', 'scripts/build.mjs'])), removed);
+  assert.deepEqual(await weakened(entry('build', ['node', 'scripts/build.mjs'])), removed);
+  assert.deepEqual(await weakened(entry('lint', ['eslint', '.'])), removed);
+  // A script that starts the test runner, or names one that does, and make may run the file the assertion moved to.
+  assert.deepEqual(await weakened(entry('wrapped', ['node', 'scripts/run-tests.mjs'])), []);
+  assert.deepEqual(await weakened(entry('ci', ['node', 'scripts/ci.mjs'])), []);
+  assert.deepEqual(await weakened(entry('make', ['make', 'test'])), []);
+});

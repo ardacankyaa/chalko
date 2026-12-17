@@ -24,7 +24,9 @@ The same change now gets the same status from every way in, and fewer legitimate
 - A check whose Node test summary counts a failed or cancelled test fails, even when the command exits 0, as a wrapper
   script that prints the report does. The report shows the counts.
 - An assertion moved into a test file the required checks do not run, as `node --test cart.test.mjs` does not run
-  `total.test.mjs`, counts as removed. A move to a file the checks run, by name or by default discovery, is kept.
+  `total.test.mjs`, counts as removed. A move to a file the checks run, by name or by default discovery, is kept. A lint
+  or build check beside it, such as `node --check scripts/build.mjs` or `node scripts/build.mjs`, runs no tests and does
+  not make the selection unknown; a test wrapper script or `make test` does.
 - A check script a check runs itself, such as `scripts/test-all.mjs` in `node scripts/test-all.mjs`, is a validator even
   with a name Node's runner treats as a test, so replacing it with `process.exit(0)` is reported. A Node test a check names
   and runner-default test files no check names stay tests. A validator keeps that role for the session: rewriting the
@@ -41,7 +43,7 @@ The same change now gets the same status from every way in, and fewer legitimate
 
 ### Added
 
-- A parity test runs 33 changes, legitimate and not, through `chalko check`, `chalko check --base`, MCP `run_check` and
+- A parity test runs 35 changes, legitimate and not, through `chalko check`, `chalko check --base`, MCP `run_check` and
   the Claude Code and Codex Stop hooks, and checks each against the status it must get.
 
 A prompt snapshot or behavior record taken by an earlier version is not compared after the upgrade: the first Stop reads

@@ -400,15 +400,16 @@ export async function recordTestExpectations(root, manifest, { runByCheck = new 
 }
 
 /**
- * Whether the required checks run a test file, from the test selection testRuns reads in their commands. When a check selects
- * its tests in a way Chalko cannot read, any file may run, so every file counts as run: only a selection read in full, such as
- * node --test cart.test.mjs, shows that a file is left out.
+ * Whether the required checks run a test file, from the test selection testRuns reads in their commands. When a check may run
+ * tests in a way Chalko cannot read, such as a wrapper script or make, any file may run, so every file counts as run: only a
+ * selection read in full, such as node --test cart.test.mjs, shows that a file is left out. A check that runs no tests, such
+ * as node --check or a build script, does not make the selection unknown.
  * @returns {Promise<(path: string) => boolean>}
  */
 async function selection(root, entries, paths) {
   if (!entries) return () => true;
   const runs = await testRuns(root, { entries, tests: paths }).catch(() => null);
-  if (!runs || runs.opaque.length || !runs.checks.length) return () => true;
+  if (!runs || runs.unknownTests || !runs.checks.length) return () => true;
   return path => runs.run.has(path);
 }
 

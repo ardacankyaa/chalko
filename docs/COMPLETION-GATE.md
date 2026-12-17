@@ -71,7 +71,9 @@ TypeScript and Python, `'a'` and `"a"` are the same literal. Commented-out asser
 existing assertion whose expected value changed: the gate cannot tell an update from a loosening, so a person decides. New
 test files and new tests are fine, and so is an assertion moved to another test file a required check runs. One moved
 into a test file the checks leave out, as `node --test cart.test.mjs` leaves out `total.test.mjs`, no longer runs and
-counts as removed. Where a check selects its tests in a way Chalko cannot read, any test file counts as run.
+counts as removed. Where a check may run tests in a way Chalko cannot read, such as a test wrapper script or `make test`,
+any test file counts as run. A check that runs no tests does not count: `node --check`, or a script that, with the local
+scripts it imports or names, names no test runner, package-manager test script or test file, such as a build script.
 
 A skip hides a test: `test.skip`, `it.todo`, `xit`, a `{ skip: true }` or `{ todo: true }` option of a test call, node:test's
 `t.skip()` and `t.todo()`, pytest and unittest skips, Go's `t.Skip()`, JUnit's `@Disabled` and Rust's `#[ignore]`. A new

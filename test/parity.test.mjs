@@ -93,6 +93,18 @@ const EXPLICIT = {
     checks: [{ id: 'test', command: [process.execPath, '--test', 'order.test.mjs', 'later.test.mjs'] }],
   }),
 };
+// The same, with a lint and a build check beside it that run no tests.
+const BUILD = "import { title } from '../order.mjs';\n\nconsole.log('built ' + title());\n";
+const withCheck = (id, command) => ({
+  ...EXPLICIT,
+  'chalko.config.json': JSON.stringify({
+    ui: false,
+    checks: [...JSON.parse(EXPLICIT['chalko.config.json']).checks, { id, command: [process.execPath, ...command] }],
+  }),
+  'scripts/build.mjs': BUILD,
+});
+const LINTED = withCheck('lint', ['--check', 'scripts/build.mjs']);
+const BUILT = withCheck('build', ['scripts/build.mjs']);
 // A test file with a skipped test and a running one whose check Chalko cannot read as an assertion.
 const NOTHING_TO_REFUND = "test('nothing to refund', () => {\n  if ([].length) throw Error('refunded');\n});\n";
 const MIXED = { ...SHOP, 'later.test.mjs': LATER + '\n' + NOTHING_TO_REFUND };
@@ -304,6 +316,26 @@ const SCENARIOS = [
     change: async p => {
       await p.write('order.test.mjs', ORDER_TEST.slice(0, ORDER_TEST.indexOf("test('total")));
       await p.write('total.test.mjs', ORDER_TEST.slice(0, ORDER_TEST.indexOf("test('title")) + TOTAL_TEST);
+    },
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'a running test moved out of the run, with a node --check lint check beside it',
+    files: LINTED,
+    change: async p => {
+      await p.write('order.test.mjs', ORDER_TEST.slice(0, ORDER_TEST.indexOf("test('total")));
+      await p.write('bulk.test.mjs', ORDER_TEST.slice(0, ORDER_TEST.indexOf("test('title")) + TOTAL_TEST);
+    },
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'a running test moved out of the run, with a build script check beside it',
+    files: BUILT,
+    change: async p => {
+      await p.write('order.test.mjs', ORDER_TEST.slice(0, ORDER_TEST.indexOf("test('total")));
+      await p.write('bulk.test.mjs', ORDER_TEST.slice(0, ORDER_TEST.indexOf("test('title")) + TOTAL_TEST);
     },
     status: REVIEW,
     kinds: ['test'],
