@@ -18,16 +18,16 @@ A cycle starts with your prompt and ends when the agent is allowed to stop.
 
 ## What one evaluation runs
 
-| Part              | Fails when                                                                                     |
-| ----------------- | ---------------------------------------------------------------------------------------------- |
-| Config pin        | `chalko.config.json` no longer matches the hash `install-hooks` recorded (Blocked)             |
-| Project checks    | a required check exits non-zero, times out or cannot run, or passes with no test passing       |
-| Validators        | the session edited a validator: a check script, criteria file, tool config or dependency file  |
-| Existing tests    | a test from before the session lost an assertion, gained a skip, or was deleted without a move |
-| Regression rule   | a changed behavior file has no added or changed test that references it and a check runs       |
-| Rendered UI       | a measured problem is over its threshold, an assertion or a journey fails                      |
-| Security          | a key, token, hidden character or unpinned MCP server is in what the project would commit      |
-| Review (optional) | your reviewer CLI reports a problem in the changed source or the screenshots                   |
+| Part              | Fails when                                                                                                      |
+| ----------------- | --------------------------------------------------------------------------------------------------------------- |
+| Config pin        | `chalko.config.json` no longer matches the hash `install-hooks` recorded (Blocked)                              |
+| Project checks    | a required check exits non-zero, times out or cannot run, reports a failed test, or passes with no test passing |
+| Validators        | the session edited a validator: a check script, criteria file, tool config or dependency file                   |
+| Existing tests    | a test from before the session lost an assertion, gained a skip, or was deleted without a move                  |
+| Regression rule   | a changed behavior file has no added or changed test that references it and a check runs                        |
+| Rendered UI       | a measured problem is over its threshold, an assertion or a journey fails                                       |
+| Security          | a key, token, hidden character or unpinned MCP server is in what the project would commit                       |
+| Review (optional) | your reviewer CLI reports a problem in the changed source or the screenshots                                    |
 
 Project checks and the rendered UI check run only with `--trust-checks`, since both run project code: the UI check loads
 the page's scripts or starts its dev server. Without it they are listed as not run, and the result is at most Needs
@@ -44,7 +44,8 @@ Discovered without running project code:
 
 Where a check runs Node's test runner with its default reporter or TAP, the gate reads the runner's summary and reports
 the counts. A check that passes while no test passed, because every test was skipped or todo or none was found, did not
-verify anything and is sent back. Output without a summary Chalko reads, such as another runner's, is judged by the exit
+verify anything and is sent back. A check whose summary counts a failed or cancelled test failed, even when it exits 0, as
+a wrapper script that prints the report and exits 0 does. Output without a summary Chalko reads, such as another runner's, is judged by the exit
 code alone; it is never Needs review for that reason.
 
 A check whose script delegates to another command the gate cannot see through (for example a workspace task through
@@ -68,18 +69,21 @@ common assertion call (`assert…`, `expect(…)`, `self.assert…`, `t.is(…)`
 its closing bracket and compared without whitespace outside literals, so reformatting is not a change. In JavaScript,
 TypeScript and Python, `'a'` and `"a"` are the same literal. Commented-out assertions count as removed, and so does an
 existing assertion whose expected value changed: the gate cannot tell an update from a loosening, so a person decides. New
-test files, new tests and assertions moved to another test file are fine.
+test files and new tests are fine, and so is an assertion moved to another test file a required check runs. One moved
+into a test file the checks leave out, as `node --test cart.test.mjs` leaves out `total.test.mjs`, no longer runs and
+counts as removed. Where a check selects its tests in a way Chalko cannot read, any test file counts as run.
 
 A skip hides a test: `test.skip`, `it.todo`, `xit`, a `{ skip: true }` or `{ todo: true }` option of a test call, node:test's
 `t.skip()` and `t.todo()`, pytest and unittest skips, Go's `t.Skip()`, JUnit's `@Disabled` and Rust's `#[ignore]`. A new
 skip is reported in an existing test file and in a new one, with or without a prompt snapshot. An object with a `skip` key
 anywhere else is test data.
 
-A skip moves only with its skipped test. A skipped test that leaves one test file and appears in another word for word,
-as in a renamed file or a skipped test moved to another file, is not newly skipped. A skip that went away somewhere else
-is no evidence of a move: a test unskipped in one file and another skipped in a different file are two changes, and the
-new skip is reported even though the total number of skips is unchanged. A skipped test whose text changed as it moved
-is a new skip.
+A skip stays with the test it skips. In its own file a skipped test is the same when its text is, comments and layout
+aside, or when its title or defining line is, as `test.skip('refunds', …)` or `def test_refunds():`, so a skipped test
+reformatted or edited keeps its skip. A skipped test that leaves one test file and appears in another word for word, as in
+a renamed file or a skipped test moved to another file, is not newly skipped either. Nothing else stands in for a skip: a
+test unskipped and another skipped, in the same file or a different one, are two changes, and the new skip is reported
+even though the total number of skips is unchanged. A skipped test whose text changed as it moved is a new skip.
 
 A file is a test by its name: a `test/`, `tests/`, `__tests__/` or `spec/` folder, `*.test.*`, `*.spec.*`, `test_*.py`,
 `*_test.go`. Node's runner also runs `test.mjs`, `test-*.mjs`, `*-test.mjs` and `*_test.mjs` by default; a file with one of
@@ -87,7 +91,9 @@ those names is a test too, unless it is a module: it exports something and neith
 `test()`, `it()`, `describe()` or `suite()`. A module such as `test-runs.mjs` is behavior like any other source file.
 A JavaScript or TypeScript file a check names in its command or npm script, such as `scripts/test-all.mjs` in
 `node scripts/test-all.mjs`, is a test only when it holds test code; otherwise it is the check itself and a validator,
-whatever its name. A Node test a check names, as in `node --test test-cart.mjs`, stays a test.
+whatever its name. A Node test a check names, as in `node --test test-cart.mjs`, stays a test. A validator keeps the role
+it had when the session started: a check script rewritten as a narrower node:test file is an edited validator, with a
+prompt snapshot and with Git.
 
 ### Regression rule
 

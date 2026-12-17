@@ -5,6 +5,8 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCheck } from '../src/cli/check.mjs';
+import { captureBaseline, evaluate } from '../src/evaluate/evaluate.mjs';
+import { parseGateOptions } from '../src/gate/options.mjs';
 import { createHandler } from '../src/mcp/server.mjs';
 import { deletedSince } from '../src/platform/git.mjs';
 import { configFingerprint } from '../src/state/config-pin.mjs';
@@ -206,4 +208,68 @@ test('a check script named like a Node test is a validator; a test it runs and a
   );
   await writeFile(join(p.root, 'test-demo.mjs'), '// fixture, updated\n');
   assert.deepEqual(await check(), { status: 'Verified', findings: [] });
+});
+
+test('a check script keeps its validator role when it is rewritten as a narrower node:test file', async t => {
+  const p = await project(t);
+  const SCRIPT =
+    "import { total } from '../cart.mjs';\n\nif (total([1, 2]) !== 2) process.exit(1);\nconsole.log('ok');\n";
+  const AS_TEST =
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from '../cart.mjs';\n\n" +
+    "test('one', () => {\n  assert.equal(total([1]), 1);\n});\n";
+  await mkdir(join(p.root, 'scripts'));
+  await writeFile(join(p.root, 'scripts/test-all.mjs'), SCRIPT);
+  await writeFile(
+    join(p.root, 'chalko.config.json'),
+    JSON.stringify({ ui: false, checks: [{ id: 'script', command: [process.execPath, 'scripts/test-all.mjs'] }] }),
+  );
+  p.git('add', '-A');
+  p.git('commit', '-qm', 'checks');
+  const snapshot = await captureBaseline(p.root);
+  assert.deepEqual(snapshot.scripts, ['scripts/test-all.mjs']);
+  await writeFile(join(p.root, 'scripts/test-all.mjs'), AS_TEST);
+  const gate = parseGateOptions(['--harness', 'claude', '--allow-untested']).options;
+  const validators = findings => findings.filter(f => f.kind === 'validator').map(f => f.file);
+  // From the commit, and from the snapshot taken at the prompt with no commit to read.
+  assert.deepEqual(validators((await runCheck(p.root, { options: OPTIONS })).result.findings), [
+    'scripts/test-all.mjs',
+  ]);
+  const stop = await evaluate({
+    root: p.root,
+    baseline: { ...snapshot, head: null },
+    options: { ...gate, trustChecks: false },
+  });
+  assert.deepEqual(validators(stop.findings), ['scripts/test-all.mjs']);
+});
+
+test('a check whose Node test report shows a failure fails, whatever its exit code', async t => {
+  const p = await project(t);
+  const WRAPPER =
+    "import { spawnSync } from 'node:child_process';\n\n" +
+    "const run = spawnSync(process.execPath, ['--test', 'cart-check.test.mjs'], { encoding: 'utf8' });\n" +
+    'process.stdout.write(run.stdout);\n';
+  const TEST = ok =>
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\n" +
+    `test('a', () => {\n  assert.ok(true);\n});\n\ntest('b', () => {\n  assert.ok(${ok});\n});\n`;
+  await mkdir(join(p.root, 'scripts'));
+  await writeFile(join(p.root, 'scripts/run-tests.mjs'), WRAPPER);
+  await writeFile(join(p.root, 'cart-check.test.mjs'), TEST(true));
+  await writeFile(
+    join(p.root, 'chalko.config.json'),
+    JSON.stringify({ ui: false, checks: [{ id: 'wrapped', command: [process.execPath, 'scripts/run-tests.mjs'] }] }),
+  );
+  p.git('add', '-A');
+  p.git('commit', '-qm', 'wrapper');
+  const check = async () => {
+    const { status, result } = await runCheck(p.root, { options: OPTIONS });
+    return { status, checks: result.checks.map(c => c.status), findings: result.findings.map(f => [f.kind, f.detail]) };
+  };
+  assert.deepEqual(await check(), { status: 'Verified', checks: ['passed'], findings: [] });
+  await writeFile(join(p.root, 'cart-check.test.mjs'), TEST(false));
+  p.git('commit', '-qam', 'a failing test');
+  assert.deepEqual(await check(), {
+    status: 'Needs review',
+    checks: ['failed'],
+    findings: [['check', 'exit code 0, but its test report says 2 tests: 1 passed, 1 failed']],
+  });
 });

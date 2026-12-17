@@ -473,7 +473,7 @@ test('a record in an earlier format is not compared; Git gives the earlier versi
     weakened: [],
     unread: [],
   });
-  assert.equal((await recordTestExpectations(p.root, now)).format, 3);
+  assert.equal((await recordTestExpectations(p.root, now)).format, 4);
   // A 2.0.2 record (format 2) kept quotes as written, so it is not compared either.
   const older = {
     ...baseline,
@@ -647,4 +647,80 @@ test('a skip moves only with its skipped test: one lifted elsewhere does not cov
     { file: 'test/refunds.test.mjs', removed: 0, skipped: 1, deleted: false },
   ];
   assert.deepEqual(await both(), { git: changed, stop: changed });
+});
+
+test('in its own file a skip keeps its test by name; another test skipped in its place is a new skip', async t => {
+  const MIXED =
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\n" +
+    "test.skip('refunds', () => {\n  assert.ok(refund());\n});\n\n" +
+    "test('nothing to refund', () => {\n  if ([].length) throw Error('refunded');\n});\n";
+  const p = await project(t, { 'package.json': '{"scripts":{"test":"node --test"}}', 'later.test.mjs': MIXED });
+  const baseline = await promptBaseline(p);
+  const both = async () => ({ git: (await sinceCommit(p)).weakened, stop: await sincePrompt(p, baseline) });
+
+  // Reformatted, or its body edited around the same assertion: the same skipped test.
+  await p.write('later.test.mjs', MIXED.replace("test.skip('refunds', () => {", 'test.skip(\n  "refunds",\n  () => {'));
+  assert.deepEqual(await both(), { git: [], stop: [] });
+  await p.write(
+    'later.test.mjs',
+    MIXED.replace('  assert.ok(refund());', '  const order = {};\n  assert.ok(refund());'),
+  );
+  assert.deepEqual(await both(), { git: [], stop: [] });
+
+  // The skipped test runs now and the other one is skipped: as many skips as before, and a new one.
+  await p.write(
+    'later.test.mjs',
+    MIXED.replace("test.skip('refunds'", "test('refunds'").replace("test('nothing", "test.skip('nothing"),
+  );
+  const swapped = [{ file: 'later.test.mjs', removed: 0, skipped: 1, deleted: false }];
+  assert.deepEqual(await both(), { git: swapped, stop: swapped });
+});
+
+test('a skip is named by the test it skips', () => {
+  const names = (text, path) => expectationsOf(text, path).names;
+  assert.deepEqual(names("test('a', t => {\n  t.skip();\n});\n", 'a.test.mjs'), ['"a"']);
+  assert.deepEqual(names("test('b', { skip: true }, () => {});\nxit('c', () => {});\n", 'a.test.mjs'), ['"b"', '"c"']);
+  assert.deepEqual(
+    names(
+      '@pytest.mark.skip\ndef test_refund():\n    assert refund()\n\ndef test_later():\n    pytest.skip("x")\n',
+      't.py',
+    ),
+    ['deftest_refund():', 'deftest_later():'],
+  );
+  assert.deepEqual(names('func TestRefund(t *testing.T) {\n\tt.Skip("later")\n}\n', 'a_test.go'), [
+    'funcTestRefund(t*testing.T){',
+  ]);
+});
+
+test('an assertion moved into a test file the checks do not run is removed; where the selection is unknown it is kept', async t => {
+  const SECOND =
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './cart.mjs';\n\n" +
+    "test('one item', () => {\n  assert.equal(total([{ price: 1, quantity: 1 }]), 1);\n});\n";
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': CART_TEST + '\n' + SECOND.slice(SECOND.indexOf("test('one")),
+  });
+  await p.write('cart.test.mjs', CART_TEST);
+  await p.write('one.test.mjs', SECOND);
+  const manifest = await discover(p.root);
+  const hashes = installHashes(manifest);
+  const changed = ['cart.test.mjs', 'one.test.mjs'];
+  const check = command => [{ id: 'test', required: true, command, cwd: '', files: [], scripts: [] }];
+  const weakened = async entries =>
+    (await weakenedTests(p.root, { baseline: { head: p.head, files: null }, hashes, changed, entries })).weakened;
+  const removed = [{ file: 'cart.test.mjs', removed: 1, skipped: 0, deleted: false }];
+  assert.deepEqual(await weakened(check(['node', '--test', 'cart.test.mjs'])), removed);
+  assert.deepEqual(await weakened(check(['node', '--test', 'cart.test.mjs', 'one.test.mjs'])), []);
+  assert.deepEqual(await weakened(check(['node', '--test'])), []);
+  // A selection Chalko cannot read may run the file, and an optional check runs nothing that decides.
+  assert.deepEqual(await weakened(check(['make', 'test'])), []);
+  assert.deepEqual(await weakened(null), []);
+  assert.deepEqual(
+    await weakened([
+      ...check(['node', '--test', 'cart.test.mjs']),
+      { ...check(['node', '--test'])[0], required: false },
+    ]),
+    removed,
+  );
 });

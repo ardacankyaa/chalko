@@ -49,7 +49,12 @@ Findings carry the file and line, never the secret. Turn the scan off with `"sec
   text does not show, such as `{ skip: someFlag }`, is found only where the runner's counts are read: Node's test runner
   today. Vitest, Jest, pytest and other runners are judged by their exit code.
 - A skipped test counts as moved when the same text, comments and layout aside, leaves one test file and appears in
-  another. Two identical skipped tests are told apart by count only.
+  another. In its own file a skipped test that keeps its title or defining line is the same test, whatever its body now
+  holds. Two identical skipped tests are told apart by count only.
+- Whether a test file runs is read from the checks' commands. Where a check selects its tests in a way Chalko cannot
+  read, such as a wrapper script or `make test`, an assertion moved to any test file counts as kept.
+- A failed test is read only from the summary of Node's test runner. Another runner behind a wrapper that exits 0 is
+  judged by that exit code.
 - A test reference is evidence that a test exercises a file, not proof that it tests the change.
 
 Report a way past any of this privately; see [SECURITY.md](https://github.com/ardacankyaa/chalko/blob/main/SECURITY.md).

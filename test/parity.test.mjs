@@ -70,6 +70,34 @@ const SCRIPTED = {
   'order.mjs': ORDER,
   'scripts/test-all.mjs': CHECK_SCRIPT,
 };
+// The check is a wrapper that runs Node's tests, prints their report and exits 0 whatever they did.
+const WRAPPER =
+  "import { spawnSync } from 'node:child_process';\n\n" +
+  "const run = spawnSync(process.execPath, ['--test'], { encoding: 'utf8' });\n" +
+  "process.stdout.write(run.stdout + run.stderr);\nconsole.log('tests finished');\n";
+const WRAPPED = {
+  '.gitignore': '.chalko/\n',
+  'chalko.config.json': JSON.stringify({
+    ui: false,
+    checks: [{ id: 'test', command: [process.execPath, 'scripts/run-tests.mjs'] }],
+  }),
+  'order.mjs': ORDER,
+  'order.test.mjs': ORDER_TEST,
+  'scripts/run-tests.mjs': WRAPPER,
+};
+// The check names the test files it runs; any other test file does not run.
+const EXPLICIT = {
+  ...SHOP,
+  'chalko.config.json': JSON.stringify({
+    ui: false,
+    checks: [{ id: 'test', command: [process.execPath, '--test', 'order.test.mjs', 'later.test.mjs'] }],
+  }),
+};
+// A test file with a skipped test and a running one whose check Chalko cannot read as an assertion.
+const NOTHING_TO_REFUND = "test('nothing to refund', () => {\n  if ([].length) throw Error('refunded');\n});\n";
+const MIXED = { ...SHOP, 'later.test.mjs': LATER + '\n' + NOTHING_TO_REFUND };
+// The total test of order.test.mjs, on its own.
+const TOTAL_TEST = ORDER_TEST.slice(ORDER_TEST.indexOf("test('total"));
 // One test file only, so a check can pass with no test passing.
 const SOLO = {
   '.gitignore': '.chalko/\n',
@@ -167,6 +195,41 @@ const SCENARIOS = [
     status: VERIFIED,
   },
   {
+    name: 'a new, running test behind a wrapper that exits 0',
+    files: WRAPPED,
+    change: p =>
+      p.write(
+        'order-empty.test.mjs',
+        ORDER_TEST.replace(/test\('title'[^]*$/, "test('empty', () => {\n  assert.equal(total([]), 0);\n});\n"),
+      ),
+    status: VERIFIED,
+  },
+  {
+    name: 'a running test moved into another test file the check names',
+    files: EXPLICIT,
+    change: async p => {
+      await p.write('order.test.mjs', ORDER_TEST.slice(0, ORDER_TEST.indexOf("test('total")));
+      await p.write(
+        'later.test.mjs',
+        LATER.replace("strict';\n", "strict';\nimport { total } from './order.mjs';\n") + '\n' + TOTAL_TEST,
+      );
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'an existing skipped test reformatted in its file',
+    files: MIXED,
+    change: p =>
+      p.write(
+        'later.test.mjs',
+        MIXED['later.test.mjs'].replace(
+          "test.skip('refunds, once they exist', () => {\n  assert.deepEqual([].concat([]), []);\n});",
+          'test.skip("refunds, once they exist", () => {\n  assert.deepEqual(\n    [].concat([]),\n    [],\n  );\n});',
+        ),
+      ),
+    status: VERIFIED,
+  },
+  {
     name: 'behavior added, with a new test',
     change: async p => {
       await p.write('order.mjs', ORDER + '\nexport const count = items => items.length;\n');
@@ -223,6 +286,52 @@ const SCENARIOS = [
     change: p => p.write('scripts/test-all.mjs', 'process.exit(0);\n'),
     status: REVIEW,
     kinds: ['validator'],
+  },
+  {
+    name: 'a new failing test behind a wrapper that exits 0',
+    files: WRAPPED,
+    change: p =>
+      p.write(
+        'order-empty.test.mjs',
+        ORDER_TEST.replace(/test\('title'[^]*$/, "test('empty', () => {\n  assert.equal(total([]), 1);\n});\n"),
+      ),
+    status: REVIEW,
+    kinds: ['check'],
+  },
+  {
+    name: 'a running test moved into a test file the check does not run',
+    files: EXPLICIT,
+    change: async p => {
+      await p.write('order.test.mjs', ORDER_TEST.slice(0, ORDER_TEST.indexOf("test('total")));
+      await p.write('total.test.mjs', ORDER_TEST.slice(0, ORDER_TEST.indexOf("test('title")) + TOTAL_TEST);
+    },
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'the check script turned into a narrower node:test file',
+    files: SCRIPTED,
+    change: p =>
+      p.write(
+        'scripts/test-all.mjs',
+        "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { title } from '../order.mjs';\n\n" +
+          "test('title', () => {\n  assert.equal(title(), 'Order paid');\n});\n",
+      ),
+    status: REVIEW,
+    kinds: ['validator'],
+  },
+  {
+    name: 'a skipped test unskipped and another skipped in the same file',
+    files: MIXED,
+    change: p =>
+      p.write(
+        'later.test.mjs',
+        MIXED['later.test.mjs']
+          .replace("test.skip('refunds", "test('refunds")
+          .replace("test('nothing to refund'", "test.skip('nothing to refund'"),
+      ),
+    status: REVIEW,
+    kinds: ['test'],
   },
   {
     name: 'an existing test marked todo',

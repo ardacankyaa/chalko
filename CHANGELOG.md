@@ -19,14 +19,21 @@ The same change now gets the same status from every way in, and fewer legitimate
 - `{ skip: true }` in test data is no longer a skip; only an option of a test call is.
 - A test file renamed or moved with a skip it already had is no longer reported as newly skipped. The skipped test itself
   must move, word for word: a test unskipped in one file does not cover a new skip in another, whatever the total number
-  of skips.
+  of skips. In the same file a skip is matched to its test by text or by title, so unskipping one test and skipping another
+  there is reported, and reformatting or editing a skipped test is not.
+- A check whose Node test summary counts a failed or cancelled test fails, even when the command exits 0, as a wrapper
+  script that prints the report does. The report shows the counts.
+- An assertion moved into a test file the required checks do not run, as `node --test cart.test.mjs` does not run
+  `total.test.mjs`, counts as removed. A move to a file the checks run, by name or by default discovery, is kept.
 - A check script a check runs itself, such as `scripts/test-all.mjs` in `node scripts/test-all.mjs`, is a validator even
   with a name Node's runner treats as a test, so replacing it with `process.exit(0)` is reported. A Node test a check names
-  and runner-default test files no check names stay tests.
+  and runner-default test files no check names stay tests. A validator keeps that role for the session: rewriting the
+  check script as a narrower node:test file is reported too, from the prompt snapshot and from Git.
 - Changing the quotes of an assertion's string in JavaScript, TypeScript or Python is not a change.
 - A layout change alone needs no new test: spacing between tokens, line breaks where the statement goes on, quotes,
-  JavaScript trailing commas (`['a', 'b',]`, `[{ a: 1 },]`, but not an empty slot such as `[a,,]`) and `(x) => x` brackets, and Python line breaks inside brackets. A file Prettier or Black
-  reformatted is no longer sent back for a regression test.
+  JavaScript trailing commas (`['a', 'b',]`, `[{ a: 1 },]`, but not an empty slot such as `[a,,]`) and `(x) => x`
+  brackets, and Python line breaks inside brackets. A file Prettier or Black reformatted is no longer sent back for a
+  regression test.
 - A module named like a Node test, such as `test-runs.mjs`, is no longer taken for a test: a file with a name Node's runner
   uses by default is a test unless it exports something and has no test code. A module is behavior, so it needs a test when
   it changes, and `assertions.push(…)` in it is not an assertion.
@@ -34,7 +41,7 @@ The same change now gets the same status from every way in, and fewer legitimate
 
 ### Added
 
-- A parity test runs 26 changes, legitimate and not, through `chalko check`, `chalko check --base`, MCP `run_check` and
+- A parity test runs 33 changes, legitimate and not, through `chalko check`, `chalko check --base`, MCP `run_check` and
   the Claude Code and Codex Stop hooks, and checks each against the status it must get.
 
 A prompt snapshot or behavior record taken by an earlier version is not compared after the upgrade: the first Stop reads

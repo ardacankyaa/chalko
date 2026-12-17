@@ -61,3 +61,24 @@ export async function testFiles(root, paths, { runByCheck = new Set() } = {}) {
   }
   return found;
 }
+
+/**
+ * The validators among paths that are named like tests but were not tests when the session started, such as a check script
+ * scripts/test-all.mjs. A validator keeps that role for the session: rewriting it as a narrower node:test file is an edited
+ * validator, not a test the agent added to. A snapshot lists them; without one their text at the session's commit decides.
+ * @param {string} root
+ * @param {string[]} paths validators that are tests now
+ * @param {{ snapshot?: string[] | null, head?: string | null, runByCheck?: Set<string> }} earlier
+ * @param {(cwd: string, args: string[]) => Promise<string>} run runs Git
+ * @returns {Promise<Set<string>>}
+ */
+export async function formerValidators(root, paths, { snapshot = null, head = null, runByCheck = new Set() }, run) {
+  if (Array.isArray(snapshot)) return new Set(paths.filter(path => snapshot.includes(path)));
+  const found = new Set();
+  if (!head) return found;
+  for (const path of paths) {
+    const text = await run(root, ['show', head + ':' + path]).catch(() => null);
+    if (text !== null && !isTestFile(path, text, { runByCheck: runByCheck.has(path) })) found.add(path);
+  }
+  return found;
+}

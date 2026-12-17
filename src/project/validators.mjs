@@ -28,13 +28,15 @@ export function validatorPaths(paths, manifest, items = [], checkTargets = []) {
   );
 }
 
-/** runByCheck holds the files a check names in its command or npm scripts (test-files.mjs). */
+/** entries are the configured checks (protection.mjs checkEntries); runByCheck the files they name in their commands and npm
+ * scripts (test-files.mjs). */
 export async function validatorInventory(manifest) {
   const entries = await checkEntries(manifest),
     checkTargets = await checkTargetFiles(manifest, entries),
     protectedFiles = await protectedValidationFiles(manifest),
     protectedInputs = new Set(manifest.checks?.flatMap(check => check.protectedInputs ?? []) ?? []);
   return {
+    entries,
     checkTargets,
     runByCheck: new Set(entries.flatMap(entry => entry.files)),
     protectedFiles,
