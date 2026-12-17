@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { askReviewer, readAnswer, reviewCommand } from '../src/review/agent.mjs';
 import { reviewSource, sourcePrompt } from '../src/review/source.mjs';
+import { renderedViews } from '../src/review/visual.mjs';
 import { evaluate } from '../src/evaluate/evaluate.mjs';
 import { decide } from '../src/gate/decide.mjs';
 import { parseGateOptions } from '../src/gate/options.mjs';
@@ -108,6 +109,11 @@ test('askReviewer sends the prompt as input, keeps standard error apart and expl
   assert.deepEqual(
     [seen[0].input, seen[0].separateErrors, seen[0].command.includes('review this')],
     ['review this', true, false],
+  );
+  assert.equal(
+    seen[0].env.CHALKO_GATE_ACTIVE,
+    '1',
+    'a reviewer called from outside the gate is still marked as inside it',
   );
   assert.match(
     (await askReviewer({ agent: 'claude' }, { root: '/p', prompt: 'x', run: run('') })).reason,
@@ -259,4 +265,52 @@ test('a reviewer’s opinion of older code is reported, never sent back, and a p
     { ask },
   );
   assert.deepEqual([accepted.findings.length, accepted.acceptedCount], [0, 1]);
+});
+
+test('neither reviewer reads a changed or criteria file through a link', async t => {
+  const root = await project(t, { 'src/cart.js': CART, 'docs/ok.md': 'Shown criteria.\n' });
+  const outside = await realpath(await mkdtemp(join(tmpdir(), 'chalko-review-outside-')));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(join(outside, 'id_ed25519'), 'PRIVATE KEY MATERIAL\n');
+  await symlink(outside, join(root, 'linked'), 'junction');
+  const { ask, calls } = answering({ answer: { findings: [], reviewedFiles: ['src/cart.js'], summary: '' } });
+  await reviewSource(
+    {
+      root,
+      paths: ['src/cart.js', 'linked/id_ed25519'],
+      criteria: ['linked/id_ed25519', 'docs/ok.md'],
+      base: null,
+      reviewer: { agent: 'claude' },
+    },
+    { ask },
+  );
+  assert.match(calls[0].prompt, /Shown criteria\./);
+  assert.doesNotMatch(calls[0].prompt, /PRIVATE KEY MATERIAL|linked/);
+  const visual = await renderedViews(root);
+  assert.equal(visual, null);
+  await mkdir(join(root, '.chalko'), { recursive: true });
+  await symlink(outside, join(root, '.chalko', 'ui'), 'junction');
+  await writeFile(join(outside, 'ui-check.json'), JSON.stringify({ views: [] }));
+  assert.equal(await renderedViews(root), null, 'the UI record is not read through a linked folder');
+});
+
+test('a changed file over the size limit is named as not reviewed, however large it is', async t => {
+  const root = await project(t, {
+    'src/cart.js': CART,
+    'src/big.js': 'x'.repeat(50000),
+    'src/huge.js': 'x'.repeat(200000),
+  });
+  const { ask, calls } = answering({ answer: { findings: [], reviewedFiles: ['src/cart.js'], summary: '' } });
+  const result = await reviewSource(
+    {
+      root,
+      paths: ['src/cart.js', 'src/big.js', 'src/huge.js'],
+      criteria: [],
+      base: null,
+      reviewer: { agent: 'claude' },
+    },
+    { ask },
+  );
+  assert.deepEqual(result.coverage, ['Source review did not read src/big.js, src/huge.js: over its size limit.']);
+  assert.doesNotMatch(calls[0].prompt, /xxxxxxxx/);
 });

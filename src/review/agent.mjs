@@ -2,6 +2,7 @@
 // either one. The reviewer gets no tools: what it may read is in the prompt, so it cannot read secrets, run commands or edit files,
 // and what it reviewed is exactly what was sent.
 import { readFile } from 'node:fs/promises';
+import { GATE_MARKER } from '../gate/protocol.mjs';
 import { runCommand } from '../platform/process.mjs';
 
 export const REVIEW_TIMEOUT_MS = 5 * 60 * 1000;
@@ -172,7 +173,8 @@ export async function askReviewer(
 ) {
   const command = reviewCommand(reviewer, { schema, images });
   const input = reviewer.agent === 'claude' && images.length ? await claudeImageInput(prompt, images) : prompt;
-  // The reviewer is the person's own signed-in CLI, so it gets their environment; the gate marker in it stops a nested gate.
+  // The reviewer is the person's own signed-in CLI, so it gets their environment. It is marked as inside the gate whoever calls it,
+  // so the reviewer's own Stop hook, if Chalko is installed for it, does not start a nested gate.
   const result = await run({
     command,
     cwd: root,
@@ -181,7 +183,7 @@ export async function askReviewer(
     separateErrors: true,
     maxOutputBytes: MAX_ANSWER_BYTES,
     timeoutMs,
-    env: { ...process.env },
+    env: { ...process.env, [GATE_MARKER]: '1' },
   });
   if (result.status === 'blocked')
     return { reason: 'the ' + reviewer.agent + ' CLI could not start: ' + result.reason };

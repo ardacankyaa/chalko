@@ -1,8 +1,7 @@
 // The static security check: four rules over the files the project would commit, and the MCP servers its agent configuration
 // starts. It runs no project code, so it needs no --trust-checks. Findings carry file and line, never the secret itself.
 import { createHash } from 'node:crypto';
-import { lstat, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readProjectFile } from '../../platform/files.mjs';
 import { git } from '../../platform/git.mjs';
 import { findingKey } from '../../evaluate/finding-key.mjs';
 import { hiddenCharacterIn, parseJsonc, PEM_HEADER, RULES, shown, tokensIn, unpinnedServers } from './rules.mjs';
@@ -46,19 +45,6 @@ async function committedSecretFiles(root, run) {
   } catch {
     return [];
   }
-}
-
-/** The file's bytes when it is a regular file of at most MAX_FILE_BYTES. No link is followed, in the file or a folder above it. */
-async function readRegular(root, path) {
-  const parts = path.split('/');
-  let info = null;
-  for (let depth = 1; depth <= parts.length; depth++) {
-    info = await lstat(join(root, ...parts.slice(0, depth))).catch(() => null);
-    if (!info || info.isSymbolicLink()) return { skip: null };
-  }
-  if (!info.isFile()) return { skip: null };
-  if (info.size > MAX_FILE_BYTES) return { skip: 'over ' + MAX_FILE_BYTES / 1024 + ' KiB' };
-  return { bytes: await readFile(join(root, path)).catch(() => null) };
 }
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -110,7 +96,7 @@ export async function scanSecurity(manifest, { run = git } = {}) {
   };
   if (committed.length > MAX_FILES) skipped.push(committed.length - MAX_FILES + ' files past the first ' + MAX_FILES);
   for (const path of committed.slice(0, MAX_FILES)) {
-    const { bytes, skip } = await readRegular(root, path);
+    const { bytes, skip } = await readProjectFile(root, path, { maxBytes: MAX_FILE_BYTES });
     if (!bytes) {
       if (skip) skipped.push(path + ' (' + skip + ')');
       continue;
@@ -139,7 +125,7 @@ export async function scanSecurity(manifest, { run = git } = {}) {
     if (MCP_FILES.includes(path) || MCP_NAME.test(path)) scanMcp(path, text);
   }
   for (const path of mcpOnly) {
-    const { bytes, skip } = await readRegular(root, path);
+    const { bytes, skip } = await readProjectFile(root, path, { maxBytes: MAX_FILE_BYTES });
     if (bytes) scanMcp(path, bytes.toString('utf8'));
     else if (skip) skipped.push(path + ' (' + skip + ')');
   }
