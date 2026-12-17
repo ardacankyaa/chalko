@@ -58,7 +58,7 @@
       </div>
       <section class="wrap block" id="example" aria-labelledby="example-title">
         <p class="eyebrow"><i></i> Why not just npm test?</p>
-        <h2 id="example-title">Because the agent can change what it checks.</h2>
+        <h2 id="example-title">Your AI agent passed every test. It changed the tests.</h2>
         <p>
           An agent changed <code>total()</code> and broke it: a cart of 5 items at 4 now totals 4 instead of 20. Then it
           edited the existing test until it passed.
@@ -153,10 +153,10 @@ Problems:
             ><button aria-label="Copy install-hooks command">Copy</button>
           </div>
           <p>
-            <code>--trust-checks</code> lets the gate run the project’s checks. Add <code>--dry-run</code> to see the
-            hook files first. Review with <code>--agent claude</code> or <code>--agent codex</code> sends the changed
-            files to your own CLI and its provider; read the <a href="../PRIVACY.md">privacy policy</a> before you
-            enable it.
+            <code>--trust-checks</code> lets the gate run the project’s checks and the rendered UI check, which runs the
+            page’s scripts. Add <code>--dry-run</code> to see the hook files first. Review with
+            <code>--agent claude</code> or <code>--agent codex</code> sends the changed files to your own CLI and its
+            provider; read the <a href="../PRIVACY.md">privacy policy</a> before you enable it.
           </p>
           <p>After a run, use <code>chalko status</code> or read <code>.chalko/gate-report.md</code>.</p>
           <p>

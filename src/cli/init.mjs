@@ -64,7 +64,8 @@ export async function initPlan(root, { deps = {} } = {}) {
     next:
       'chalko install-hooks --harness ' +
       (harnesses.length === 1 ? harnesses[0] : harnesses.length ? 'all' : 'claude|codex|antigravity') +
-      (project.length ? ' --trust-checks' : ''),
+      // The rendered UI check runs the page's scripts or the project's dev server, so it waits for --trust-checks like the rest.
+      (manifest.checks.length ? ' --trust-checks' : ''),
   };
 }
 

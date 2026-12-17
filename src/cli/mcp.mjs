@@ -14,7 +14,7 @@ directly. The tools are gate_status, findings and run_check; none accepts a find
 Without a folder it only describes itself and reads no project.
 
 Options:
-  --trust-checks      Let run_check run the project's checks (without it, only Chalko's own)
+  --trust-checks      Let run_check run the project's checks and the rendered UI check
   --allow-untested    Do not require a test for changed behavior
   --max-minutes N     Time budget for run_check (default 10)
   -h, --help          Show this help`;

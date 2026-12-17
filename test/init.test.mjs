@@ -4,7 +4,11 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../src/cli/init.mjs';
+import { help as installHelp } from '../src/cli/install-hooks.mjs';
+import { help as mcpHelp } from '../src/cli/mcp.mjs';
 import { discover } from '../src/project/discovery.mjs';
+import { evaluate } from '../src/evaluate/evaluate.mjs';
+import { parseGateOptions } from '../src/gate/options.mjs';
 
 async function project(t, files) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-init-')));
@@ -81,4 +85,31 @@ test('init --write never replaces a config, follows no link, and needs checks to
   const empty = await project(t, { 'README.md': 'Notes.\n' });
   await assert.rejects(run([empty, '--write'], { print: () => {} }), /no project checks were found/);
   assert.match((await printed(empty)).text, /^Next: chalko install-hooks --harness claude\|codex\|antigravity$/m);
+});
+
+test('a page with no other checks still gets --trust-checks, which is what lets the rendered UI check run', async t => {
+  const root = await project(t, { 'index.html': '<h1>Shop</h1>', '.claude/settings.json': '{}' });
+  const { text } = await printed(root);
+  assert.match(text, /^Project checks: none found/m);
+  assert.match(text, /^Rendered UI check: serves \., routes \/$/m);
+  assert.match(text, /^Next: chalko install-hooks --harness claude --trust-checks$/m);
+
+  // The command as suggested runs the UI check; without --trust-checks it would not run.
+  const gate = parseGateOptions(['--harness', 'claude', '--allow-untested']).options;
+  const ran = [];
+  const execute = async ({ command }) => (ran.push(command), { status: 'passed', exitCode: 0, output: '' });
+  const result = trustChecks => evaluate({ root, baseline: null, options: { ...gate, trustChecks } }, { execute });
+  assert.match((await result(false)).coverage.join('\n'), /Project checks were not run/);
+  assert.equal(ran.length, 0);
+  assert.deepEqual(
+    (await result(true)).checks.map(check => check.id),
+    ['chalko:ui'],
+  );
+  assert.equal(ran.length, 1);
+});
+
+test('the help for --trust-checks says it also gates the rendered UI check', () => {
+  for (const help of [installHelp, mcpHelp])
+    assert.match(help.replace(/\s+/g, ' '), /--trust-checks .*the rendered UI check/);
+  assert.doesNotMatch(mcpHelp, /only Chalko's own/);
 });

@@ -13,8 +13,9 @@ Also records chalko.config.json, so the gate refuses to run if it changes afterw
 
 Options:
   --harness NAME        claude, codex, antigravity or all (required)
-  --trust-checks        Let the gate run the project's checks; for Claude Code, also add exact
-                        allow rules for them. Codex rules are printed for you to add.
+  --trust-checks        Let the gate run the project's checks and the rendered UI check, which
+                        runs the page's scripts; for Claude Code, also add exact allow rules
+                        for the project's checks. Codex rules are printed for you to add.
   --max-rounds N        Times the agent is sent back before the person decides (default 3)
   --max-minutes N       Time budget per stop (default 10)
   --allow-untested      Do not require a test for changed behavior
@@ -78,7 +79,11 @@ export async function run(argv, { print = console.log, cwd, env, deps = {} } = {
         '',
         result.checks.length ? 'Trusted checks: ' + result.checks.join('; ') : 'No checks qualify for allow rules.',
       );
-    else lines.push('', 'Project checks will not run: add --trust-checks to let the gate run them.');
+    else
+      lines.push(
+        '',
+        'Project checks and the rendered UI check will not run: add --trust-checks to let the gate run them.',
+      );
     if (result.codexRules) lines.push('', 'Codex allow rules to review and add yourself:', result.codexRules);
     lines.push('', ...harnesses.map(harness => NOTES[harness]));
   }

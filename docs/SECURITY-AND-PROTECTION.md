@@ -18,7 +18,8 @@ stops.
 
 ## What the gate runs
 
-- Project checks run only with `--trust-checks`, as argv without a shell. npm scripts run with `--ignore-scripts`, so
+- Project checks, and the rendered UI check that runs the page's scripts or dev server, run only with `--trust-checks`.
+  Project checks run as argv without a shell. npm scripts run with `--ignore-scripts`, so
   lifecycle hooks do not run first.
 - Discovery reads files; it never runs project code.
 - The rendered UI check blocks requests that leave the app, except styles, scripts, fonts, images and media.

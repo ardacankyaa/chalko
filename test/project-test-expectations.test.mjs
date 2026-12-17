@@ -194,3 +194,101 @@ test('the gate sends a weakened test back and a person cannot accept it away', a
     [],
   );
 });
+
+const TWICE =
+  "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './cart.mjs';\n\n" +
+  "test('five items at 4', () => {\n  const output = total([{ price: 4, quantity: 5 }]);\n  assert.equal(output, 20);\n});\n\n" +
+  "test('one item at 20', () => {\n  const output = total([{ price: 20, quantity: 1 }]);\n  assert.equal(output, 20);\n});\n";
+
+test('an assertion two tests share is counted twice, so loosening or deleting one copy is reported', async t => {
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': TWICE,
+  });
+  assert.deepEqual(expectationsOf(TWICE).assertions, ['assert.equal(output,20)', 'assert.equal(output,20)']);
+  const gate = parseGateOptions(['--harness', 'claude', '--allow-untested']).options;
+  const snapshot = await captureBaseline(p.root);
+  const weakened = async () => ({
+    git: (await sinceCommit(p)).weakened,
+    stop: (await evaluate({ root: p.root, baseline: snapshot, options: { ...gate, trustChecks: false } })).findings
+      .filter(finding => finding.kind === 'test')
+      .map(finding => finding.title),
+  });
+  const reported = {
+    git: [{ file: 'cart.test.mjs', removed: 1, skipped: 0, deleted: false }],
+    stop: ['cart.test.mjs: an assertion from before this session was removed or changed'],
+  };
+
+  await p.write('cart.test.mjs', TWICE.replace('assert.equal(output, 20);', 'assert.equal(output, 4);'));
+  assert.deepEqual(await weakened(), reported, 'one copy loosened');
+
+  await p.write('cart.test.mjs', TWICE.replace(/test\('five items at 4'[^]*?\n\}\);\n\n/, ''));
+  assert.deepEqual(await weakened(), reported, 'the first test deleted');
+
+  // One copy moved to a new test file keeps the count.
+  await p.write('cart.test.mjs', TWICE.replace(/test\('five items at 4'[^]*?\n\}\);\n\n/, ''));
+  await p.write('test/five.test.mjs', TWICE.replace(/\n\ntest\('one item at 20'[^]*$/, '\n'));
+  assert.deepEqual(await weakened(), { git: [], stop: [] });
+  await rm(join(p.root, 'test'), { recursive: true });
+
+  // Both copies in one file, then the file deleted, leaves one in another file: one is still missing.
+  await p.write('other.test.mjs', "import assert from 'node:assert/strict';\nassert.equal(output, 20);\n");
+  await p.rm('cart.test.mjs');
+  assert.deepEqual((await sinceCommit(p)).weakened, [{ file: 'cart.test.mjs', removed: 1, skipped: 0, deleted: true }]);
+});
+
+test('comments are not assertions or skips: a note beside either changes nothing', () => {
+  // A trailing comment, line or block, is not part of the statement.
+  for (const note of [' // note', ' /* note */', ' // assert.equal(output, 4);'])
+    assert.deepEqual(expectationsOf('assert.equal(x, 20);' + note).assertions, ['assert.equal(x,20)'], note);
+  assert.deepEqual(expectationsOf('assert x == 20  # was 4', 'test_cart.py').assertions, ['assertx==20']);
+  assert.deepEqual(expectationsOf('assert_eq!(total, 20); // note', 'tests/cart.rs').assertions, [
+    'assert_eq!(total,20)',
+  ]);
+  // A comment marker in a string or a regular expression is not a comment.
+  assert.deepEqual(expectationsOf("assert.equal(url, 'http://shop.test/a'); // note").assertions, [
+    "assert.equal(url,'http://shop.test/a')",
+  ]);
+  assert.deepEqual(expectationsOf('assert.match(url, /^https?:\\/\\//); // note').assertions, [
+    'assert.match(url,/^https?:\\/\\//)',
+  ]);
+  // // is floor division in Python, and # is a comment there wherever it starts.
+  assert.notDeepEqual(
+    expectationsOf('assert total // 2 == 10', 'test_cart.py').assertions,
+    expectationsOf('assert total // 2 == 4', 'test_cart.py').assertions,
+  );
+  assert.deepEqual(expectationsOf('x = 1 # assert x == 2', 'test_cart.py').assertions, []);
+
+  // Skip markers in comments are not skips; Rust's #[ignore] and a skip reason in a string still are.
+  for (const comment of [
+    '// use test.skip only when needed',
+    '/* it.only while debugging */',
+    '  // xit(...) skips a test',
+    '# @pytest.mark.skip is for flaky tests',
+  ])
+    assert.equal(expectationsOf(comment + '\n').skips, 0, comment);
+  assert.equal(expectationsOf('# @pytest.mark.skip\n', 'test_cart.py').skips, 0);
+  assert.equal(expectationsOf('#[test]\n#[ignore]\nfn slow() {}\n', 'tests/cart.rs').skips, 1);
+  assert.equal(expectationsOf("test('a', { skip: 'needs a network' }, f); // why\n").skips, 1);
+  assert.equal(expectationsOf('// test.skip below\ntest.skip("a", f);\n').skips, 1);
+  // Nor is one in a string, such as a test that is about skips.
+  assert.equal(expectationsOf("test('test.skip is counted', () => check(`it.only(f)`, 'xit(f)'));\n").skips, 0);
+  assert.equal(expectationsOf('def test_skip():\n    assert note("@pytest.mark.skip")\n', 'test_cart.py').skips, 0);
+});
+
+test('adding a comment to a test from before the session is not a weakened test', async t => {
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': CART_TEST,
+  });
+  await p.write(
+    'cart.test.mjs',
+    CART_TEST.replace(
+      "test('total",
+      "// use test.skip only when needed\n/* it.only is for local runs */\ntest('total",
+    ).replace(', 20);', ', 20); // 5 × 4'),
+  );
+  assert.deepEqual(await sinceCommit(p), { weakened: [], unread: [] });
+});
