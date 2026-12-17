@@ -18,6 +18,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         node-version: [22.x, 24.x]
+        exclude:
+          # Requesting two macOS runners in parallel frequently hits GitHub's queue timeout.
+          - os: macos-latest
+            node-version: 22.x
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v7
