@@ -1,15 +1,15 @@
-/** Loads Playwright's chromium for the runtime UI check and the panel's browser inspector. Playwright is an optional dependency:
+/** Loads Playwright's chromium for the rendered UI check. Playwright is an optional dependency:
  * when it cannot be resolved the caller gets one coded, actionable error instead of a bare MODULE_NOT_FOUND. */
 import { createRequire } from 'node:module';
 export const PLAYWRIGHT_MISSING = 'CHALKO_PLAYWRIGHT_MISSING';
 const missing = (specifier, detail, cause) =>
   Object.assign(
     Error(
-      'Playwright is not installed for CHALKO (' +
+      'Playwright is not installed for Chalko (' +
         detail +
         ' for ' +
         JSON.stringify(specifier) +
-        '). Install the optional dependency with `npm install playwright` where CHALKO is installed, or set CHALKO_PLAYWRIGHT_PATH to an installed playwright package. Rendered UI checks and visual review are unavailable until then.',
+        '). Install the optional dependency with `npm install playwright` where Chalko is installed, or set CHALKO_PLAYWRIGHT_PATH to an installed playwright package. Rendered UI checks and visual review are unavailable until then.',
       cause ? { cause } : {},
     ),
     { code: PLAYWRIGHT_MISSING, specifier },
