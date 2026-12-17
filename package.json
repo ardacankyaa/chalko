@@ -45,10 +45,10 @@
     "bin/",
     "src/",
     "chalko.schema.json",
+    "docs/CONFIGURATION.md",
     "docs/COMPLETION-GATE.md",
     "docs/INTEGRATION.md",
     "docs/SECURITY-AND-PROTECTION.md",
-    "docs/CHALKO.md",
     "PRIVACY.md",
     "NOTICE"
   ],

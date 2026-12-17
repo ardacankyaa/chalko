@@ -27,8 +27,8 @@ Examples of issues we want to hear about:
 - a way for an agent, a project file or a hook event to make the gate report **Verified** without the evidence it claims;
 - running commands that `--trust-checks` did not allow, or escaping the project folder;
 - editing protected validation files, checks or hook configuration without the gate noticing;
-- leaking credentials, prompts or private files into reports, logs or the panel;
-- secrets or prompt-injection patterns the offline security scan should detect and does not.
+- leaking credentials, prompts or private files into reports or logs;
+- secrets or prompt-injection patterns the security check should detect and does not.
 
 How Chalko protects checks, hooks and evidence is described in [docs/SECURITY-AND-PROTECTION.md](docs/SECURITY-AND-PROTECTION.md).
 
