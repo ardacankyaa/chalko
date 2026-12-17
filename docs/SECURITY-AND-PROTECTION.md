@@ -11,6 +11,11 @@ stops.
   validators; an edit to one is reported and is never Verified while it stays.
 - **The tests.** A test that existed before the session cannot lose an assertion, gain a skip or disappear without it
   being reported.
+- **Open findings.** A cycle that ends short of Verified holds the files it changed, so the next prompt does not make them
+  the new starting point. Only a person at a terminal releases them, with `chalko accept --release`.
+- **Commits.** An agent's commits do not hide its work from MCP `run_check`: it counts from the commit the server started
+  at and refuses a later `base`. `chalko check` without `--base` warns when the tree is clean and `HEAD` is ahead of
+  its upstream.
 - **The gate's state.** Rounds, snapshots, the pin and accepted findings live in `~/.chalko/projects/` (or
   `CHALKO_STATE_DIR`), outside the project. The project's `.chalko/` holds only reports.
 - **Acceptance.** Only a person at an interactive terminal can accept a finding. There is no MCP tool for it, and checks,
@@ -37,7 +42,9 @@ Four rules over the files the project would commit, without running project code
 | `agent.hidden-text`  | characters that make text read differently from what a program does with it   |
 | `agent.mcp-unpinned` | MCP servers in agent configuration started from an unpinned package or a pipe |
 
-Findings carry the file and line, never the secret. Turn the scan off with `"security": false`.
+Findings carry the file and line, never the secret. Turn the scan off with `"security": false`. Every file the session
+changed is scanned, with credential files and MCP settings; past 5,000 files in all, the unchanged ones beyond are not
+read again. When what changed is not known, the files left unread are reported.
 
 ## Limits
 
@@ -45,7 +52,12 @@ Findings carry the file and line, never the secret. Turn the scan off with `"sec
   and its own state, not the machine.
 - A check you trusted runs project code the agent can edit, such as a new test file. Run the harness in a sandbox if you
   need that contained.
-- Assertion tracking is textual. It covers common assertion styles, not every framework. A skip written as a value the
+- Assertion tracking is textual: it compares the assertion statements, and the literal constants of their file they read,
+  with their earlier version. What runs around them is not compared. A test made to `return` before its assertions, an
+  assertion under `if (false)`, a `try`/`catch` that swallows the failure, a constant built from other names
+  (`const EXPECTED = BASE * 2`), a setup function, and a fixture file the test reads can all change unseen. A check that
+  runs the tests still shows a test that fails; a loosened one passes.
+- Assertion tracking covers common assertion styles, not every framework. A skip written as a value the
   text does not show, such as `{ skip: someFlag }`, is found only where the runner's counts are read: Node's test runner
   today. Vitest, Jest, pytest and other runners are judged by their exit code.
 - A skipped test counts as moved when the same text, comments and layout aside, leaves one test file and appears in
@@ -58,5 +70,9 @@ Findings carry the file and line, never the secret. Turn the scan off with `"sec
 - A failed test is read only from the summary of Node's test runner. Another runner behind a wrapper that exits 0 is
   judged by that exit code.
 - A test reference is evidence that a test exercises a file, not proof that it tests the change.
+- A hold lasts for the session. A new session starts from the project as it is, and so does the next cycle after
+  `chalko accept --release`.
+- In a repository of more than 5,000 files, a security finding already there in an unchanged file past the first 5,000 is
+  not found. When the session changes that file, the finding counts as new.
 
 Report a way past any of this privately; see [SECURITY.md](https://github.com/ardacankyaa/chalko/blob/main/SECURITY.md).

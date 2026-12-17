@@ -273,3 +273,60 @@ test('a check whose Node test report shows a failure fails, whatever its exit co
     findings: [['check', 'exit code 0, but its test report says 2 tests: 1 passed, 1 failed']],
   });
 });
+
+// More than the 1 MiB a check's output is kept to: 15,000 lines of 100 bytes.
+const LOUD = "for (let i = 0; i < 15000; i++) process.stdout.write('x'.repeat(99) + '\\n');\n";
+
+test('a passing test that prints 1.5 MB is Verified, and its summary is still read', async t => {
+  const p = await project(t);
+  await writeFile(
+    join(p.root, 'cart.test.mjs'),
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\n" +
+      "test('loud', () => {\n  " +
+      LOUD.trim() +
+      '\n  assert.ok(true);\n});\n',
+  );
+  await writeFile(
+    join(p.root, 'chalko.config.json'),
+    JSON.stringify({ ui: false, checks: [{ id: 'test', command: [process.execPath, '--test', 'cart.test.mjs'] }] }),
+  );
+  p.git('add', '-A');
+  p.git('commit', '-qm', 'a loud test');
+  const { status, result } = await runCheck(p.root, { options: OPTIONS });
+  assert.deepEqual(
+    { status, checks: result.checks.map(check => [check.status, check.tests?.passed]), findings: result.findings },
+    { status: 'Verified', checks: [['passed', 1]], findings: [] },
+  );
+});
+
+test('a test failure reported in the middle of a long log still fails the check', async t => {
+  const p = await project(t);
+  // The wrapper prints 600 KB, the runner's report of a failure, then 1.5 MB more, and exits 0.
+  const WRAPPER =
+    "import { spawnSync } from 'node:child_process';\n\n" +
+    "const line = 'x'.repeat(99) + '\\n';\n" +
+    'for (let i = 0; i < 6000; i++) process.stdout.write(line);\n' +
+    "const run = spawnSync(process.execPath, ['--test', 'cart-check.test.mjs'], { encoding: 'utf8' });\n" +
+    'process.stdout.write(run.stdout);\n' +
+    LOUD;
+  await mkdir(join(p.root, 'scripts'));
+  await writeFile(join(p.root, 'scripts/run-tests.mjs'), WRAPPER);
+  await writeFile(
+    join(p.root, 'cart-check.test.mjs'),
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\ntest('b', () => {\n  assert.ok(false);\n});\n",
+  );
+  await writeFile(
+    join(p.root, 'chalko.config.json'),
+    JSON.stringify({ ui: false, checks: [{ id: 'wrapped', command: [process.execPath, 'scripts/run-tests.mjs'] }] }),
+  );
+  p.git('add', '-A');
+  p.git('commit', '-qm', 'a loud wrapper');
+  const { status, result } = await runCheck(p.root, { options: OPTIONS });
+  assert.deepEqual(
+    { status, findings: result.findings.map(finding => [finding.kind, finding.detail]) },
+    {
+      status: 'Needs review',
+      findings: [['check', 'exit code 0, but its test report says 1 test: 0 passed, 1 failed']],
+    },
+  );
+});

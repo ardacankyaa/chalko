@@ -2,23 +2,35 @@
 // deliberately no MCP tool or hook for this: an agent must not be able to accept its own findings.
 import { realpath } from 'node:fs/promises';
 import { isAcceptable } from '../evaluate/evaluate.mjs';
+import { RELEASED_RECORD } from '../gate/hold.mjs';
 import { ACCEPTED_RECORD, FINDINGS_RECORD, openProjectState } from '../state/store.mjs';
 import { parseCommand } from './args.mjs';
 
-export const help = `Usage: chalko accept [folder] [--id KEY --reason TEXT | --clear]
+export const help = `Usage: chalko accept [folder] [--id KEY --reason TEXT | --clear | --release]
 
 Without options, lists the open findings from the last gate run and the accepted ones.
 Accepting needs an interactive terminal. Only review, visual and security findings can be
 accepted; a failing check, an edited validator or a weakened test cannot. Rendered UI limits
 are set in ui.thresholds in chalko.config.json instead.
 
+A gate cycle that ends short of Verified holds the files of its findings: the next prompt in the
+same session still compares them with how they were before, so the findings stay open until they
+are fixed. --release is for a person who reviewed those changes, or committed them, and wants the
+next cycle to start from the project as it is.
+
 Options:
   --id KEY        Accept the open finding with this key
   --reason TEXT   Why it is acceptable (required with --id)
   --clear         Remove every accepted finding
+  --release       Let the next gate cycle start from the project as it is now
   -h, --help      Show this help`;
 
-export const options = { id: { type: 'string' }, reason: { type: 'string' }, clear: { type: 'boolean' } };
+export const options = {
+  id: { type: 'string' },
+  reason: { type: 'string' },
+  clear: { type: 'boolean' },
+  release: { type: 'boolean' },
+};
 
 function list(open, accepted) {
   const lines = [];
@@ -45,15 +57,21 @@ export async function run(
   const state = await openProjectState(root, { env });
   const open = (await state.read(FINDINGS_RECORD))?.findings ?? [];
   const accepted = (await state.read(ACCEPTED_RECORD))?.findings ?? [];
-  if (!values.id && !values.clear) {
+  if (!values.id && !values.clear && !values.release) {
     if (values.reason) throw Error('--reason needs --id');
     print(list(open, accepted));
     return 0;
   }
-  if (values.id && values.clear) throw Error('Use --id or --clear, not both');
+  if ([values.id, values.clear, values.release].filter(Boolean).length > 1)
+    throw Error('Use one of --id, --clear and --release');
   // An agent's shell tool has no terminal. This does not stop a determined process that fakes one; it keeps accepting a
   // deliberate act of the person at the keyboard.
   if (!stdin.isTTY || !stdout.isTTY) throw Error('Accepting findings needs an interactive terminal');
+  if (values.release) {
+    await state.write(RELEASED_RECORD, { schema: 1, at: new Date().toISOString() });
+    print('Released the held files: the next gate cycle starts from the project as it is now.');
+    return 0;
+  }
   if (values.clear) {
     await state.write(ACCEPTED_RECORD, { schema: 1, findings: [] });
     print('Cleared ' + accepted.length + ' accepted finding(s).');

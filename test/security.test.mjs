@@ -224,6 +224,38 @@ test('a finding this session brought in is sent back; one that was already there
   assert.deepEqual([accepted.findings.length, accepted.acceptedCount], [0, 2]);
 });
 
+test('past 5,000 files, the files a session changed are scanned and the unchanged rest leaves Verified alone', async t => {
+  const files = {
+    '.gitignore': '.chalko/\n',
+    'README.md': '# Shop\n',
+    'chalko.config.json': JSON.stringify({ ui: false, checks: [{ id: 'ok', command: [process.execPath, '-e', '0'] }] }),
+  };
+  for (let i = 0; i < 5100; i++) files['data/row-' + String(i).padStart(4, '0') + '.txt'] = 'row ' + i + '\n';
+  const root = await project(t, files, { git: true });
+  commit(root);
+  const snapshot = await captureBaseline(root);
+  const fromCommit = { head: snapshot.head, files: null, validators: [] };
+  const outcome = async baseline => {
+    const result = await evaluate({ root, baseline, options: OPTIONS });
+    return { status: decide(result, { rounds: 0 }, GATE).status, coverage: result.coverage, findings: rules(result) };
+  };
+  await writeFile(join(root, 'README.md'), '# Shop\n\nOpen on Sundays.\n');
+  for (const baseline of [snapshot, fromCommit])
+    assert.deepEqual(await outcome(baseline), { status: 'Verified', coverage: [], findings: [] });
+  // Sorted after every data file, so past the first 5,000: a changed file is read wherever it is.
+  await mkdir(join(root, 'zz'));
+  await writeFile(join(root, 'zz/new.js'), 'export const t = "' + TOKEN + '";\n');
+  for (const baseline of [snapshot, fromCommit])
+    assert.deepEqual(await outcome(baseline), {
+      status: 'Needs review',
+      coverage: [],
+      findings: ['secret.token zz/new.js'],
+    });
+  // Without knowing what changed, every file could be the session's, so the files left unread are a gap.
+  const unknown = await scanSecurity(await discover(root));
+  assert.deepEqual([unknown.findings.length, unknown.skipped], [0, ['104 files past the first 5000']]);
+});
+
 test('security: false turns the check off, and anything but a boolean is refused', async t => {
   const root = await project(t, {
     'src/a.js': 'export const t = "' + TOKEN + '";\n',

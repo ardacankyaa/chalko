@@ -10,6 +10,10 @@ const NODE_SUMMARY = new RegExp(
   'gm',
 );
 const COLORS = /\x1b\[[0-9;]*m/g;
+/** A line of the summary, so a check's output past its size limit keeps the summaries from the part it leaves out. */
+export const SUMMARY_LINE = new RegExp(
+  '^(?:\\x1b\\[[0-9;]*m)*' + PREFIX + '(?:' + [...FIELDS, 'duration_ms'].join('|') + ') \\d',
+);
 
 /**
  * The counts in a check's output, or null when it holds no summary Chalko reads.

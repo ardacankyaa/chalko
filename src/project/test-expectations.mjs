@@ -309,11 +309,71 @@ function skipMarkers(bare, path) {
   return markers;
 }
 
+// A constant an assertion compares with, such as const EXPECTED = 20 beside assert.equal(total, EXPECTED), is part of what the
+// assertion checks: turning it into 4 loosens the assertion as surely as editing the line. Only a name defined once in the file
+// with a literal value counts, a number, string, boolean, null or a list or object of those, so a test's setup, such as
+// const result = checkout(cart), can change without the assertions that read it counting as changed. JavaScript, TypeScript,
+// Go and Rust define one with const, let or var; Python and Ruby at the start of a line.
+const DEFINITION = /^[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+([A-Za-z_$][\w$]*)[ \t]*(?::[^=\n]*)?=(?![=>])/gm;
+const MODULE_DEFINITION = /^([A-Za-z_]\w*)[ \t]*(?::[^=\n]*)?=(?!=)/gm;
+const NAME = /(?<![\w$.])[A-Za-z_$][\w$]*(?![\w$])/g;
+
+/** The end of the statement that starts at start: its line, and the lines after it while a bracket is open. */
+function statementEnd(text, start) {
+  let end = text.indexOf('\n', start);
+  if (end < 0) return text.length;
+  // A value a formatter moved to the next line, as in const EXPECTED =\n  'a long title'.
+  while (!text.slice(start, end).trim() && end < text.length) {
+    const next = text.indexOf('\n', end + 1);
+    end = next < 0 ? text.length : next;
+  }
+  let depth = depthOf(text.slice(start, end));
+  for (let lines = 1; depth > 0 && lines < MAX_STATEMENT_LINES && end < text.length; lines++) {
+    const next = text.indexOf('\n', end + 1);
+    const stop = next < 0 ? text.length : next;
+    depth += depthOf(text.slice(end + 1, stop));
+    end = stop;
+  }
+  return end;
+}
+
+/** Whether a value, with its strings blanked, is a literal: what is left without strings, keys, numbers and keywords is punctuation. */
+function isLiteral(bare) {
+  const rest = bare
+    .replace(/;\s*$/, '')
+    .replace(/\bas\s+const\b/g, '')
+    .replace(/(["'`])[^"'`\n]*\1/g, '')
+    .replace(/[A-Za-z_$][\w$]*\s*:/g, ':')
+    .replace(/(?<![\w$])(?:true|false|null|undefined|None|True|False|nil)(?![\w$])/g, '')
+    .replace(/(?<![\w$])\d[\w.]*/g, '');
+  return /[^\s;]/.test(bare) && /^[\s.+\-,:[\]{}()]*$/.test(rest);
+}
+
+/** The constants of a file that assertions may compare with: name to normalized value. */
+function literalConstants(code, bare, path, quotes) {
+  const found = new Map();
+  for (const match of bare.matchAll(syntaxOf(path).hashOnly ? MODULE_DEFINITION : DEFINITION)) {
+    const start = match.index + match[0].length;
+    const end = statementEnd(bare, start);
+    const literal = isLiteral(bare.slice(start, end)) && !code.slice(start, end).includes('${');
+    found.set(match[1], found.has(match[1]) || !literal ? null : normalize(code.slice(start, end), { quotes }));
+  }
+  return new Map([...found].filter(([, value]) => value !== null));
+}
+
+/** What an assertion reads of the file's constants, added to its statement so a change to one is a change to it. */
+function constantsUsed(bare, constants) {
+  if (!constants.size) return '';
+  const names = [...new Set(bare.match(NAME) ?? [])].filter(name => constants.has(name)).sort();
+  return names.map(name => '\0' + name + '=' + constants.get(name)).join('');
+}
+
 /**
  * The assertion statements of a test file, normalized, in order and with repeats, and its number of skip markers. hidden holds
  * the assertions inside a skipped test, which run no more than a removed one; assertions holds the rest. skipped holds, for each
  * skip marker, the test it skips, normalized: the same skipped test in another file is the same text. names holds, for each
- * marker, that test's title or defining line, normalized, which stays the same when the test's body changes.
+ * marker, that test's title or defining line, normalized, which stays the same when the test's body changes. An assertion that
+ * reads a constant of the file holds its value too (literalConstants).
  * @param {string} text
  * @param {string} [path] the file's path, whose extension says which comments its language has
  * @returns {{ assertions: string[], hidden: string[], skips: number, skipped: string[], names: string[] }}
@@ -330,6 +390,7 @@ export function expectationsOf(text, path = '') {
     return normalize(code.slice(Math.min(start, at), end + 1), { quotes });
   });
   const names = markers.map(({ name: [start, end] }) => normalize(code.slice(start, end), { quotes }));
+  const constants = literalConstants(code, bare, path, quotes);
   const lines = code.split('\n');
   const starts = [];
   for (let i = 0, offset = 0; i < lines.length; offset += lines[i].length + 1, i++) starts.push(offset);
@@ -346,17 +407,18 @@ export function expectationsOf(text, path = '') {
       parts.push(lines[++i].replace(/\r$/, ''));
       depth += depthOf(parts.at(-1));
     }
+    const end = starts[i] + lines[i].length;
     (regions.some(([start, end]) => at >= start && at <= end) ? hidden : assertions).push(
-      normalize(parts.join('\n'), { quotes }),
+      normalize(parts.join('\n'), { quotes }) + constantsUsed(bare.slice(at, end), constants),
     );
   }
   return { assertions, hidden, skips: markers.length, skipped, names };
 }
 
-// Records written before literals were kept intact, before skipped assertions were told apart, or before quotes were made one,
-// normalize differently: comparing with one would report unchanged assertions. A record of another format is not used, and Git
-// gives the earlier version instead.
-const RECORD_FORMAT = 4;
+// Records written before literals were kept intact, before skipped assertions were told apart, before quotes were made one, or
+// before an assertion held the constants it reads, normalize differently: comparing with one would report unchanged assertions.
+// A record of another format is not used, and Git gives the earlier version instead.
+const RECORD_FORMAT = 5;
 
 /**
  * What is kept of a test file between evaluations: digests, so the record stays small. test says whether the text is a test;

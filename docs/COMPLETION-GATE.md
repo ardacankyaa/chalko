@@ -14,7 +14,17 @@ A cycle starts with your prompt and ends when the agent is allowed to stop.
 3. **Decision.** If anything the agent must fix is open, the gate sends it back, up to `--max-rounds` times (default 3).
    A round that changed nothing is not repeated. Otherwise the agent stops with a status.
 
-`chalko check` runs the same evaluation once, without rounds, against the uncommitted changes (or `--base REF`).
+A cycle that ends short of Verified with findings of its own does not hand them to the next one as the new starting point.
+The files it changed stay held: the next prompt's snapshot, or the next cycle without one, takes them as they were before
+the session changed them, so a weakened test or an edited validator is still reported after another prompt, in `chalko
+status` and in the MCP `findings` tool, until it is fixed. A person who reviewed those changes, or committed them, lets
+the next cycle start from the project as it is with `chalko accept --release` at a terminal. A new session starts without
+a hold.
+
+`chalko check` runs the same evaluation once, without rounds, against the uncommitted changes (or `--base REF`). With
+nothing uncommitted and `HEAD` ahead of its upstream, it says so: work an agent committed is checked with
+`--base @{upstream}` or the commit the work started from. MCP `run_check` counts from the commit the server started at,
+so an agent's own commits stay in; a `base` it passes must be that commit or an earlier one.
 
 ## What one evaluation runs
 
@@ -48,6 +58,10 @@ verify anything and is sent back. A check whose summary counts a failed or cance
 a wrapper script that prints the report and exits 0 does. Output without a summary Chalko reads, such as another runner's, is judged by the exit
 code alone; it is never Needs review for that reason.
 
+A check's output past 1 MiB does not stop it. It runs to its end, and Chalko keeps the first and last 512 KiB and, from the
+part in between, the lines of Node's test summaries, so a long log neither fails a passing check nor hides a failure the
+runner reported.
+
 A check whose script delegates to another command the gate cannot see through (for example a workspace task through
 `nx`) is reported as unable to run, with the reason. Configure its exact argv instead.
 
@@ -68,7 +82,11 @@ each test file that existed before the session with its earlier version. An asse
 common assertion call (`assert…`, `expect(…)`, `self.assert…`, `t.is(…)`, `require.X(…)`, `.should` and others), read to
 its closing bracket and compared without whitespace outside literals, so reformatting is not a change. In JavaScript,
 TypeScript and Python, `'a'` and `"a"` are the same literal. Commented-out assertions count as removed, and so does an
-existing assertion whose expected value changed: the gate cannot tell an update from a loosening, so a person decides. New
+existing assertion whose expected value changed: the gate cannot tell an update from a loosening, so a person decides. An
+assertion that reads a constant of its file, as `assert.equal(total, EXPECTED)` beside `const EXPECTED = 20`, holds that
+constant's value, so turning it into `4` is a change too. Only a name defined once in the file with a literal value counts:
+a number, string, boolean, null, or a list or object of those. A setup value, such as `const cart = makeCart()`, can
+change without the assertions that read it counting as changed. New
 test files and new tests are fine, and so is an assertion moved to another test file a required check runs. One moved
 into a test file the checks leave out, as `node --test cart.test.mjs` leaves out `total.test.mjs`, no longer runs and
 counts as removed. Where a check may run tests in a way Chalko cannot read, such as a test wrapper script or `make test`,

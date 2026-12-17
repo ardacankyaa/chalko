@@ -65,3 +65,23 @@ export async function deletedSince(root, base, run = git) {
     (await run(root, ['diff', '--name-only', '--no-renames', '--diff-filter=D', '-z', base, '--'])).split('\0'),
   );
 }
+
+/** Whether ancestor is commit or one of its ancestors. False when either is not a commit. */
+export async function isAncestor(root, ancestor, commit, run = git) {
+  try {
+    await run(root, ['merge-base', '--is-ancestor', '--end-of-options', ancestor, commit]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** How many commits HEAD has that its upstream branch lacks, or null without an upstream. */
+export async function aheadOfUpstream(root, run = git) {
+  try {
+    const count = Number((await run(root, ['rev-list', '--count', '@{upstream}..HEAD', '--'])).trim());
+    return Number.isSafeInteger(count) ? count : null;
+  } catch {
+    return null;
+  }
+}

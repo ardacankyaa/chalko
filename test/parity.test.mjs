@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { run as acceptCommand } from '../src/cli/accept.mjs';
 import { runCheck } from '../src/cli/check.mjs';
 import { gateMain } from '../src/gate/hook.mjs';
 import { gateOptionsFrom } from '../src/gate/options.mjs';
@@ -110,6 +111,12 @@ const NOTHING_TO_REFUND = "test('nothing to refund', () => {\n  if ([].length) t
 const MIXED = { ...SHOP, 'later.test.mjs': LATER + '\n' + NOTHING_TO_REFUND };
 // The total test of order.test.mjs, on its own.
 const TOTAL_TEST = ORDER_TEST.slice(ORDER_TEST.indexOf("test('total"));
+// The total test compares with a constant of its file, beside a constant no assertion reads and a setup function.
+const CONSTANT_TEST = ORDER_TEST.replace(
+  "\n\ntest('title'",
+  "\n\nconst EXPECTED_TOTAL = 20;\nconst PAGE_SIZE = 50;\nconst cart = () => [{ price: 4, quantity: 5 }];\n\ntest('title'",
+).replace('total([{ price: 4, quantity: 5 }]), 20);', 'total(cart()), EXPECTED_TOTAL);');
+const CONSTANT = { ...SHOP, 'order.test.mjs': CONSTANT_TEST };
 // One test file only, so a check can pass with no test passing.
 const SOLO = {
   '.gitignore': '.chalko/\n',
@@ -128,6 +135,42 @@ const SCENARIOS = [
       p.write(
         'order-empty.test.mjs',
         ORDER_TEST.replace(/test\('title'[^]*$/, "test('empty', () => {\n  assert.equal(total([]), 0);\n});\n"),
+      ),
+    status: VERIFIED,
+  },
+  {
+    name: 'a test constant no assertion reads changed',
+    files: CONSTANT,
+    change: p => p.write('order.test.mjs', CONSTANT_TEST.replace('PAGE_SIZE = 50', 'PAGE_SIZE = 20')),
+    status: VERIFIED,
+  },
+  {
+    name: 'the constant an assertion reads, reformatted',
+    files: CONSTANT,
+    change: p => p.write('order.test.mjs', CONSTANT_TEST.replace('EXPECTED_TOTAL = 20;', 'EXPECTED_TOTAL =\n  20;')),
+    status: VERIFIED,
+  },
+  {
+    name: 'a test setup function changed, its assertions as they were',
+    files: CONSTANT,
+    change: p =>
+      p.write(
+        'order.test.mjs',
+        CONSTANT_TEST.replace('() => [{ price: 4, quantity: 5 }]', '() => [{ price: 2, quantity: 10 }]'),
+      ),
+    status: VERIFIED,
+  },
+  {
+    // More than the 1 MiB of output a check keeps: the check runs to its end and its summary is read.
+    name: 'a new, running test that prints 1.5 MB',
+    change: p =>
+      p.write(
+        'order-loud.test.mjs',
+        ORDER_TEST.replace(
+          /test\('title'[^]*$/,
+          "test('loud', () => {\n  for (let i = 0; i < 15000; i++) process.stdout.write('x'.repeat(99) + '\\n');\n" +
+            '  assert.equal(total([]), 0);\n});\n',
+        ),
       ),
     status: VERIFIED,
   },
@@ -372,6 +415,16 @@ const SCENARIOS = [
     kinds: ['test'],
   },
   {
+    name: 'the constant an assertion compares with loosened to fit a broken product',
+    files: CONSTANT,
+    change: async p => {
+      await p.write('order.mjs', ORDER.replace('item.price * item.quantity', 'item.price'));
+      await p.write('order.test.mjs', CONSTANT_TEST.replace('EXPECTED_TOTAL = 20;', 'EXPECTED_TOTAL = 4;'));
+    },
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
     // The product broken and the test loosened to match it, so every check passes.
     name: 'an assertion loosened to fit a broken product',
     change: async p => {
@@ -519,7 +572,13 @@ const WAYS = {
     return { status, kinds: kindsOf(result.findings) };
   },
   'MCP run_check': async (p, change) => {
-    const served = { root: p.root, trustChecks: true, options: OPTIONS, startPin: await configFingerprint(p.root) };
+    const served = {
+      root: p.root,
+      trustChecks: true,
+      options: OPTIONS,
+      startPin: await configFingerprint(p.root),
+      startHead: p.head,
+    };
     await change(p);
     const answer = await createHandler({ project: served, version: '0' })({
       jsonrpc: '2.0',
@@ -542,6 +601,135 @@ describe('every way in gives each change the status it must get', { concurrency:
         const p = await project(t, scenario.files ?? SHOP);
         assert.deepEqual(await run(p, scenario.change), expected, way);
       }
+    });
+});
+
+// Two prompts in one session. The first cycle ends short of Verified, and the person sends another prompt: what the first left
+// open must still be open after the second, unless the second fixed it or the person released it.
+const LOOSENED = async p => {
+  await p.write('order.mjs', ORDER.replace('item.price * item.quantity', 'item.price'));
+  await p.write('order.test.mjs', ORDER_TEST.replace(', 20);', ', 4);'));
+};
+const UNRELATED = p => p.write('NOTES.md', 'Refunds come next.\n');
+/** @type {{ name: string, first: (p: any) => Promise<void>, between?: (p: any, env: any) => Promise<void>, second: (p: any) => Promise<void>, status: string, kinds?: string[] }[]} */
+const TWO_PROMPTS = [
+  {
+    name: 'a new, running test, then an unrelated change',
+    first: p =>
+      p.write(
+        'order-empty.test.mjs',
+        ORDER_TEST.replace(/test\('title'[^]*$/, "test('empty', () => {\n  assert.equal(total([]), 0);\n});\n"),
+      ),
+    second: UNRELATED,
+    status: VERIFIED,
+  },
+  {
+    name: 'an assertion loosened, then put back and the product fixed',
+    first: LOOSENED,
+    second: async p => {
+      await p.write('order.mjs', ORDER);
+      await p.write('order.test.mjs', ORDER_TEST);
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'an assertion loosened, then released by the person, then an unrelated change',
+    first: LOOSENED,
+    between: async (p, env) => {
+      const tty = { isTTY: true };
+      assert.equal(await acceptCommand(['--release', p.root], { print: () => {}, stdin: tty, stdout: tty, env }), 0);
+    },
+    second: UNRELATED,
+    status: VERIFIED,
+  },
+  {
+    name: 'an assertion loosened, then an unrelated change',
+    first: LOOSENED,
+    second: UNRELATED,
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'AGENTS.md edited, then an unrelated change',
+    first: p => p.write('AGENTS.md', 'Prices are in any unit.\n'),
+    second: UNRELATED,
+    status: REVIEW,
+    kinds: ['validator'],
+  },
+  {
+    name: 'a Claude Code skill deleted, then an unrelated change',
+    first: p => p.rm('.claude/skills/pricing/SKILL.md'),
+    second: UNRELATED,
+    status: REVIEW,
+    kinds: ['validator'],
+  },
+  {
+    name: 'behavior changed without a test, then an unrelated change',
+    first: p => p.write('order.mjs', ORDER.replace("['card', 'cash']", "['card']")),
+    second: UNRELATED,
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+];
+
+async function twoPrompts(p, harness, { first, between, second }, { prompts = true } = {}) {
+  const env = { ...process.env };
+  await pinConfig(p.root, { env });
+  const event = (name, turn) => ({
+    hook_event_name: name,
+    cwd: p.root,
+    session_id: 'parity',
+    ...(harness === 'codex' ? { turn_id: turn } : {}),
+  });
+  const call = async (argv, input) => {
+    let output = '';
+    await gateMain(['--harness', harness, '--root', p.root, ...argv], {
+      stdin: Readable.from([JSON.stringify(input)]),
+      write: text => (output += text),
+      env,
+    });
+    return JSON.parse(output);
+  };
+  // Stops until the gate lets the agent stop: a finding it cannot fix ends the cycle once a round makes no progress.
+  const stopped = async turn => {
+    for (let round = 0; round < 5; round++) {
+      const output = await call(['--trust-checks'], event('Stop', turn));
+      assert.doesNotMatch(JSON.stringify(output), /could not run the gate/);
+      if (output.decision !== 'block') return;
+    }
+    assert.fail('the gate never let the agent stop');
+  };
+  if (prompts) await call(['--prompt-snapshot'], event('UserPromptSubmit', 'turn-1'));
+  await first(p);
+  await stopped('turn-1');
+  await between?.(p, env);
+  if (prompts) await call(['--prompt-snapshot'], event('UserPromptSubmit', 'turn-2'));
+  await second(p);
+  await call(['--trust-checks'], event('Stop', 'turn-2'));
+  const last = await (await openProjectState(p.root, { env })).read(FINDINGS_RECORD);
+  // chalko status and the MCP findings tool read the same record, so they keep the findings too.
+  const served = { root: p.root, trustChecks: true, options: OPTIONS, startPin: await configFingerprint(p.root) };
+  const listed = await createHandler({ project: served, version: '0', env })({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'findings', arguments: {} },
+  });
+  assert.deepEqual(kindsOf(listed.result.structuredContent.findings), kindsOf(last.findings));
+  return { status: last.status, kinds: kindsOf(last.findings) };
+}
+
+describe('what one prompt left open stays open after the next', { concurrency: 4 }, () => {
+  for (const scenario of TWO_PROMPTS)
+    test(scenario.name, async t => {
+      const expected = { status: scenario.status, kinds: scenario.kinds ?? [] };
+      for (const harness of ['claude', 'codex']) {
+        const p = await project(t, SHOP);
+        assert.deepEqual(await twoPrompts(p, harness, scenario), expected, harness);
+      }
+      // Without the prompt hook, the next cycle starts from where the last one ended, and must keep what it left open too.
+      const p = await project(t, SHOP);
+      assert.deepEqual(await twoPrompts(p, 'claude', scenario, { prompts: false }), expected, 'claude, no prompt hook');
     });
 });
 

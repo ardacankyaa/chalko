@@ -55,7 +55,8 @@ test('an assertion is the whole statement, compared without formatting, in the c
     expectationsOf(
       "/*\nassert.equal(total(items), 20);\n  expect(total).toBe(20)\n*/\nassert.ok(ready);\nconst path = 'a/*';\nassert.ok(path);\n",
     ).assertions,
-    ['assert.ok(ready)', 'assert.ok(path)'],
+    // assert.ok(path) reads the constant path, so it holds its value.
+    ['assert.ok(ready)', "assert.ok(path)\0path='a/*'"],
   );
   assert.deepEqual(expectationsOf('assert.ok(a); /* assert.ok(b); */ \n').assertions, ['assert.ok(a)']);
   // A bracket inside a string does not end or extend the statement.
@@ -473,7 +474,7 @@ test('a record in an earlier format is not compared; Git gives the earlier versi
     weakened: [],
     unread: [],
   });
-  assert.equal((await recordTestExpectations(p.root, now)).format, 4);
+  assert.equal((await recordTestExpectations(p.root, now)).format, 5);
   // A 2.0.2 record (format 2) kept quotes as written, so it is not compared either.
   const older = {
     ...baseline,
@@ -762,4 +763,33 @@ test('a lint or build check beside an explicit test selection runs no tests; a t
   assert.deepEqual(await weakened(entry('wrapped', ['node', 'scripts/run-tests.mjs'])), []);
   assert.deepEqual(await weakened(entry('ci', ['node', 'scripts/ci.mjs'])), []);
   assert.deepEqual(await weakened(entry('make', ['make', 'test'])), []);
+});
+
+test('an assertion holds the literal constants of its file it reads; other constants and setup are not part of it', () => {
+  const file = (expected, rest = '') =>
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\n" +
+    'const EXPECTED = ' +
+    expected +
+    ";\nconst LIMIT = 100;\nconst STATE = 'paid';\nconst cart = () => [{ price: 4, quantity: 5 }];\n" +
+    rest +
+    "\ntest('total', () => {\n  assert.equal(total(cart()), EXPECTED);\n  assert.equal(state(), STATE);\n});\n";
+  const of = (text, path = 'cart.test.mjs') => expectationsOf(text, path).assertions;
+  const base = of(file('20'));
+  assert.notDeepEqual(of(file('4')), base, 'the value an assertion compares with changed');
+  assert.notDeepEqual(of(file('20').replace("'paid'", "'paid or not'")), base);
+  assert.deepEqual(of(file('20').replace('LIMIT = 100', 'LIMIT = 50')), base, 'no assertion reads LIMIT');
+  assert.deepEqual(of(file('20').replace('quantity: 5 }]', 'quantity: 5, note: 1 }]')), base, 'setup, not a literal');
+  assert.deepEqual(of(file('\n  20')), base, 'a value moved to the next line');
+  assert.deepEqual(of(file('20').replace("'paid'", '"paid"')), base, 'the same string');
+  // A name defined twice may be either value where the assertion runs, so it is not followed.
+  const twice = of(file('20', "test('other', () => {\n  const EXPECTED = 4;\n});\n"));
+  assert.equal(twice[0], 'assert.equal(total(cart()),EXPECTED)');
+  assert.notDeepEqual(
+    of('EXPECTED = {"a": [1, 2]}\n\ndef test_total():\n    assert total() == EXPECTED\n', 'cart_test.py'),
+    of('EXPECTED = {"a": [1]}\n\ndef test_total():\n    assert total() == EXPECTED\n', 'cart_test.py'),
+  );
+  assert.notDeepEqual(
+    of('const want = 20\n\nfunc TestTotal(t *testing.T) {\n\tassert.Equal(t, want, total())\n}\n', 'cart_test.go'),
+    of('const want = 4\n\nfunc TestTotal(t *testing.T) {\n\tassert.Equal(t, want, total())\n}\n', 'cart_test.go'),
+  );
 });

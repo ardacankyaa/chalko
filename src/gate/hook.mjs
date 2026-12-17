@@ -9,7 +9,8 @@ import { readConfigPin } from '../state/config-pin.mjs';
 import { ACCEPTED_RECORD, FINDINGS_RECORD, openProjectState, sessionRecordName } from '../state/store.mjs';
 import { captureBaseline, evaluate } from '../evaluate/evaluate.mjs';
 import { sessionHead } from '../platform/git.mjs';
-import { decide } from './decide.mjs';
+import { decide, STATUS } from './decide.mjs';
+import { activeHold, holdOf, RELEASED_RECORD, withHold } from './hold.mjs';
 import { expandEncodedArgs, parseGateOptions } from './options.mjs';
 import {
   GATE_MARKER,
@@ -51,13 +52,15 @@ export async function runPrompt({ harness, input, root, deps = {}, env = process
   if (harness === 'codex' && record?.cycle?.turnId && record.cycle.turnId === event.turnId)
     return { recorded: false, reason: 'same-turn' };
   const baseline = await (deps.captureBaseline ?? captureBaseline)(target);
+  const hold = activeHold(record?.hold ?? null, await state.read(RELEASED_RECORD));
   await state.write(name, {
     schema: SCHEMA,
     harness,
     sessionId: event.sessionId,
     last: record?.last ?? null,
     carry: null,
-    cycle: newCycle({ ...baseline, source: 'prompt' }, event.turnId ?? null),
+    hold,
+    cycle: newCycle(withHold({ ...baseline, source: 'prompt' }, hold), event.turnId ?? null),
   });
   return { recorded: true };
 }
@@ -97,16 +100,20 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
   // Without a prompt snapshot the cycle starts from where the session's previous cycle ended (Antigravity has no prompt event, so
   // each task in a conversation starts there), or, at a session's first stop, from the last commit: older uncommitted changes then
   // count as this session's.
+  const released = await state.read(RELEASED_RECORD);
   const cycle =
     cycleFor(record, harness, event) ??
     newCycle(
-      record.carry ?? {
-        // Only the commit: reading the project here would read chalko.config.json before evaluate() checks its pin.
-        head: await (deps.sessionHead ?? sessionHead)(target),
-        files: null,
-        validators: [],
-        source: 'first-stop',
-      },
+      withHold(
+        record.carry ?? {
+          // Only the commit: reading the project here would read chalko.config.json before evaluate() checks its pin.
+          head: await (deps.sessionHead ?? sessionHead)(target),
+          files: null,
+          validators: [],
+          source: 'first-stop',
+        },
+        activeHold(record.hold ?? null, released),
+      ),
       event.turnId ?? null,
     );
 
@@ -140,6 +147,10 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
     { mode: 0o644 },
   );
   const at = new Date().toISOString();
+  // A round or cycle short of Verified keeps the files of its findings held, so a new prompt does not clear them. A hold the
+  // person released while this cycle ran is dropped.
+  const held = activeHold(cycle.baseline?.hold ?? null, released);
+  const hold = verdict.status === STATUS.verified ? null : holdOf({ ...cycle.baseline, hold: held }, result, at);
   // The latest open findings of the project, for `chalko status` and `chalko accept`.
   await state.write(FINDINGS_RECORD, {
     schema: SCHEMA,
@@ -155,6 +166,7 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
     verdict.decision === 'continue'
       ? {
           ...record,
+          hold,
           cycle: {
             ...cycle,
             rounds: round,
@@ -166,6 +178,7 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
         }
       : {
           ...record,
+          hold,
           cycle: null,
           carry: result.snapshot ? { ...result.snapshot, source: 'previous-cycle' } : null,
           last: { status: verdict.status, why: verdict.why, rounds: round, at },

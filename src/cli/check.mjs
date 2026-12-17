@@ -9,7 +9,7 @@ import { reportMarkdown } from '../gate/report.mjs';
 import { summaryText } from '../project/test-summary.mjs';
 import { atomicWrite } from '../platform/atomic-write.mjs';
 import { outputFolder } from '../platform/folder.mjs';
-import { commitOf, sessionHead } from '../platform/git.mjs';
+import { aheadOfUpstream, commitOf, sessionHead } from '../platform/git.mjs';
 import { ACCEPTED_RECORD, openProjectState } from '../state/store.mjs';
 import { parseCommand, pick } from './args.mjs';
 
@@ -44,8 +44,9 @@ async function baseCommit(root, ref) {
   return commit;
 }
 
-function text(status, result, reportPath) {
+function text(status, result, reportPath, warnings) {
   const lines = ['Chalko check: ' + status];
+  for (const warning of warnings) lines.push('Warning: ' + warning);
   for (const check of result.checks)
     lines.push(
       '  ' +
@@ -112,17 +113,36 @@ export async function runCheck(
 }
 
 /**
+ * What chalko check without --base cannot see. It counts the uncommitted changes, so work an agent committed is not among them:
+ * with nothing uncommitted and HEAD ahead of its upstream, the commits are the likely work, and only --base checks them.
+ */
+async function unseenCommits(root, result) {
+  if (!Array.isArray(result.changed) || result.changed.length) return [];
+  const ahead = await aheadOfUpstream(root);
+  if (!ahead) return [];
+  return [
+    'nothing is uncommitted, and HEAD is ' +
+      ahead +
+      (ahead === 1 ? ' commit' : ' commits') +
+      ' ahead of its upstream, so this check saw no changes. To check committed work, run chalko check --base @{upstream}' +
+      ' or with the commit the work started from.',
+  ];
+}
+
+/**
  * @param {string[]} argv
  * @param {import('./args.mjs').CommandIo} [io]
  */
 export async function run(argv, { print = console.log, cwd, env, deps = {} } = {}) {
   const { values, root: given } = parseCommand(argv, options, { cwd });
+  const root = await realpath(given);
   const { status, result, report } = await runCheck(
-    await realpath(given),
+    root,
     { base: values.base, ignoreAccepted: values['ignore-accepted'], options: gateOptionsFrom(values) },
     { env, deps },
   );
-  if (values.json) print(JSON.stringify({ status, ...result, snapshot: undefined }, null, 2));
-  else print(text(status, result, report));
+  const warnings = values.base === undefined ? await unseenCommits(root, result) : [];
+  if (values.json) print(JSON.stringify({ status, ...result, warnings, snapshot: undefined }, null, 2));
+  else print(text(status, result, report, warnings));
   return EXIT[status];
 }

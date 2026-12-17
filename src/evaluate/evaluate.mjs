@@ -14,7 +14,7 @@ import { reviewSource } from '../review/source.mjs';
 import { renderedViews, reviewVisual } from '../review/visual.mjs';
 import { recordTestExpectations, weakenedTests } from '../project/test-expectations.mjs';
 import { formerValidators, testFiles, TEST_FILE } from '../project/test-files.mjs';
-import { summaryText, testSummary } from '../project/test-summary.mjs';
+import { SUMMARY_LINE, summaryText, testSummary } from '../project/test-summary.mjs';
 
 const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
 const LOG_TAIL_LINES = 20;
@@ -76,7 +76,7 @@ const securityKeys = async manifest =>
  */
 async function securityFindings(manifest, baseline, changedSet) {
   if (manifest.security === false) return { found: [], earlier: [], skipped: [] };
-  const { findings, skipped } = await scanSecurity(manifest);
+  const { findings, skipped } = await scanSecurity(manifest, { changed: changedSet });
   const recorded = Array.isArray(baseline?.security) ? new Set(baseline.security) : null;
   const old = finding => (recorded ? recorded.has(finding.key) : changedSet ? !changedSet.has(finding.file) : false);
   return { found: findings.filter(finding => !old(finding)), earlier: findings.filter(old), skipped, all: findings };
@@ -142,6 +142,9 @@ async function runChecks(manifest, { deadline, execute }) {
       command: check.command,
       cwd: check.cwd ?? manifest.root,
       timeoutMs: Math.min(remaining, CHECK_TIMEOUT_MS),
+      // A long log is not a failure: the check runs to its end, and its summary and last lines are kept.
+      keepOutputEnds: true,
+      keepLines: SUMMARY_LINE,
     });
     // Chalko's own checks print no test summary; a project check's counts are read where its runner's summary can be.
     const tests = check.builtIn ? null : testSummary(result.output);

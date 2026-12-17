@@ -6,6 +6,23 @@ The same change now gets the same status from every way in, and fewer legitimate
 
 ### Fixed
 
+- What a cycle left open is still open after the next prompt. A cycle that ended short of Verified with findings of its
+  own, such as a weakened test or an edited validator, used to hand the project as it was to the next prompt's snapshot,
+  so the next Stop compared the weakened test with itself and could end Verified. The files that cycle changed are now
+  held at their earlier state, with or without the prompt hook, until the findings are fixed or a person runs
+  `chalko accept --release`.
+- A check that prints more than 1 MiB is no longer stopped and failed. It runs to its end, and the first and last 512 KiB
+  of its output are kept with the test summaries from the part in between, so a long passing run is Verified and a failure
+  the runner reported in the middle still fails it.
+- In a repository of more than 5,000 files, the security scan no longer leaves every run at Needs review. It reads every
+  file the session changed, wherever it is in the list, with credential files and MCP settings; the unchanged files past
+  the limit are not a gap. Without a way to know what changed, they still are.
+- MCP `run_check` counts from the commit the server started at, so an agent that commits its work no longer hides it.
+  A `base` later than that commit is refused. `chalko check` without `--base` warns when nothing is uncommitted and
+  `HEAD` is ahead of its upstream.
+- An assertion that reads a literal constant of its file, as `assert.equal(total, EXPECTED)` with `const EXPECTED = 20`,
+  holds the constant's value: turning it into `4` is reported like an edit to the assertion. A constant no assertion
+  reads, and setup that is not a literal, can change as before.
 - A test file new to the session that skips a test is reported by the Stop hook with a prompt snapshot too. Before, the
   hook compared only the test files that existed at the prompt, so a new skipped test next to a wrong function ended
   Verified there while `chalko check` and MCP `run_check` reported it.
@@ -43,8 +60,18 @@ The same change now gets the same status from every way in, and fewer legitimate
 
 ### Added
 
-- A parity test runs 35 changes, legitimate and not, through `chalko check`, `chalko check --base`, MCP `run_check` and
-  the Claude Code and Codex Stop hooks, and checks each against the status it must get.
+- A parity test runs 40 changes, legitimate and not, through `chalko check`, `chalko check --base`, MCP `run_check` and
+  the Claude Code and Codex Stop hooks, and checks each against the status it must get. Seven more run over two prompts in
+  one session, in both hooks and without the prompt hook.
+- `chalko accept --release` lets the next gate cycle start from the project as it is, for a person who reviewed what a
+  cycle left held. Like accepting, it needs an interactive terminal.
+
+### Documentation
+
+- The limits of assertion tracking are stated: control flow around an assertion, constants built from other names, setup
+  functions and fixture files are not compared.
+- The CI example checks out the full history (`fetch-depth: 0`), which `--base origin/main` needs.
+- Playwright is named as the optional dependency for rendered UI checks.
 
 A prompt snapshot or behavior record taken by an earlier version is not compared after the upgrade: the first Stop reads
 earlier test files from Git, and a changed source file counts as changed.

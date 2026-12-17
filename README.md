@@ -11,7 +11,8 @@
 
 A completion gate for coding agents. When Claude Code, Codex or Antigravity tries to stop, Chalko runs the project's
 checks and its rendered UI, looks for edits that make those checks prove less, and sends what fails back to the same agent
-for a bounded number of rounds. It runs on your machine, has no service behind it and no runtime dependencies.
+for a bounded number of rounds. It runs on your machine and has no service behind it. It has no required runtime dependencies;
+Playwright is optional, for the rendered UI checks.
 
 ## Why not just `npm test`?
 
@@ -111,8 +112,11 @@ Gate state (rounds, baselines, accepted findings) lives outside the project in `
 ## Limits
 
 Chalko measures; it does not prove the work is right. A test that references a file is evidence it exercises it, not
-proof. Assertion tracking is textual and covers common assertion styles. An agent with shell access outside the project
-can still change user-level settings; Chalko protects the project and its own state.
+proof. Assertion tracking is textual and covers common assertion styles: it compares the assertion statements and the
+literal constants they read, not what runs around them. A test made to return early, an assertion put under `if (false)`
+or a `try`/`catch` that swallows its failure, and a change to a fixture file or a setup function the test reads, are not
+seen. An agent with shell access outside the project can still change user-level settings; Chalko protects the project and
+its own state.
 
 ## More
 

@@ -61,10 +61,14 @@ new version.
 `chalko check` runs the same evaluation once, with the checks as they are on disk, and exits 0, 2 or 3:
 
 ```yaml
+- uses: actions/checkout@v6
+  with:
+    fetch-depth: 0 # --base needs the history; a shallow checkout has no origin/main to compare with
 - run: npx @ardacankyaa/chalko check --base origin/main
 ```
 
-`--base` counts the changes since that ref; without it, the uncommitted changes count.
+`--base` counts the changes since that ref; without it, the uncommitted changes count, and `chalko check` warns when
+there are none while `HEAD` is ahead of its upstream.
 
 ## Over MCP
 
@@ -75,4 +79,6 @@ chalko mcp /path/to/project --trust-checks
 ```
 
 The tools are `gate_status`, `findings` and `run_check`. None accepts a finding: that stays with a person at a terminal.
+`run_check` counts the changes since the commit the server started at, so commits made during the session are checked;
+a `base` it is given must be that commit or an earlier one.
 Without a folder, `chalko mcp` only describes itself and reads no project.

@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkEnvironment, executableCommand, runCommand } from '../src/platform/process.mjs';
+import { boundedOutput, checkEnvironment, executableCommand, runCommand } from '../src/platform/process.mjs';
 
 async function folder(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-process-')));
@@ -115,6 +115,43 @@ test('output over the limit stops the command', async t => {
   assert.equal(result.status, 'failed');
   assert.match(result.reason, /Output exceeded 10000 bytes/);
   assert.ok(result.output.length <= 10000);
+});
+
+test('a command that keeps its output ends runs past the limit and keeps the start, the end and the lines asked for', async t => {
+  const root = await folder(t);
+  // 1.5 MB: a first line, a summary line well inside the part left out, and a last line.
+  const script =
+    "const line = 'x'.repeat(99) + '\\n';\n" +
+    "process.stdout.write('first line\\n');\n" +
+    'for (let i = 0; i < 15000; i++) process.stdout.write(i === 8000 ? "# pass 7\\n" : line);\n' +
+    "process.stdout.write('last line\\n');\n";
+  await writeFile(join(root, 'loud.mjs'), script);
+  const result = await runCommand({
+    command: ['node', 'loud.mjs'],
+    cwd: root,
+    keepOutputEnds: true,
+    keepLines: /^# pass \d/,
+  });
+  assert.equal(result.status, 'passed');
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.reason, null);
+  assert.ok(result.output.startsWith('first line\n'));
+  assert.ok(result.output.endsWith('last line\n'));
+  assert.match(result.output, /\[Chalko left out \d+ bytes of output here\]\n# pass 7\n/);
+  assert.ok(
+    Buffer.byteLength(result.output) < 1024 * 1024 + 1000,
+    'kept ' + Buffer.byteLength(result.output) + ' bytes',
+  );
+});
+
+test('kept output ends hold their halves, and a short output is kept whole', () => {
+  const short = boundedOutput(100);
+  short.push(Buffer.from('a\nb\n'));
+  assert.equal(short.text(), 'a\nb\n');
+  const long = boundedOutput(10, /^keep/);
+  for (const piece of ['01234', '56789', '\nskip\nkeep me\nlo', 'st\nABCDE']) long.push(Buffer.from(piece));
+  assert.equal(long.omitted, 24);
+  assert.equal(long.text(), '01234\n[Chalko left out 24 bytes of output here]\nkeep me\nABCDE');
 });
 
 test('a command passes input, reports its exit code, and a missing program is blocked', async t => {

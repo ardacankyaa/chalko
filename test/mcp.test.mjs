@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { run as mcpCommand } from '../src/cli/mcp.mjs';
 import { createHandler, serve, TOOLS } from '../src/mcp/server.mjs';
 import { configFingerprint, INSTALL_RECORD } from '../src/state/config-pin.mjs';
 import { FINDINGS_RECORD, openProjectState } from '../src/state/store.mjs';
@@ -260,4 +261,66 @@ test('run_check holds chalko.config.json to its pin, so an agent cannot add a ch
   ).write(INSTALL_RECORD, { schema: 1, config: await configFingerprint(root) });
   assert.equal((await runCheckTool()).structuredContent.status, 'Verified');
   assert.equal(await readFile(marker, 'utf8'), 'x');
+});
+
+// A product and its test; the agent breaks the product, loosens the test to match and commits both.
+const ORDER = 'export const total = items => items.reduce((sum, item) => sum + item.price * item.quantity, 0);\n';
+const ORDER_TEST =
+  "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './order.mjs';\n\n" +
+  "test('total', () => {\n  assert.equal(total([{ price: 4, quantity: 5 }]), 20);\n});\n";
+
+test('run_check counts the commits made after the server started, and a later base is refused', async t => {
+  const root = await folder(t, 'commits');
+  const env = { ...process.env, CHALKO_STATE_DIR: join(await folder(t, 'commit-state'), 'chalko') };
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd: root,
+      stdio: 'pipe',
+    }).toString();
+  await writeFile(join(root, '.gitignore'), '.chalko/\n');
+  await writeFile(
+    join(root, 'chalko.config.json'),
+    JSON.stringify({ ui: false, checks: [{ id: 'test', command: [process.execPath, '--test'] }] }),
+  );
+  await writeFile(join(root, 'order.mjs'), ORDER);
+  await writeFile(join(root, 'order.test.mjs'), ORDER_TEST);
+  git('init', '-q');
+  git('add', '-A');
+  git('commit', '-qm', 'base');
+  const start = git('rev-parse', 'HEAD').trim();
+
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let text = '';
+  let answered = () => {};
+  output.on('data', chunk => {
+    text += chunk;
+    answered();
+  });
+  const served = mcpCommand(['.', '--trust-checks'], { cwd: root, env, version: '0', io: { input, output } });
+  // The server has read the project once it answers.
+  input.write(request(1, 'ping') + '\n');
+  await new Promise(done => (answered = () => text.includes('"id":1') && done()));
+  await writeFile(join(root, 'order.mjs'), ORDER.replace(' * item.quantity', ''));
+  await writeFile(join(root, 'order.test.mjs'), ORDER_TEST.replace(', 20);', ', 4);'));
+  git('commit', '-qam', 'session');
+  input.end(
+    [call(2, 'run_check'), call(3, 'run_check', { base: 'HEAD' }), call(4, 'run_check', { base: start })].join('\n'),
+  );
+  await served;
+  const answers = new Map(
+    text
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line))
+      .map(answer => [answer.id, answer.result]),
+  );
+  const outcome = id => {
+    const value = answers.get(id).structuredContent;
+    return { status: value.status, kinds: [...new Set(value.findings.map(finding => finding.kind))] };
+  };
+  assert.deepEqual(outcome(2), { status: 'Needs review', kinds: ['test'] });
+  assert.equal(answers.get(3).isError, true);
+  assert.match(answers.get(3).content[0].text, /base must be the commit the server started at/);
+  assert.deepEqual(outcome(4), { status: 'Needs review', kinds: ['test'] });
 });
