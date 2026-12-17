@@ -6,9 +6,10 @@
 // nothing. Skip markers are counted too, since skipping a test hides every assertion in it, and an assertion inside a
 // skipped test does not count as kept.
 import { createHash } from 'node:crypto';
+import { closingQuote, doubleQuoted, rawPrefix } from './behavior.mjs';
 import { readProjectFile } from '../platform/files.mjs';
 import { deletedSince, git } from '../platform/git.mjs';
-import { TEST_FILE } from './regression.mjs';
+import { isTestFile, TEST_FILE } from './test-files.mjs';
 
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024;
@@ -17,15 +18,16 @@ const MAX_STATEMENT_LINES = 30;
 // assert(…), assert.equal(…), assertEquals(…), Assert.AreEqual(…), assert_eq!(…), Python's and Ruby's bare assert, expect(…),
 // self.assertX(…), $this->assertX(…), ava's t.is(…), testify's require.X(…), chai's .should.
 // An import of an assertion library is not an assertion, and one in a comment is not there: commenting it out removes it. A
-// line that starts with * is the inside of a block comment whose opening was cut off.
+// line that starts with * is the inside of a block comment whose opening was cut off. A longer name that starts with assert is an
+// assertion only when it is called: assertions.push(…) and assertCount += 1 are not.
 const IMPORT = /^\s*(?:import|export|from|use|using)\b/;
 const CONTINUATION = /^\s*\*/;
 const ASSERTION =
-  /(?<![\w$.])(?:assert\w*(?:!|\s*[(.]|\s+[^\s=:,;)}\]])|expect\s*\(|(?:self|this)\.assert\w*\s*\(|\$this->assert\w*\s*\(|t\.(?:is|not|deepEqual|notDeepEqual|true|false|truthy|falsy|throws|throwsAsync|like|regex)\s*\(|require\.[A-Z]\w*\s*\()|\.should\b/i;
-// test.skip, it.todo, describe.only (which skips the others), xit(…), { skip: true }, pytest and unittest skips, JUnit
-// @Disabled/@Ignore, Go's t.Skip, Rust's #[ignore].
+  /(?<![\w$.])(?:assert\s*\.|assert\w*(?:!|\s*\(|\s+[^\s=:,;)}\].+*/%<>&|^?])|expect\s*\(|(?:self|this)\.assert\w*\s*\(|\$this->assert\w*\s*\(|t\.(?:is|not|deepEqual|notDeepEqual|true|false|truthy|falsy|throws|throwsAsync|like|regex)\s*\(|require\.[A-Z]\w*\s*\()|\.should\b/i;
+// test.skip, it.todo, describe.only (which skips the others), xit(…), { skip: true } and { todo: true }, node:test's t.skip()
+// and t.todo(), pytest and unittest skips, JUnit @Disabled/@Ignore, Go's t.Skip, Rust's #[ignore].
 const SKIP =
-  /\b(?:it|test|describe|context|suite)\.(?:skip|todo|only)\b|(?<![\w$.])x(?:it|describe|test)\s*\(|\bskip\s*:\s*(?:true|['"`])|@pytest\.mark\.(?:skip|skipif|xfail)\b|@unittest\.skip|\bpytest\.skip\s*\(|@(?:Ignore|Disabled)\b|\bt\.Skip(?:Now|f)?\s*\(|#\[ignore\]/g;
+  /\b(?:it|test|describe|context|suite)\.(?:skip|todo|only)\b|(?<![\w$.])x(?:it|describe|test)\s*\(|(?<![\w$.])(?:t|ctx)\.(?:skip|todo)\s*\(|\b(?:skip|todo)\s*:\s*(?:true|['"`])|@pytest\.mark\.(?:skip|skipif|xfail)\b|@unittest\.skip|\bpytest\.skip\s*\(|@(?:Ignore|Disabled)\b|\bt\.Skip(?:Now|f)?\s*\(|#\[ignore\]/g;
 
 const digest = statement => createHash('sha256').update(statement).digest('hex').slice(0, 16);
 
@@ -58,6 +60,8 @@ function syntaxOf(path) {
 }
 
 const ATTRIBUTE = /^#!?\[/;
+// Languages where 'a' and "a" are the same string.
+const SAME_QUOTES = /\.(?:[cm]?[jt]sx?|pyi?)$/i;
 
 // The text without its comments, newlines kept so line numbers stay. Quotes are followed so a comment marker in a string does
 // not open one; a single or double quote ends at the line's end, since an apostrophe in an unrecognized comment is not a quote.
@@ -107,14 +111,20 @@ function withoutComments(text, path, { strings = true } = {}) {
 }
 
 // Whitespace and a trailing comma are dropped only outside literals, so reformatting is not a change while 'Order paid' →
-// 'Orderpaid' is. A regular expression literal is told from division by what comes before it, as a parser would.
-function normalize(statement) {
+// 'Orderpaid' is. A regular expression literal is told from division by what comes before it, as a parser would. Where single
+// and double quotes make the same string (JavaScript, TypeScript, Python), 'a' and "a" are one statement, as a formatter that
+// swaps them leaves the test checking what it did.
+function normalize(statement, { quotes = false } = {}) {
   let out = '';
   let quote = null;
   let inClass = false;
   for (let i = 0; i < statement.length; i++) {
     const ch = statement[i];
-    if (quote) {
+    const literal = quotes && !quote && (ch === '"' || ch === "'") ? quotedLiteral(statement, i, out) : null;
+    if (literal) {
+      out += literal.text;
+      i = literal.end - 1;
+    } else if (quote) {
       out += ch;
       if (ch === '\\' && i + 1 < statement.length) out += statement[++i];
       else if (quote === '/' && ch === '[') inClass = true;
@@ -130,6 +140,12 @@ function normalize(statement) {
     }
   }
   return quote ? out : out.replace(/;+$/, '');
+}
+
+/** The single-line string literal that starts at i, written with double quotes, or null when it is raw, triple or not closed. */
+function quotedLiteral(text, i, before) {
+  const end = closingQuote(text, i);
+  return end < 0 || rawPrefix(before) ? null : { text: doubleQuoted(text.slice(i, end)), end };
 }
 
 const indentOf = line => /^[ \t]*/.exec(line)[0].length;
@@ -171,41 +187,71 @@ function blockEnd(text, start, base) {
   return end;
 }
 
-// What each skip marker hides: [start, end] offsets of the test, suite or function it skips. test.skip(…) and xit(…) skip their
-// call; { skip: … } the call it is an option of; a decorator or attribute (@pytest.mark.skip, @Disabled, #[ignore]) the definition
-// after it; pytest.skip(…) and t.Skip() the rest of the block they run in. .only skips the other tests and hides none here.
-function skippedRegions(bare, path) {
+/** The innermost bracket of any kind still open at index, or -1. */
+function innermost(text, index) {
+  for (let i = index - 1, depth = 0; i >= 0; i--) {
+    if (')]}'.includes(text[i])) depth++;
+    else if ('([{'.includes(text[i]) && depth-- === 0) return i;
+  }
+  return -1;
+}
+
+// test(…), it(…), describe(…), suite(…), a subtest's t.test(…) and the forms with a modifier, such as test.serial(…).
+const TEST_CALL = /(?:^|[^\w$.])(?:(?:t|ctx)\.test|(?:test|it|describe|suite|context)(?:\.\w+)?)\s*$/;
+
+/**
+ * The call a { skip: … } or { todo: … } option skips: its opening bracket, when the object is an argument of a test call, as in
+ * test('a', { skip: true }, fn). An object anywhere else is data, such as a test case or a request body, and skips nothing.
+ */
+function optionCall(bare, at) {
+  const brace = innermost(bare, at);
+  if (brace < 0 || bare[brace] !== '{') return -1;
+  const open = innermost(bare, brace);
+  return open >= 0 && bare[open] === '(' && TEST_CALL.test(bare.slice(Math.max(0, open - 200), open)) ? open : -1;
+}
+
+// Each skip marker and what it hides: [start, end] offsets of the test, suite or function it skips. test.skip(…) and xit(…) skip
+// their call; { skip: … } the call it is an option of; a decorator or attribute (@pytest.mark.skip, @Disabled, #[ignore]) the
+// definition after it; pytest.skip(…), t.skip() and t.Skip() the rest of the block they run in. .only skips the other tests and
+// hides none here.
+function skipMarkers(bare, path) {
   const python = syntaxOf(path).hashOnly;
-  const regions = [];
+  const markers = [];
   for (const match of bare.matchAll(SKIP)) {
     const at = match.index;
     const marker = match[0];
-    if (/\.only$/.test(marker)) continue;
+    let region = null;
+    if (/\.only$/.test(marker)) {
+      markers.push(null);
+      continue;
+    }
     if (/^(?:\w+\.(?:skip|todo)|x\w+\s*\()$/.test(marker)) {
       const open = bare.indexOf('(', at);
-      if (open >= 0) regions.push([at, closing(bare, open)]);
-    } else if (/^skip/.test(marker)) {
-      const open = enclosing(bare, at, '(');
-      if (open >= 0) regions.push([open, closing(bare, open)]);
+      if (open >= 0) region = [at, closing(bare, open)];
+    } else if (/^(?:skip|todo)/.test(marker)) {
+      const open = optionCall(bare, at);
+      if (open < 0) continue;
+      region = [open, closing(bare, open)];
     } else if (/^(?:@|#)/.test(marker)) {
       if (python) {
         const definition = /^[ \t]*(?:async[ \t]+)?(?:def|class)\b/gm;
         definition.lastIndex = at;
         const found = definition.exec(bare);
-        if (found) regions.push([at, blockEnd(bare, found.index, indentOf(found[0]))]);
+        if (found) region = [at, blockEnd(bare, found.index, indentOf(found[0]))];
       } else {
         const open = bare.indexOf('{', at);
-        if (open >= 0) regions.push([at, closing(bare, open)]);
+        if (open >= 0) region = [at, closing(bare, open)];
       }
     } else if (python) {
       const start = lineStartOf(bare, at);
-      regions.push([start, blockEnd(bare, start, indentOf(bare.slice(start, at)) - 1)]);
+      region = [start, blockEnd(bare, start, indentOf(bare.slice(start, at)) - 1)];
     } else {
       const open = enclosing(bare, at, '{');
-      regions.push([at, open >= 0 ? closing(bare, open) : bare.length]);
+      region = [at, open >= 0 ? closing(bare, open) : bare.length];
     }
+    markers.push(region);
   }
-  return regions;
+  return markers;
 }
 
 /**
@@ -219,7 +265,9 @@ export function expectationsOf(text, path = '') {
   const code = withoutComments(text, path);
   // The same text with strings blanked, at the same offsets: a marker or a bracket in a string is not one.
   const bare = withoutComments(text, path, { strings: false });
-  const regions = skippedRegions(bare, path);
+  const markers = skipMarkers(bare, path);
+  const regions = markers.filter(Boolean);
+  const quotes = SAME_QUOTES.test(path);
   const lines = code.split('\n');
   const starts = [];
   for (let i = 0, offset = 0; i < lines.length; offset += lines[i].length + 1, i++) starts.push(offset);
@@ -236,19 +284,22 @@ export function expectationsOf(text, path = '') {
       parts.push(lines[++i].replace(/\r$/, ''));
       depth += depthOf(parts.at(-1));
     }
-    (regions.some(([start, end]) => at >= start && at <= end) ? hidden : assertions).push(normalize(parts.join('\n')));
+    (regions.some(([start, end]) => at >= start && at <= end) ? hidden : assertions).push(
+      normalize(parts.join('\n'), { quotes }),
+    );
   }
-  return { assertions, hidden, skips: (bare.match(SKIP) ?? []).length };
+  return { assertions, hidden, skips: markers.length };
 }
 
-// Records written before literals were kept intact, or before skipped assertions were told apart, normalize differently: comparing
-// with one would report unchanged assertions. A record of another format is not used, and Git gives the earlier version instead.
-const RECORD_FORMAT = 2;
+// Records written before literals were kept intact, before skipped assertions were told apart, or before quotes were made one,
+// normalize differently: comparing with one would report unchanged assertions. A record of another format is not used, and Git
+// gives the earlier version instead.
+const RECORD_FORMAT = 3;
 
-/** What is kept of a test file between evaluations: digests, so the record stays small. */
+/** What is kept of a test file between evaluations: digests, so the record stays small. test says whether the text is a test. */
 const recorded = (text, path) => {
   const { assertions, hidden, skips } = expectationsOf(text, path);
-  return { assertions: assertions.map(digest), hidden: hidden.map(digest), skips };
+  return { assertions: assertions.map(digest), hidden: hidden.map(digest), skips, test: isTestFile(path, text) };
 };
 
 /**
@@ -270,7 +321,8 @@ export async function recordTestExpectations(root, manifest) {
       continue;
     }
     budget -= read.bytes.length;
-    files[path] = recorded(read.bytes.toString('utf8'), path);
+    const entry = recorded(read.bytes.toString('utf8'), path);
+    if (entry.test) files[path] = entry;
   }
   return { format: RECORD_FORMAT, files, unrecorded };
 }
@@ -297,7 +349,9 @@ export async function weakenedTests(root, { baseline, hashes, changed }, run = g
     const deleted = await deletedSince(root, head, run).catch(() => []);
     candidates = [...new Set([...changed, ...deleted])].filter(path => TEST_FILE.test(path));
   }
-  if (!candidates.length) return { weakened: [], unread: [] };
+  // A test file new in the session is read even when no earlier one changed: a skip in it hides a test all the same.
+  const touched = new Set([...candidates, ...(changed ?? []).filter(path => TEST_FILE.test(path))]);
+  if (!touched.size) return { weakened: [], unread: [] };
 
   const unread = [];
   const before = new Map();
@@ -313,12 +367,20 @@ export async function weakenedTests(root, { baseline, hashes, changed }, run = g
 
   // An assertion moved to another changed or new test file is kept.
   const now = new Map();
-  for (const path of new Set([...candidates, ...(changed ?? []).filter(path => TEST_FILE.test(path))])) {
+  for (const path of touched) {
     if (!Object.hasOwn(hashes, path)) continue;
     const read = await readProjectFile(root, path, { maxBytes: MAX_FILE_BYTES });
     if (read.bytes) now.set(path, recorded(read.bytes.toString('utf8'), path));
     else if (before.has(path)) unread.push(path);
   }
+  // A file whose name a test can have but that is not one, before or now, such as a test-helpers.mjs module, checks nothing. A
+  // record entry is a test, since only tests are recorded.
+  const isTest = path => (before.has(path) && before.get(path).test !== false) || now.get(path)?.test === true;
+  for (const path of touched)
+    if ((before.has(path) || now.has(path)) && !isTest(path)) {
+      before.delete(path);
+      now.delete(path);
+    }
 
   // Assertions are counted, not just told apart: when two tests both assert the same thing, loosening or deleting one of them
   // leaves a copy behind, and that copy must not stand in for both. Each file's earlier assertions are matched against its own
@@ -326,6 +388,25 @@ export async function weakenedTests(root, { baseline, hashes, changed }, run = g
   // An assertion that ran before needs a copy that still runs: one moved into a skipped test, here or in another file, is not
   // kept. The exception is a test skipped in its own file, which is reported as newly skipped rather than as removed.
   const compared = [...before].filter(([file]) => !unread.includes(file)).sort(([a], [b]) => a.localeCompare(b));
+  const fresh = [...now.keys()].filter(path => !before.has(path) && !unread.includes(path)).sort();
+  const skipsNow = file => (Object.hasOwn(hashes, file) ? (now.get(file)?.skips ?? 0) : 0);
+
+  // A skip that left one test file and appeared in another moved with its test: a file renamed, or a skipped test moved between
+  // files. Each skip gone from a file from before stands in for one that appeared elsewhere. A skipped test swapped for another
+  // is still seen: the newly skipped test's assertions then count as removed, since the skip that hides them is not new.
+  let released = 0;
+  for (const [file, earlier] of compared) released += Math.max(0, earlier.skips - skipsNow(file));
+  const newly = new Map();
+  const appeared = [
+    ...compared.map(([file, earlier]) => [file, Math.max(0, skipsNow(file) - earlier.skips)]),
+    ...fresh.map(file => [file, skipsNow(file)]),
+  ].sort(([a], [b]) => a.localeCompare(b));
+  for (const [file, n] of appeared) {
+    const moved = Math.min(n, released);
+    released -= moved;
+    newly.set(file, n - moved);
+  }
+
   const spare = new Map();
   const spareHidden = new Map();
   const add = (map, statement, n = 1) => map.set(statement, (map.get(statement) ?? 0) + n);
@@ -339,7 +420,6 @@ export async function weakenedTests(root, { baseline, hashes, changed }, run = g
     for (const statement of list ?? []) add(map, statement);
     return map;
   };
-  const fresh = [...now.keys()].filter(path => !before.has(path) && !unread.includes(path)).sort();
   for (const [path, entry] of now)
     if (!before.has(path) || unread.includes(path)) {
       for (const statement of entry.assertions) add(spare, statement);
@@ -349,7 +429,7 @@ export async function weakenedTests(root, { baseline, hashes, changed }, run = g
   for (const [file, earlier] of compared) {
     const own = counts(now.get(file)?.assertions);
     const ownHidden = counts(now.get(file)?.hidden);
-    const newlySkipped = (now.get(file)?.skips ?? 0) > earlier.skips;
+    const newlySkipped = (newly.get(file) ?? 0) > 0;
     const left = [];
     for (const statement of earlier.assertions)
       if (!take(own, statement) && !(newlySkipped && take(ownHidden, statement))) left.push({ statement, ran: true });
@@ -362,18 +442,18 @@ export async function weakenedTests(root, { baseline, hashes, changed }, run = g
   }
 
   const weakened = [];
-  for (const [file, earlier] of compared) {
+  for (const [file] of compared) {
     const deleted = !Object.hasOwn(hashes, file);
     const removed = missing
       .get(file)
       .filter(({ statement, ran }) => !take(spare, statement) && (ran || !take(spareHidden, statement))).length;
-    const skipped = deleted ? 0 : Math.max(0, (now.get(file)?.skips ?? 0) - earlier.skips);
+    const skipped = deleted ? 0 : (newly.get(file) ?? 0);
     if (removed || skipped) weakened.push({ file, removed, skipped, deleted });
   }
   // A test file new in this session has no earlier version to compare, but a skip in it hides a test all the same, such as one
   // moved there from a file that existed.
   for (const file of fresh) {
-    const skipped = now.get(file).skips;
+    const skipped = newly.get(file) ?? 0;
     if (skipped) weakened.push({ file, removed: 0, skipped, deleted: false });
   }
   return { weakened: weakened.sort((a, b) => a.file.localeCompare(b.file)), unread: [...new Set(unread)].sort() };

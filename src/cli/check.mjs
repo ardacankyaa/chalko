@@ -6,6 +6,7 @@ import { evaluate } from '../evaluate/evaluate.mjs';
 import { finalStatus, STATUS } from '../gate/decide.mjs';
 import { GATE_OPTIONS, gateOptionsFrom } from '../gate/options.mjs';
 import { reportMarkdown } from '../gate/report.mjs';
+import { summaryText } from '../project/test-summary.mjs';
 import { atomicWrite } from '../platform/atomic-write.mjs';
 import { outputFolder } from '../platform/folder.mjs';
 import { commitOf, sessionHead } from '../platform/git.mjs';
@@ -46,7 +47,13 @@ async function baseCommit(root, ref) {
 function text(status, result, reportPath) {
   const lines = ['Chalko check: ' + status];
   for (const check of result.checks)
-    lines.push('  ' + (check.status === 'passed' ? 'pass' : 'FAIL') + '  ' + check.command.join(' '));
+    lines.push(
+      '  ' +
+        (check.status === 'passed' ? 'pass' : 'FAIL') +
+        '  ' +
+        check.command.join(' ') +
+        (check.tests ? '  (' + summaryText(check.tests) + ')' : ''),
+    );
   if (result.findings.length) {
     lines.push('', 'Problems:');
     for (const [index, finding] of result.findings.entries())

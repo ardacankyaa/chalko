@@ -13,6 +13,8 @@ import { blockingFindings } from '../gate/decide.mjs';
 import { reviewSource } from '../review/source.mjs';
 import { renderedViews, reviewVisual } from '../review/visual.mjs';
 import { recordTestExpectations, weakenedTests } from '../project/test-expectations.mjs';
+import { testFiles } from '../project/test-files.mjs';
+import { summaryText, testSummary } from '../project/test-summary.mjs';
 
 const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
 const LOG_TAIL_LINES = 20;
@@ -20,7 +22,7 @@ const LOG_TAIL_CHARS = 1500;
 
 const sha256 = text => createHash('sha256').update(text).digest('hex');
 
-/** Findings a person may accept. A failing or blocked check, an edited validator and a weakened test are never accepted: the gate could not
+/** Findings a person may accept. A failing or blocked check, a check that passed no test, an edited validator and a weakened test are never accepted: the gate could not
  * verify the work, and accepting them would turn that into Verified. Behavior without a test is exempted in chalko.config.json
  * (regressionTests.exempt), where the exemption is pinned and reviewed like the rest of the config. */
 // A rendered UI problem is a failing check like any other: what the project tolerates is set in ui.thresholds, which the install
@@ -137,7 +139,27 @@ async function runChecks(manifest, { deadline, execute }) {
       cwd: check.cwd ?? manifest.root,
       timeoutMs: Math.min(remaining, CHECK_TIMEOUT_MS),
     });
-    ran.push({ id: check.id, command: check.command, status: result.status, exitCode: result.exitCode ?? null });
+    // Chalko's own checks print no test summary; a project check's counts are read where its runner's summary can be.
+    const tests = check.builtIn ? null : testSummary(result.output);
+    ran.push({
+      id: check.id,
+      command: check.command,
+      status: result.status,
+      exitCode: result.exitCode ?? null,
+      ...(tests ? { tests } : {}),
+    });
+    // A check that passed with no test passing verified nothing: every test was skipped or todo, or none was found. Without a
+    // summary Chalko can read, the exit code decides, as for any check.
+    if (result.status === 'passed' && tests?.passed === 0)
+      findings.push({
+        key: findingKey('no-tests', check.id),
+        kind: 'no-tests',
+        check: check.id,
+        severity: 'high',
+        title: subject + ' passed without passing a test',
+        command: check.command.join(' '),
+        detail: summaryText(tests),
+      });
     // Chalko's own checks exit 2 when they could not run at all, without Chrome or with nothing to render. That is for the person
     // to fix, so it is Blocked rather than sent back to the agent.
     if (result.status !== 'passed' && check.builtIn && result.exitCode === 2)
@@ -294,12 +316,16 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
   // The inventory lists only files on disk, and Git lists a deleted file apart from the changed ones. A snapshot holds the
   // validators it saw, so it names a deleted one itself; with Git as the only record, the deleted validators are added here.
   const deletedValidators = validatorPaths(changed.deleted ?? [], manifest, [], inventory.checkTargets);
+  const candidates = [...inventory.paths, ...deletedValidators, ...(snapshot?.validators ?? [])];
+  // A check script named like a Node test, such as test-all.mjs, is a validator; one that holds tests is a test.
+  const tests = await testFiles(root, candidates);
   for (const path of editedValidators(
     [...inventory.paths, ...deletedValidators],
     hashes,
     snapshot,
     changedSet && new Set([...changedSet, ...deletedValidators]),
     inventory.protectedInputs,
+    path => tests.has(path),
   ))
     findings.push({
       key: findingKey('validator', path),
@@ -312,8 +338,8 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
         (Object.hasOwn(hashes, path) ? 'changed' : 'was deleted') +
         ' during this session',
     });
-  const tests = await weakenedTests(root, { baseline, hashes, changed: changed.paths });
-  for (const item of tests.weakened)
+  const weakened = await weakenedTests(root, { baseline, hashes, changed: changed.paths });
+  for (const item of weakened.weakened)
     findings.push({
       key: findingKey('test', item.file),
       kind: 'test',
@@ -321,11 +347,11 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
       file: item.file,
       title: weakenedTitle(item),
     });
-  if (tests.unread.length)
+  if (weakened.unread.length)
     coverage.push(
       'Chalko could not read the earlier version of ' +
-        tests.unread.slice(0, 3).join(', ') +
-        (tests.unread.length > 3 ? ', …' : '') +
+        weakened.unread.slice(0, 3).join(', ') +
+        (weakened.unread.length > 3 ? ', …' : '') +
         ', so it did not compare what those tests check.',
     );
 

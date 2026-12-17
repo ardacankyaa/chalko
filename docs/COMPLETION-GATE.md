@@ -21,7 +21,7 @@ A cycle starts with your prompt and ends when the agent is allowed to stop.
 | Part              | Fails when                                                                                     |
 | ----------------- | ---------------------------------------------------------------------------------------------- |
 | Config pin        | `chalko.config.json` no longer matches the hash `install-hooks` recorded (Blocked)             |
-| Project checks    | a required check exits non-zero, times out or cannot run                                       |
+| Project checks    | a required check exits non-zero, times out or cannot run, or passes with no test passing       |
 | Validators        | the session edited a validator: a check script, criteria file, tool config or dependency file  |
 | Existing tests    | a test from before the session lost an assertion, gained a skip, or was deleted without a move |
 | Regression rule   | a changed behavior file has no added or changed test that references it and a check runs       |
@@ -42,6 +42,11 @@ Discovered without running project code:
 - `python -m pytest`, `go test ./...` and `cargo test --offline` where those projects are found;
 - the checks in `chalko.config.json`, which replace a discovered check with the same `id`.
 
+Where a check runs Node's test runner with its default reporter or TAP, the gate reads the runner's summary and reports
+the counts. A check that passes while no test passed, because every test was skipped or todo or none was found, did not
+verify anything and is sent back. Output without a summary Chalko reads, such as another runner's, is judged by the exit
+code alone; it is never Needs review for that reason.
+
 A check whose script delegates to another command the gate cannot see through (for example a workspace task through
 `nx`) is reported as unable to run, with the reason. Configure its exact argv instead.
 
@@ -52,15 +57,28 @@ could make failing work pass:
 
 - the files the checks run, also through npm scripts (`npm run test` → `scripts/check.mjs`);
 - criteria files: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `TASK.md`, `REQUIREMENTS.md`, `ACCEPTANCE.md`,
-  `ACCEPTANCE-CRITERIA.md`, `DESIGN.md`, `BRIEF.md` and `SKILL.md` at any depth, and the files in `criteriaFiles`;
+  `ACCEPTANCE-CRITERIA.md`, `DESIGN.md`, `BRIEF.md` and `SKILL.md` at any depth, skills in `.claude/` and `.agents/`
+  included, and the files in `criteriaFiles`;
 - tool configuration: `tsconfig*.json`, ESLint, Prettier, Vitest, Jest, Playwright, pytest and Ruff configs;
 - dependency files of any ecosystem: manifests, lockfiles and package-manager configs. `.npmrc` is never read.
 
 Test files are not validators: the regression rule needs the agent to add and update tests. Instead, the gate compares
 each test file that existed before the session with its earlier version. An assertion is a statement that starts with a
 common assertion call (`assert…`, `expect(…)`, `self.assert…`, `t.is(…)`, `require.X(…)`, `.should` and others), read to
-its closing bracket and compared without whitespace, so reformatting is not a change. Commented-out assertions count as
-removed. New test files, new assertions and assertions moved to another test file are fine.
+its closing bracket and compared without whitespace outside literals, so reformatting is not a change. In JavaScript,
+TypeScript and Python, `'a'` and `"a"` are the same literal. Commented-out assertions count as removed, and so does an
+existing assertion whose expected value changed: the gate cannot tell an update from a loosening, so a person decides. New
+test files, new tests and assertions moved to another test file are fine.
+
+A skip hides a test: `test.skip`, `it.todo`, `xit`, a `{ skip: true }` or `{ todo: true }` option of a test call, node:test's
+`t.skip()` and `t.todo()`, pytest and unittest skips, Go's `t.Skip()`, JUnit's `@Disabled` and Rust's `#[ignore]`. A new
+skip is reported in an existing test file and in a new one, with or without a prompt snapshot. An object with a `skip` key
+anywhere else is test data. A file renamed or moved with a skip it already had is not newly skipped.
+
+A file is a test by its name: a `test/`, `tests/`, `__tests__/` or `spec/` folder, `*.test.*`, `*.spec.*`, `test_*.py`,
+`*_test.go`. Node's runner also runs `test.mjs`, `test-*.mjs`, `*-test.mjs` and `*_test.mjs` by default; a file with one of
+those names is a test too, unless it is a module: it exports something and neither imports a test framework nor calls
+`test()`, `it()`, `describe()` or `suite()`. A module such as `test-runs.mjs` is behavior like any other source file.
 
 ### Regression rule
 
@@ -68,6 +86,12 @@ Each behavior file changed in the session needs an added or changed test that re
 A reference is a resolved import, the file's path in the test text, a Python module import, a Go test in the same
 package, or for Java, Kotlin, C#, Swift, Rust, Ruby and PHP the file's name as a whole word. It is evidence the test
 exercises the file, not proof.
+
+A change to layout alone is not behavior and needs no test: comments, blank lines, spacing between tokens, line breaks
+where the language goes on across them, and in JavaScript, TypeScript and Python the choice of quotes. In JavaScript and
+TypeScript a trailing comma and the brackets of `(x) => x` are layout too, so a file Prettier reformatted needs no new
+test. A semicolon added or removed is behavior, since it can change where a statement ends. This covers JavaScript and
+TypeScript without JSX, Python, Go and Java; in any other file every change counts.
 
 Turn the rule off with `--allow-untested`, or exempt paths in `regressionTests.exempt`.
 

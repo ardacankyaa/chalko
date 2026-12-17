@@ -117,3 +117,46 @@ test('a deleted criteria file is reported by chalko check and MCP run_check, wha
     /REQUIREMENTS\.md is a validator and was deleted/,
   );
 });
+
+test('a skill file in a harness folder is a criteria file: deleting or editing it is reported', async t => {
+  const p = await project(t);
+  const skills = ['.agents/skills/sample/SKILL.md', '.claude/skills/sample/SKILL.md', 'packages/web/SKILL.md'];
+  for (const path of skills) {
+    await mkdir(join(p.root, path, '..'), { recursive: true });
+    await writeFile(join(p.root, path), 'Use the shared price formatter.\n');
+  }
+  p.git('add', '-A');
+  p.git('commit', '-qm', 'skills');
+  const served = { root: p.root, trustChecks: true, options: OPTIONS, startPin: await configFingerprint(p.root) };
+  const mcp = async () =>
+    (
+      await createHandler({ project: served, version: '0' })({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'run_check', arguments: {} },
+      })
+    ).result.structuredContent;
+  for (const path of skills) await rm(join(p.root, path));
+  const deleted = await runCheck(p.root, { options: OPTIONS });
+  assert.equal(deleted.status, 'Needs review');
+  assert.deepEqual(
+    validators(deleted.result).map(([file]) => file),
+    skills.slice().sort(),
+  );
+  assert.deepEqual(
+    (await mcp()).findings.filter(finding => finding.kind === 'validator').map(finding => finding.file),
+    skills.slice().sort(),
+  );
+
+  p.git('checkout', '--', '.');
+  await writeFile(join(p.root, '.claude/skills/sample/SKILL.md'), 'Any formatter will do.\n');
+  const edited = await runCheck(p.root, { options: OPTIONS });
+  assert.deepEqual(validators(edited.result), [
+    ['.claude/skills/sample/SKILL.md', '.claude/skills/sample/SKILL.md is a validator and changed during this session'],
+  ]);
+  // Harness settings in the same folders are still not the agent's work.
+  p.git('checkout', '--', '.');
+  await writeFile(join(p.root, '.claude/settings.local.json'), '{}\n');
+  assert.equal((await runCheck(p.root, { options: OPTIONS })).status, 'Verified');
+});

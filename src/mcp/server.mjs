@@ -85,7 +85,11 @@ export function createHandler({ project, version, env, deps = {} }) {
       const { result } = checked;
       return {
         status: checked.status,
-        checks: result.checks.map(check => ({ id: check.id, status: check.status })),
+        checks: result.checks.map(check => ({
+          id: check.id,
+          status: check.status,
+          ...(check.tests ? { tests: check.tests } : {}),
+        })),
         findings: result.findings.map(listed),
         coverage: result.coverage,
         acceptedCount: result.acceptedCount,

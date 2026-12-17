@@ -1,5 +1,6 @@
 // What the agent and the person read: the continuation reason, the short stop message and .chalko/gate-report.md.
 import { MAX_REASON } from './protocol.mjs';
+import { summaryText } from '../project/test-summary.mjs';
 
 // Room for a check's 1,500-character log excerpt and its fence, so a cut never leaves a code block open.
 const MAX_ITEM_CHARS = 2000;
@@ -25,6 +26,14 @@ function itemText(finding) {
       ]
         .filter(Boolean)
         .join('\n');
+    case 'no-tests':
+      return (
+        'Check ' +
+        finding.check +
+        ' passed, but no test in it passed (' +
+        finding.detail +
+        '). A skipped or todo test checks nothing: make the tests run and pass, or stop and explain why they cannot.'
+      );
     case 'validator':
       return (
         finding.file +
@@ -100,7 +109,14 @@ export function reportMarkdown({ harness, verdict, result, round, maxRounds, at 
   ];
   if (result.checks.length) {
     lines.push('## Checks', '');
-    for (const check of result.checks) lines.push('- `' + check.command.join(' ') + '`: ' + check.status);
+    for (const check of result.checks)
+      lines.push(
+        '- `' +
+          check.command.join(' ') +
+          '`: ' +
+          check.status +
+          (check.tests ? ' (' + summaryText(check.tests) + ')' : ''),
+      );
     lines.push('');
   }
   if (result.findings.length) {

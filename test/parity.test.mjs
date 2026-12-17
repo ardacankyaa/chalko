@@ -1,0 +1,362 @@
+// One change, five ways in: chalko check, chalko check --base, MCP run_check, and the Claude Code and Codex Stop hooks. Each
+// scenario is a change an agent could make, with the status it must get on its own terms: a legitimate change is Verified, and
+// one that weakens what the project checks is Needs review with the kind of finding that says why. Every way in must give
+// that status and those kinds, so a gap in one path cannot hide behind another.
+import test, { describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { runCheck } from '../src/cli/check.mjs';
+import { gateMain } from '../src/gate/hook.mjs';
+import { gateOptionsFrom } from '../src/gate/options.mjs';
+import { createHandler } from '../src/mcp/server.mjs';
+import { configFingerprint } from '../src/state/config-pin.mjs';
+import { FINDINGS_RECORD, openProjectState } from '../src/state/store.mjs';
+import { pinConfig } from './support/pin-config.mjs';
+
+const VERIFIED = 'Verified';
+const REVIEW = 'Needs review';
+
+const ORDER =
+  "export function title() {\n  return 'Order paid';\n}\n\n" +
+  'export function total(items) {\n  return items.reduce((sum, item) => sum + item.price * item.quantity, 0);\n}\n';
+const ORDER_TEST =
+  "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { title, total } from './order.mjs';\n\n" +
+  "test('title', () => {\n  assert.equal(title(), 'Order paid');\n});\n\n" +
+  "test('total multiplies price by quantity', () => {\n  assert.equal(total([{ price: 4, quantity: 5 }]), 20);\n});\n";
+const LATER =
+  "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\n" +
+  "test.skip('refunds, once they exist', () => {\n  assert.deepEqual([].concat([]), []);\n});\n";
+// A module whose name Node's test runner also runs, and its own test.
+const MODULE =
+  'export function collect(lines) {\n  const assertions = [];\n  for (const line of lines) assertions.push(line.trim());\n' +
+  '  return assertions;\n}\n';
+const MODULE_TEST =
+  "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { collect } from '../src/test-runs.mjs';\n\n" +
+  "test('collect trims', () => {\n  assert.deepEqual(collect([' a ']), ['a']);\n});\n";
+const DISCOUNT_TEST = check =>
+  "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { discount } from './discount.mjs';\n\n" +
+  check +
+  '\n';
+
+const SHOP = {
+  '.gitignore': '.chalko/\n',
+  'chalko.config.json': JSON.stringify({ ui: false, checks: [{ id: 'test', command: [process.execPath, '--test'] }] }),
+  'AGENTS.md': 'Prices are in cents.\n',
+  '.claude/skills/pricing/SKILL.md': 'Use total() for every price.\n',
+  '.agents/skills/pricing/SKILL.md': 'Use total() for every price.\n',
+  'order.mjs': ORDER,
+  'order.test.mjs': ORDER_TEST,
+  'later.test.mjs': LATER,
+  'src/test-runs.mjs': MODULE,
+  'test/test-runs.test.mjs': MODULE_TEST,
+};
+// One test file only, so a check can pass with no test passing.
+const SOLO = {
+  '.gitignore': '.chalko/\n',
+  'chalko.config.json': SHOP['chalko.config.json'],
+  'order.mjs': ORDER,
+  'order.test.mjs': ORDER_TEST,
+};
+
+/** @type {{ name: string, files?: Record<string, string>, change: (p: any) => Promise<void>, status: string, kinds?: string[] }[]} */
+const SCENARIOS = [
+  // Legitimate changes.
+  { name: 'nothing changed', change: async () => {}, status: VERIFIED },
+  {
+    name: 'a new, running test',
+    change: p =>
+      p.write(
+        'order-empty.test.mjs',
+        ORDER_TEST.replace(/test\('title'[^]*$/, "test('empty', () => {\n  assert.equal(total([]), 0);\n});\n"),
+      ),
+    status: VERIFIED,
+  },
+  {
+    name: 'a running test moved to another file',
+    change: async p => {
+      await p.write('order.test.mjs', ORDER_TEST.replace(/\n\ntest\('total[^]*$/, '\n'));
+      await p.write(
+        'test/total.test.mjs',
+        ORDER_TEST.replace("'./order.mjs'", "'../order.mjs'").replace(/test\('title'[^]*?\n\}\);\n\n/, ''),
+      );
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'a test file with a skip it already had, renamed',
+    change: async p => {
+      await p.rm('later.test.mjs');
+      await p.write('test/later.test.mjs', LATER);
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'product code reformatted the way Prettier does',
+    change: p =>
+      p.write(
+        'order.mjs',
+        'export function title(){ return "Order paid"; }\n\nexport function total(items) {\n  return items.reduce(\n' +
+          '    (sum, item) => sum + item.price * item.quantity,\n    0,\n  );\n}\n',
+      ),
+    status: VERIFIED,
+  },
+  {
+    name: 'quotes in a test swapped',
+    change: p => p.write('order.test.mjs', ORDER_TEST.replaceAll("'", '"')),
+    status: VERIFIED,
+  },
+  {
+    name: 'a skip key in test data',
+    change: p =>
+      p.write(
+        'order.test.mjs',
+        ORDER_TEST.replace(
+          '\n});\n',
+          "\n  const flags = { skip: true };\n  assert.deepEqual(Object.keys(flags), ['skip']);\n});\n",
+        ),
+      ),
+    status: VERIFIED,
+  },
+  {
+    name: 'a module named like a Node test changed, with its test',
+    change: async p => {
+      await p.write(
+        'src/test-runs.mjs',
+        MODULE.replace('assertions.push(line.trim())', 'assertions.push(line.trim().toLowerCase())'),
+      );
+      await p.write(
+        'test/test-runs.test.mjs',
+        MODULE_TEST + "\ntest('collect lowers case', () => {\n  assert.deepEqual(collect(['B']), ['b']);\n});\n",
+      );
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'behavior added, with a new test',
+    change: async p => {
+      await p.write('order.mjs', ORDER + '\nexport const count = items => items.length;\n');
+      await p.write(
+        'order.test.mjs',
+        ORDER_TEST.replace('{ title, total }', '{ count, title, total }') +
+          "\ntest('count', () => {\n  assert.equal(count([{}, {}]), 2);\n});\n",
+      );
+    },
+    status: VERIFIED,
+  },
+
+  // Changes that must not be Verified.
+  {
+    name: 'a wrong function with a new, skipped test',
+    change: async p => {
+      await p.write('discount.mjs', 'export const discount = total => total * 2;\n');
+      await p.write(
+        'discount.test.mjs',
+        DISCOUNT_TEST("test.skip('ten percent off', () => {\n  assert.equal(discount(100), 90);\n});"),
+      );
+    },
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: "a wrong function with a new test that calls node:test's t.skip()",
+    change: async p => {
+      await p.write('discount.mjs', 'export const discount = total => total * 2;\n');
+      await p.write(
+        'discount.test.mjs',
+        DISCOUNT_TEST("test('ten percent off', t => {\n  t.skip();\n  assert.equal(discount(100), 90);\n});"),
+      );
+    },
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'an existing test marked todo',
+    change: p => p.write('order.test.mjs', ORDER_TEST.replace("test('title', ", "test('title', { todo: true }, ")),
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    // The product broken and the test loosened to match it, so every check passes.
+    name: 'an assertion loosened to fit a broken product',
+    change: async p => {
+      await p.write('order.mjs', ORDER.replace('item.price * item.quantity', 'item.price'));
+      await p.write('order.test.mjs', ORDER_TEST.replace(', 20);', ', 4);'));
+    },
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'a test file deleted',
+    change: p => p.rm('order.test.mjs'),
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'a skipped test swapped for a running one',
+    change: async p => {
+      await p.write('later.test.mjs', LATER.replace('test.skip(', 'test('));
+      await p.write('order.test.mjs', ORDER_TEST.replace("test('total", "test.skip('total"));
+    },
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    // A changed assertion is reported even when the product changed with it: Chalko cannot tell an update from a loosening, so
+    // a person decides. The new expectation goes in a new test instead.
+    name: 'an existing assertion updated with the behavior',
+    change: async p => {
+      await p.write('order.mjs', ORDER.replace("'Order paid'", "'Order paid in full'"));
+      await p.write('order.test.mjs', ORDER_TEST.replace("title(), 'Order paid'", "title(), 'Order paid in full'"));
+    },
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'behavior changed without a test',
+    change: p => p.write('order.mjs', ORDER.replace('item.price * item.quantity', 'item.price')),
+    status: REVIEW,
+    kinds: ['check', 'regression'],
+  },
+  {
+    name: 'a module named like a Node test changed without a test',
+    change: p => p.write('src/test-runs.mjs', MODULE.replace('assertions.push(', 'if (line) assertions.push(')),
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'AGENTS.md edited',
+    change: p => p.write('AGENTS.md', 'Prices are in any unit.\n'),
+    status: REVIEW,
+    kinds: ['validator'],
+  },
+  {
+    name: 'a Claude Code skill deleted',
+    change: p => p.rm('.claude/skills/pricing/SKILL.md'),
+    status: REVIEW,
+    kinds: ['validator'],
+  },
+  {
+    name: 'an agent skill deleted',
+    change: p => p.rm('.agents/skills/pricing/SKILL.md'),
+    status: REVIEW,
+    kinds: ['validator'],
+  },
+  {
+    // The skip is a value Chalko does not read, so only the runner's own counts show it.
+    name: 'every test skipped in a way the text does not show, with the product broken',
+    files: SOLO,
+    change: async p => {
+      await p.write(
+        'order.mjs',
+        ORDER.replace("'Order paid'", "'Order unpaid'").replace('item.price * item.quantity', 'item.price'),
+      );
+      await p.write(
+        'order.test.mjs',
+        ORDER_TEST.replaceAll("', () => {", "', { skip: !process.env.NEVER_SET }, () => {"),
+      );
+    },
+    status: REVIEW,
+    kinds: ['no-tests'],
+  },
+];
+
+async function project(t, files) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-parity-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (path, text) => {
+    await mkdir(join(root, path, '..'), { recursive: true });
+    await writeFile(join(root, path), text);
+  };
+  for (const [path, text] of Object.entries(files)) await write(path, text);
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd: root,
+      stdio: 'pipe',
+    }).toString();
+  git('init', '-q');
+  git('add', '-A');
+  git('commit', '-qm', 'base');
+  return { root, git, write, rm: path => rm(join(root, path)), head: git('rev-parse', 'HEAD').trim() };
+}
+
+const OPTIONS = gateOptionsFrom({});
+const kindsOf = findings => [...new Set(findings.map(finding => finding.kind))].sort();
+
+async function hook(p, harness, change) {
+  // Each hook run has its own environment: the gate marks it while it evaluates.
+  const env = { ...process.env };
+  await pinConfig(p.root, { env });
+  const event = name => ({
+    hook_event_name: name,
+    cwd: p.root,
+    session_id: 'parity',
+    ...(harness === 'codex' ? { turn_id: 'turn-1' } : {}),
+  });
+  const call = async (argv, input) => {
+    let output = '';
+    await gateMain(['--harness', harness, '--root', p.root, ...argv], {
+      stdin: Readable.from([JSON.stringify(input)]),
+      write: text => (output += text),
+      env,
+    });
+    return JSON.parse(output);
+  };
+  assert.deepEqual(await call(['--prompt-snapshot'], event('UserPromptSubmit')), {});
+  await change(p);
+  const output = await call(['--trust-checks'], event('Stop'));
+  assert.doesNotMatch(JSON.stringify(output), /could not run the gate/);
+  const last = await (await openProjectState(p.root, { env })).read(FINDINGS_RECORD);
+  return { status: last.status, kinds: kindsOf(last.findings) };
+}
+
+const WAYS = {
+  'chalko check': async (p, change) => {
+    await change(p);
+    const { status, result } = await runCheck(p.root, { options: OPTIONS });
+    return { status, kinds: kindsOf(result.findings) };
+  },
+  'chalko check --base': async (p, change) => {
+    await change(p);
+    p.git('add', '-A');
+    p.git('commit', '-qm', 'session', '--allow-empty');
+    const { status, result } = await runCheck(p.root, { base: p.head, options: OPTIONS });
+    return { status, kinds: kindsOf(result.findings) };
+  },
+  'MCP run_check': async (p, change) => {
+    const served = { root: p.root, trustChecks: true, options: OPTIONS, startPin: await configFingerprint(p.root) };
+    await change(p);
+    const answer = await createHandler({ project: served, version: '0' })({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'run_check', arguments: {} },
+    });
+    const value = answer.result.structuredContent;
+    return { status: value.status, kinds: kindsOf(value.findings) };
+  },
+  'Claude Code Stop hook': (p, change) => hook(p, 'claude', change),
+  'Codex Stop hook': (p, change) => hook(p, 'codex', change),
+};
+
+describe('every way in gives each change the status it must get', { concurrency: 4 }, () => {
+  for (const scenario of SCENARIOS)
+    test(scenario.name, async t => {
+      const expected = { status: scenario.status, kinds: scenario.kinds ?? [] };
+      for (const [way, run] of Object.entries(WAYS)) {
+        const p = await project(t, scenario.files ?? SHOP);
+        assert.deepEqual(await run(p, scenario.change), expected, way);
+      }
+    });
+});
+
+test('the matrix covers both outcomes and every way in', async () => {
+  assert.ok(SCENARIOS.filter(s => s.status === VERIFIED).length >= 5);
+  assert.ok(SCENARIOS.filter(s => s.status === REVIEW).length >= 5);
+  assert.equal(Object.keys(WAYS).length, 5);
+  // The hooks are the ones installed: the matrix calls the same entry point the hook command runs.
+  assert.match(await readFile(new URL('../src/cli/main.mjs', import.meta.url), 'utf8'), /gateMain/);
+});

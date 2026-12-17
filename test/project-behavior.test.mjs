@@ -72,3 +72,54 @@ test('files whose markup can look like a comment are not covered', () => {
     assert.equal(behaviorText('x', path), null);
   assert.equal(behaviorText('x'.repeat(1024 * 1024 + 1), 'a.js'), null);
 });
+
+test('what Prettier changes in JavaScript and TypeScript is layout', () => {
+  same(
+    'src/order.mjs',
+    "export function title(){ return 'Order paid'; }\n",
+    'export function title() {\n  return "Order paid";\n}\n',
+  );
+  // A file as written, and as Prettier 3 prints it: spaces, line breaks, quotes, trailing commas and (x) => x.
+  same(
+    'src/cart.ts',
+    "import {total} from './total';\nexport const lines = items => items.map(item=>({name:item.name, price: total([item],{tax:true})}));\n" +
+      "export const label = (n: number) => n === 1 ? 'one item' : 'It\\'s ' + n;\n",
+    'import { total } from "./total";\nexport const lines = (items) =>\n  items.map((item) => ({\n    name: item.name,\n' +
+      '    price: total([item], { tax: true }),\n  }));\nexport const label = (n: number) =>\n  n === 1 ? "one item" : "It\'s " + n;\n',
+  );
+  same('a.mjs', 'call(\n  first,\n  second,\n);\n', 'call(first, second);\n');
+  same(
+    'a.mjs',
+    'const value = promise\n  .then(read)\n  .catch(fail);\n',
+    'const value = promise.then(read).catch(fail);\n',
+  );
+});
+
+test('a layout change that changes what JavaScript does is still a change', () => {
+  // [,] has one element and [] none; a string's text is not its quotes.
+  differ('a.mjs', 'const a = [,];\n', 'const a = [];\n');
+  differ('a.mjs', "const s = 'Order paid';\n", 'const s = "Orderpaid";\n');
+  differ('a.mjs', "const s = 'a\\'b';\n", 'const s = "a\\"b";\n');
+  // A line break ends a statement after return and the TypeScript words, and turns a++ into ++b.
+  differ('a.ts', 'type\nName = 1;\n', 'type Name = 1;\n');
+  differ('a.mjs', 'a\n++b;\n', 'a++\nb;\n');
+  differ('a.mjs', 'c = a + +b;\n', 'c = a ++b;\n');
+  differ('a.mjs', 'f(x) => x;\n', 'f x => x;\n');
+  // A semicolon can decide where a statement ends, so adding one is not layout.
+  differ('a.mjs', 'a\n(b)\n', 'a;\n(b)\n');
+});
+
+test('what Black and gofmt change is layout, where the language allows it', () => {
+  same(
+    'app/cart.py',
+    "total = sum(price(item,\n                tax=True) for item in items)\nprint('done')\n",
+    'total = sum(price(item, tax=True) for item in items)\nprint("done")\n',
+  );
+  // Outside brackets a Python line break ends the statement, and a raw string keeps its backslashes.
+  differ('app/cart.py', 'x = 1\ny = 2\n', 'x = 1; y = 2\n');
+  differ('app/cart.py', "s = r'\\''\n", "s = '\\''\n");
+  same('main.go', 'func f(a,b int) int {\n\treturn a+b\n}\n', 'func f(a, b int) int {\n\treturn a + b\n}\n');
+  // 'a' is a rune in Go and "a" a string.
+  differ('main.go', "x := 'a'\n", 'x := "a"\n');
+  differ('main.go', 'x := a\n(b)\n', 'x := a(b)\n');
+});

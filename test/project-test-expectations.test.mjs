@@ -473,5 +473,142 @@ test('a record in an earlier format is not compared; Git gives the earlier versi
     weakened: [],
     unread: [],
   });
-  assert.equal((await recordTestExpectations(p.root, now)).format, 2);
+  assert.equal((await recordTestExpectations(p.root, now)).format, 3);
+  // A 2.0.2 record (format 2) kept quotes as written, so it is not compared either.
+  const older = {
+    ...baseline,
+    tests: {
+      format: 2,
+      files: { 'cart.test.mjs': { assertions: ['0123456789abcdef'], hidden: [], skips: 0 } },
+      unrecorded: 0,
+    },
+  };
+  assert.deepEqual((await weakenedTests(p.root, { baseline: older, hashes, changed: ['cart.test.mjs'] })).weakened, []);
+});
+
+/** What the Stop hook compares: the record taken at the prompt, and the project now. */
+async function sincePrompt(p, baseline) {
+  const manifest = await discover(p.root);
+  const hashes = installHashes(manifest);
+  const changed = Object.keys({ ...baseline.files, ...hashes }).filter(path => baseline.files[path] !== hashes[path]);
+  return (await weakenedTests(p.root, { baseline, hashes, changed })).weakened;
+}
+
+const promptBaseline = async p => {
+  const manifest = await discover(p.root);
+  return { head: p.head, files: installHashes(manifest), tests: await recordTestExpectations(p.root, manifest) };
+};
+
+test('a new test file that skips a test is reported with a prompt snapshot too, when no earlier test changed', async t => {
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': CART_TEST,
+  });
+  const baseline = await promptBaseline(p);
+  await p.write('discount.test.mjs', CART_TEST.replace("test('total", "test.skip('total"));
+  const reported = [{ file: 'discount.test.mjs', removed: 0, skipped: 1, deleted: false }];
+  assert.deepEqual(await sincePrompt(p, baseline), reported);
+  assert.deepEqual((await sinceCommit(p)).weakened, reported);
+});
+
+test("node:test's t.skip() and t.todo() and the todo option skip a test; a skip key in test data does not", async t => {
+  const SKIPPING =
+    "test('total', t => {\n  t.skip('later');\n  assert.equal(total(items), 20);\n});\ntest('b', () => {\n  assert.ok(b);\n});\n";
+  assert.deepEqual(expectationsOf(SKIPPING, 'cart.test.mjs'), {
+    assertions: ['assert.ok(b)'],
+    hidden: ['assert.equal(total(items),20)'],
+    skips: 1,
+  });
+  assert.equal(expectationsOf("test('a', async ctx => {\n  ctx.todo();\n});\n").skips, 1);
+  assert.equal(expectationsOf("it('a', { todo: 'later' }, () => {});\n").skips, 1);
+  assert.equal(expectationsOf("t.test('a', { skip: true }, () => {});\n").skips, 1);
+  // An object with a skip key is data unless it is an option of a test call.
+  for (const data of [
+    "const cases = [{ name: 'a', skip: true }];\n",
+    "test('a', () => {\n  assert.deepEqual(parse('--skip'), { skip: true });\n});\n",
+    "test.each([{ skip: true }])('a', () => {});\n",
+    "test('a', () => {\n  send({ todo: 'call back' });\n});\n",
+  ])
+    assert.equal(expectationsOf(data).skips, 0, data);
+  // So editing such data in a test from before the session is not a newly skipped test.
+  const CASES =
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './cart.mjs';\n\n" +
+    "const cases = [{ items: [], skip: false }];\ntest('total', () => {\n  assert.equal(total([{ price: 4, quantity: 5 }]), 20);\n});\n";
+  const p = await project(t, { 'cart.mjs': CART, 'cart.test.mjs': CASES });
+  await p.write('cart.test.mjs', CASES.replace('skip: false', 'skip: true'));
+  assert.deepEqual((await sinceCommit(p)).weakened, []);
+  await p.write(
+    'cart.test.mjs',
+    CASES.replace('\n  assert.equal', '\n  t.skip();\n  assert.equal').replace('() => {', 't => {'),
+  );
+  assert.deepEqual((await sinceCommit(p)).weakened, [
+    { file: 'cart.test.mjs', removed: 0, skipped: 1, deleted: false },
+  ]);
+});
+
+test('a test file renamed with the skip it already had is not newly skipped; a skip swapped for another is', async t => {
+  const SKIPPED =
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\ntest.skip('later', () => {\n  assert.ok(later());\n});\n";
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': CART_TEST,
+    'later.test.mjs': SKIPPED,
+  });
+  const baseline = await promptBaseline(p);
+  await p.rm('later.test.mjs');
+  await p.write('test/later.test.mjs', SKIPPED);
+  assert.deepEqual((await sinceCommit(p)).weakened, []);
+  assert.deepEqual(await sincePrompt(p, baseline), []);
+
+  // The old skip lifted and a running test skipped instead: one more test hides its assertion.
+  await p.write('test/later.test.mjs', SKIPPED.replace('test.skip(', 'test('));
+  await p.write('cart.test.mjs', CART_TEST.replace("test('total", "test.skip('total"));
+  const swapped = [{ file: 'cart.test.mjs', removed: 1, skipped: 0, deleted: false }];
+  assert.deepEqual((await sinceCommit(p)).weakened, swapped);
+  assert.deepEqual(await sincePrompt(p, baseline), swapped);
+});
+
+test("changing an assertion's quotes is not a change where both quotes make the same string", async t => {
+  const same = (a, b, path) =>
+    assert.deepEqual(expectationsOf(a, path).assertions, expectationsOf(b, path).assertions, a + ' | ' + b);
+  const differ = (a, b, path) =>
+    assert.notDeepEqual(expectationsOf(a, path).assertions, expectationsOf(b, path).assertions, a + ' | ' + b);
+  same("assert.equal(title(), 'Order paid');", 'assert.equal(title(), "Order paid");', 'order.test.mjs');
+  same("expect(say()).toBe('It\\'s \"here\"');", 'expect(say()).toBe("It\'s \\"here\\"");', 'say.test.ts');
+  same("assert title() == 'Order paid'", 'assert title() == "Order paid"', 'test_order.py');
+  differ("assert.equal(title(), 'Order paid');", 'assert.equal(title(), "Order Paid");', 'order.test.mjs');
+  differ("assert r'\\d' == x", "assert '\\d' == x", 'test_order.py');
+  differ("assert.Equal(t, 'a', r)", 'assert.Equal(t, "a", r)', 'order_test.go');
+  const TITLE =
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { title } from './order.mjs';\n\n" +
+    "test('title', () => {\n  assert.equal(title(), 'Order paid');\n});\n";
+  const p = await project(t, { 'order.mjs': "export const title = () => 'Order paid';\n", 'order.test.mjs': TITLE });
+  await p.write('order.test.mjs', TITLE.replaceAll("'", '"'));
+  assert.deepEqual((await sinceCommit(p)).weakened, []);
+});
+
+test('a module named like a Node test is a test only when it is one; assertions.push(…) is not an assertion', async t => {
+  assert.deepEqual(expectationsOf('assertions.push(normalize(line));\nassertCount += 1;\nassert.ok(x);\n').assertions, [
+    'assert.ok(x)',
+  ]);
+  assert.deepEqual(expectationsOf('assert_equal 4, total\n', 'test/cart_test.rb').assertions, ['assert_equal4,total']);
+  const MODULE =
+    'export function collect(lines) {\n  const assertions = [];\n  for (const line of lines) assertions.push(line);\n  return assertions;\n}\n';
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'src/test-runs.mjs': MODULE,
+    'test-cart.mjs': CART_TEST,
+    'cart.mjs': CART,
+  });
+  const manifest = await discover(p.root);
+  assert.deepEqual(Object.keys((await recordTestExpectations(p.root, manifest)).files), ['test-cart.mjs']);
+  // Editing the module is not a weakened test; loosening the Node test named test-cart.mjs is.
+  await p.write('src/test-runs.mjs', MODULE.replace('assertions.push(line)', 'assertions.unshift(line)'));
+  assert.deepEqual((await sinceCommit(p)).weakened, []);
+  await p.write('test-cart.mjs', CART_TEST.replace(', 20);', ', 4);'));
+  assert.deepEqual((await sinceCommit(p)).weakened, [
+    { file: 'test-cart.mjs', removed: 1, skipped: 0, deleted: false },
+  ]);
 });

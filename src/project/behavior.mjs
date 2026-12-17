@@ -1,5 +1,9 @@
 // What a source file does, apart from its comments and layout. Two versions with the same behavior text differ only in comments,
-// blank lines or spacing the language ignores, so the regression rule does not ask for a test for them.
+// blank lines or spacing the language ignores, so the regression rule does not ask for a test for them. That covers what a
+// formatter such as Prettier, Black or gofmt changes in layout: spaces between tokens, line breaks where the language does not
+// end a statement, and, where single and double quotes make the same string (JavaScript, TypeScript, Python), the quotes. In
+// JavaScript and TypeScript a trailing comma and the brackets around a lone arrow parameter, (x) => x, are layout too. A
+// semicolon is not: it can change where a statement ends.
 //
 // Only languages whose comments and literals this lexer reads exactly are covered: JavaScript and TypeScript without JSX, Python,
 // Go and Java. For any other file, and for JSX, Vue or Svelte where markup text can look like a comment, every change counts.
@@ -26,17 +30,53 @@ const JS_KEYWORDS_BEFORE_REGEX = new Set([
   'await',
 ]);
 
+// Words after which a JavaScript or TypeScript line break ends the statement or changes what it means: return and throw end
+// there, and `type\nName = 1` is an expression, not a type alias. Listing more than needed only keeps a line break that did not
+// matter.
+const JS_LINE_WORDS = new Set([
+  'return',
+  'throw',
+  'break',
+  'continue',
+  'yield',
+  'async',
+  'let',
+  'get',
+  'set',
+  'static',
+  'type',
+  'namespace',
+  'module',
+  'declare',
+  'abstract',
+  'interface',
+  'enum',
+  'readonly',
+  'accessor',
+  'public',
+  'private',
+  'protected',
+  'override',
+]);
+
 const LANGUAGES = [
   // A regex literal and a template literal can both hold `//`, so JavaScript tracks them; Python keeps its indentation.
-  // JavaScript also ends a line at U+2028 and U+2029, so a line comment stops there.
+  // JavaScript also ends a line at U+2028 and U+2029, so a line comment stops there. A JavaScript line break matters after the
+  // words above and before ++ or --; anywhere else a statement goes on across it, or the version with a space would not parse.
   {
     test: /\.[cm]?[jt]s$/i,
     slashComments: true,
     quotes: '\'"',
+    sameQuotes: true,
     template: true,
     regex: true,
+    trailingCommas: true,
+    arrowParens: true,
     lineBreaks: /[\n\u2028\u2029]/g,
+    lineMatters: (before, next) =>
+      JS_LINE_WORDS.has(/(?:^|[^\w$.])([A-Za-z]+)$/.exec(before)?.[1] ?? '') || /^(?:\+\+|--)/.test(next),
   },
+  // Go ends a statement at a line break after a name, a literal, ++, --, or a closing bracket.
   {
     test: /\.go$/i,
     slashComments: true,
@@ -44,6 +84,7 @@ const LANGUAGES = [
     raw: '`',
     keepComment: comment => /^\/\/(?:go:|export |extern |line |\s*\+build)/.test(comment),
     covers: text => !/^\s*import\s+(?:\(\s*)?"C"/m.test(text),
+    lineMatters: before => /[\p{L}\p{N}_)\]}"'`]$|\+\+$|--$/u.test(before),
   },
   // Java decodes \u escapes before it finds comments, so \u000a inside a comment starts a new line of code.
   {
@@ -52,13 +93,19 @@ const LANGUAGES = [
     quotes: '\'"',
     triple: '"',
     covers: text => !/\\u+[0-9a-fA-F]{4}/.test(text),
+    lineMatters: () => false,
   },
+  // Python ends a statement at a line break outside brackets; inside them a line goes on, as Black writes long calls.
   {
     test: /\.py$/i,
     hashComments: true,
     quotes: '\'"',
+    sameQuotes: true,
+    rawStrings: true,
     triple: '\'"',
     indent: true,
+    brackets: true,
+    lineMatters: () => true,
     keepComment: (comment, line) => line < 2 && (comment.startsWith('#!') || /coding[:=]/.test(comment)),
   },
 ];
@@ -70,8 +117,8 @@ export function behaviorLanguage(path) {
 }
 
 /**
- * The file's text without comments and without layout the language ignores, or null when the file is not covered.
- * Literals are kept byte for byte. Line breaks are kept, since JavaScript's semicolon insertion and Go's depend on them.
+ * The file's text without comments and without layout the language ignores, or null when the file is not covered. Literals are
+ * kept as written, except for their quotes where those make no difference. A line break is kept where it can end a statement.
  */
 export function behaviorText(text, path) {
   const language = behaviorLanguage(path);
@@ -85,33 +132,47 @@ export function behaviorHash(text, path) {
   const normalized = behaviorText(text, path);
   return normalized === null
     ? null
-    : createHash('sha256').update('chalko-behavior-v1\0').update(normalized).digest('hex');
+    : createHash('sha256').update('chalko-behavior-v2\0').update(normalized).digest('hex');
 }
 
+// Characters that join into one token with a neighbor of the same kind: a space between two of them is kept, so `a + +b` stays apart
+// from `a ++b` and `return x` from `returnx`. Between any other pair a space changes nothing.
+const WORD = /[\p{L}\p{N}_$]/u;
+const OPERATOR = /[+\-*/%<>=!&|^~?:.@#]/;
+const spaceMatters = (before, next) =>
+  (WORD.test(before.at(-1) ?? '') && WORD.test(next[0] ?? '')) ||
+  (OPERATOR.test(before.at(-1) ?? '') && OPERATOR.test(next[0] ?? ''));
+
 function normalize(text, language) {
-  const out = [];
+  let out = '';
   // Pending layout before the next code: 0 none, 1 a space, 2 a line break. indent is the current line's leading space (Python).
   let pending = 0,
     indent = '',
     lastChar = '',
     lastWord = '',
-    line = 0;
-  const emit = piece => {
-    if (out.length) {
-      if (pending === 2) out.push('\n' + (language.indent ? indent : ''));
-      else if (pending === 1) out.push(' ');
-    } else if (language.indent && indent) out.push(indent);
+    line = 0,
+    depth = 0;
+  const emit = (piece, code = false) => {
+    if (out) {
+      if (language.trailingCommas && /^[)\]}]/.test(piece) && /[^,[({],$/.test(out)) out = out.slice(0, -1);
+      if (language.arrowParens && piece.startsWith('=>')) out = out.replace(LONE_PARAMETER_END, '$1$2');
+      if (pending === 2 && language.lineMatters(out, piece)) out += '\n' + (language.indent ? indent : '');
+      else if (pending && spaceMatters(out, piece)) out += ' ';
+    } else if (language.indent && indent) out += indent;
     pending = 0;
-    out.push(piece);
+    out += code ? layoutFree(piece, language) : piece;
   };
   const space = () => {
     if (pending === 0) pending = 1;
   };
   const lineBreak = () => {
     line++;
+    if (language.brackets && depth > 0) return space();
     pending = 2;
     indent = '';
   };
+  const literal = piece =>
+    language.sameQuotes && !(language.rawStrings && pending === 0 && rawPrefix(out)) ? doubleQuoted(piece) : piece;
   // Open template literals: each holds the brace depth of its current ${ } expression.
   const templates = [];
   const plain = new RegExp('[^\\s\'"`/#{}]+', 'y');
@@ -168,7 +229,7 @@ function normalize(text, language) {
     }
     if (language.quotes.includes(c)) {
       const end = closing(text, i + 1, c, { escapes: true, multiline: false });
-      emit(text.slice(i, end));
+      emit(end > i + 1 && text[end - 1] === c ? literal(text.slice(i, end)) : text.slice(i, end));
       i = end;
       lastChar = '"';
       lastWord = '';
@@ -208,12 +269,57 @@ function normalize(text, language) {
     }
     plain.lastIndex = i;
     const run = plain.exec(text)?.[0] ?? c;
-    emit(run);
+    if (language.brackets) for (const ch of run) depth += '([{'.includes(ch) ? 1 : ')]}'.includes(ch) ? -1 : 0;
+    emit(run, true);
     i += run.length;
     lastChar = run.at(-1);
     lastWord = /[A-Za-z_$][\w$]*$/.exec(run)?.[0] ?? '';
   }
-  return out.join('');
+  return out;
+}
+
+/** A run of code without the trailing commas and lone-parameter brackets the language ignores. */
+function layoutFree(run, language) {
+  let out = run;
+  if (language.trailingCommas) out = out.replace(TRAILING_COMMA, '$1');
+  if (language.arrowParens) out = out.replace(LONE_PARAMETER, '$1$2');
+  return out;
+}
+
+// f(a, b,) is f(a, b) and [a,] is [a], but [,] has one element and [] none: a comma after another or after an opening bracket
+// stays.
+const TRAILING_COMMA = /([^,[({]),(?=[)\]}])/g;
+// (x) => x is x => x: the brackets around one plain parameter are layout. Not after a name, where (x) are a call's arguments.
+const LONE_PARAMETER = /(^|[^\p{L}\p{N}_$)\]])\(([A-Za-z_$][\w$]*)\)(?==>)/gu;
+const LONE_PARAMETER_END = /(^|[^\p{L}\p{N}_$)\]])\(([A-Za-z_$][\w$]*)\)$/u;
+
+/** Whether the code before a quote ends in a Python prefix that makes the string raw, such as r or rb. */
+export const rawPrefix = before => /(?:^|[^\p{L}\p{N}_$])(?:[rR][bBfF]?|[bBfF][rR])$/u.test(before);
+
+/**
+ * The index after the single-line string literal that starts at i, or -1 when it is a triple-quoted one or is not closed on its
+ * line.
+ */
+export function closingQuote(text, i) {
+  const quote = text[i];
+  if (text.startsWith(quote.repeat(3), i)) return -1;
+  for (let j = i + 1; j < text.length; j++) {
+    if (text[j] === '\\') j++;
+    else if (text[j] === quote) return j + 1;
+    else if (text[j] === '\n') return -1;
+  }
+  return -1;
+}
+
+/**
+ * A single- or double-quoted literal written with double quotes, for a language where both make the same string: \' needs no
+ * escape there, and " needs one. 'It\'s' and "It's" are one literal.
+ */
+export function doubleQuoted(literal) {
+  const inner = literal
+    .slice(1, -1)
+    .replace(/\\([^])|"/g, (match, escaped) => (escaped === undefined ? '\\"' : escaped === "'" ? "'" : match));
+  return '"' + inner + '"';
 }
 
 function lineEnd(text, from, breaks = /\n/g) {
