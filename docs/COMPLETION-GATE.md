@@ -73,12 +73,21 @@ test files, new tests and assertions moved to another test file are fine.
 A skip hides a test: `test.skip`, `it.todo`, `xit`, a `{ skip: true }` or `{ todo: true }` option of a test call, node:test's
 `t.skip()` and `t.todo()`, pytest and unittest skips, Go's `t.Skip()`, JUnit's `@Disabled` and Rust's `#[ignore]`. A new
 skip is reported in an existing test file and in a new one, with or without a prompt snapshot. An object with a `skip` key
-anywhere else is test data. A file renamed or moved with a skip it already had is not newly skipped.
+anywhere else is test data.
+
+A skip moves only with its skipped test. A skipped test that leaves one test file and appears in another word for word,
+as in a renamed file or a skipped test moved to another file, is not newly skipped. A skip that went away somewhere else
+is no evidence of a move: a test unskipped in one file and another skipped in a different file are two changes, and the
+new skip is reported even though the total number of skips is unchanged. A skipped test whose text changed as it moved
+is a new skip.
 
 A file is a test by its name: a `test/`, `tests/`, `__tests__/` or `spec/` folder, `*.test.*`, `*.spec.*`, `test_*.py`,
 `*_test.go`. Node's runner also runs `test.mjs`, `test-*.mjs`, `*-test.mjs` and `*_test.mjs` by default; a file with one of
 those names is a test too, unless it is a module: it exports something and neither imports a test framework nor calls
 `test()`, `it()`, `describe()` or `suite()`. A module such as `test-runs.mjs` is behavior like any other source file.
+A JavaScript or TypeScript file a check names in its command or npm script, such as `scripts/test-all.mjs` in
+`node scripts/test-all.mjs`, is a test only when it holds test code; otherwise it is the check itself and a validator,
+whatever its name. A Node test a check names, as in `node --test test-cart.mjs`, stays a test.
 
 ### Regression rule
 
@@ -89,7 +98,8 @@ exercises the file, not proof.
 
 A change to layout alone is not behavior and needs no test: comments, blank lines, spacing between tokens, line breaks
 where the language goes on across them, and in JavaScript, TypeScript and Python the choice of quotes. In JavaScript and
-TypeScript a trailing comma and the brackets of `(x) => x` are layout too, so a file Prettier reformatted needs no new
+TypeScript a trailing comma (`['a', 'b',]`, `[{ a: 1 },]`, `f(a,)`) and the brackets of `(x) => x` are layout too, while an
+empty slot such as `[a,,]` is not, so a file Prettier reformatted needs no new
 test. A semicolon added or removed is behavior, since it can change where a statement ends. This covers JavaScript and
 TypeScript without JSX, Python, Go and Java; in any other file every change counts.
 

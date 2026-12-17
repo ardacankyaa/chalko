@@ -123,3 +123,14 @@ test('what Black and gofmt change is layout, where the language allows it', () =
   differ('main.go', "x := 'a'\n", 'x := "a"\n');
   differ('main.go', 'x := a\n(b)\n', 'x := a(b)\n');
 });
+
+test('a trailing comma after a literal or an object is layout; an empty slot is not', () => {
+  same('a.mjs', "const list = ['a', 'b',];\n", "const list = ['a', 'b'];\n");
+  same('a.mjs', 'const rows = [{ a: 1 },];\n', 'const rows = [{ a: 1 }];\n');
+  same('a.mjs', "send({ to: 'a', body: `hi`, });\n", "send({ to: 'a', body: `hi` });\n");
+  same('a.mjs', 'call(\n  "a",\n  /re/,\n);\n', 'call("a", /re/);\n');
+  same('a.mjs', 'const nested = [[1], [2],];\n', 'const nested = [[1], [2]];\n');
+  differ('a.mjs', "const list = ['a',,];\n", "const list = ['a',];\n");
+  differ('a.mjs', 'const a = [,];\n', 'const a = [];\n');
+  differ('a.mjs', 'const a = [{},,];\n', 'const a = [{}];\n');
+});

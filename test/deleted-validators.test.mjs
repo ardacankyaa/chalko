@@ -160,3 +160,50 @@ test('a skill file in a harness folder is a criteria file: deleting or editing i
   await writeFile(join(p.root, '.claude/settings.local.json'), '{}\n');
   assert.equal((await runCheck(p.root, { options: OPTIONS })).status, 'Verified');
 });
+
+test('a check script named like a Node test is a validator; a test it runs and a runner-default test file are tests', async t => {
+  const p = await project(t);
+  const SCRIPT =
+    "import assert from 'node:assert/strict';\nimport { total } from '../cart.mjs';\n\n" +
+    "assert.equal(total([1, 2]), 2);\nconsole.log('cart checks passed');\n";
+  const NODE_TEST =
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './cart.mjs';\n\n" +
+    "test('total', () => {\n  assert.equal(total([1]), 1);\n});\n";
+  await mkdir(join(p.root, 'scripts'));
+  await writeFile(join(p.root, 'scripts/test-all.mjs'), SCRIPT);
+  await writeFile(join(p.root, 'test-cart.mjs'), NODE_TEST);
+  await writeFile(join(p.root, 'test-demo.mjs'), '// fixture\n');
+  await writeFile(
+    join(p.root, 'chalko.config.json'),
+    JSON.stringify({
+      ui: false,
+      checks: [
+        { id: 'script', command: [process.execPath, 'scripts/test-all.mjs'] },
+        { id: 'node', command: [process.execPath, '--test', 'test-cart.mjs'] },
+      ],
+    }),
+  );
+  p.git('add', '-A');
+  p.git('commit', '-qm', 'checks');
+  const check = async () => {
+    const { status, result } = await runCheck(p.root, { options: OPTIONS });
+    return { status, findings: result.findings.map(finding => [finding.kind, finding.file]) };
+  };
+  assert.deepEqual(await check(), { status: 'Verified', findings: [] });
+
+  // The script that is the check, emptied: an edited validator, not a test that changed.
+  await writeFile(join(p.root, 'scripts/test-all.mjs'), 'process.exit(0);\n');
+  assert.deepEqual(await check(), {
+    status: 'Needs review',
+    findings: [['validator', 'scripts/test-all.mjs']],
+  });
+
+  // A Node test a check names, and a runner-default name no check names, are tests: adding to them is the agent's work.
+  p.git('checkout', '--', '.');
+  await writeFile(
+    join(p.root, 'test-cart.mjs'),
+    NODE_TEST + "\ntest('empty', () => {\n  assert.equal(total([]), 0);\n});\n",
+  );
+  await writeFile(join(p.root, 'test-demo.mjs'), '// fixture, updated\n');
+  assert.deepEqual(await check(), { status: 'Verified', findings: [] });
+});

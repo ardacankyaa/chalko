@@ -198,7 +198,9 @@ export async function regressionCoverage(
       discovery = 'check discovery failed (' + clip(error.message, 160) + ')';
     }
   // A module named like a Node test, such as test-runs.mjs, is behavior unless its text is a test (test-files.mjs).
-  const testSet = await testFiles(root, paths);
+  const testSet = await testFiles(root, paths, {
+    runByCheck: new Set(entries ? entries.flatMap(entry => entry.files) : validators),
+  });
   const tests = paths.filter(p => testSet.has(p)),
     behavior = paths.filter(
       p => BEHAVIOR_FILE.test(p) && !DECLARATION_FILE.test(p) && !testSet.has(p) && !validators.has(p),

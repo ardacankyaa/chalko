@@ -1,7 +1,7 @@
 // Validators are the files that decide whether work passes: tests, check scripts, criteria, lint and build configuration,
 // dependency manifests. An edit to one by the agent being gated is reported, since it could make failing work pass.
 import { isCriteriaFile } from './criteria.mjs';
-import { checkTargetFiles, protectedValidationFiles } from './protection.mjs';
+import { checkEntries, checkTargetFiles, protectedValidationFiles } from './protection.mjs';
 import { isDependencyFile } from './dependency-files.mjs';
 import { TEST_FILE } from './test-files.mjs';
 
@@ -28,12 +28,15 @@ export function validatorPaths(paths, manifest, items = [], checkTargets = []) {
   );
 }
 
+/** runByCheck holds the files a check names in its command or npm scripts (test-files.mjs). */
 export async function validatorInventory(manifest) {
-  const checkTargets = await checkTargetFiles(manifest),
+  const entries = await checkEntries(manifest),
+    checkTargets = await checkTargetFiles(manifest, entries),
     protectedFiles = await protectedValidationFiles(manifest),
     protectedInputs = new Set(manifest.checks?.flatMap(check => check.protectedInputs ?? []) ?? []);
   return {
     checkTargets,
+    runByCheck: new Set(entries.flatMap(entry => entry.files)),
     protectedFiles,
     protectedInputs,
     paths: validatorPaths(protectedFiles, manifest, [], checkTargets),

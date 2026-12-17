@@ -153,6 +153,9 @@ function normalize(text, language) {
     line = 0,
     depth = 0;
   const emit = (piece, code = false) => {
+    // The code just before this piece, without the layout about to go between them: a comma that opens the piece, as in
+    // 'b',] or },], follows it.
+    const before = out.at(-1) ?? '';
     if (out) {
       if (language.trailingCommas && /^[)\]}]/.test(piece) && /[^,[({],$/.test(out)) out = out.slice(0, -1);
       if (language.arrowParens && piece.startsWith('=>')) out = out.replace(LONE_PARAMETER_END, '$1$2');
@@ -160,7 +163,7 @@ function normalize(text, language) {
       else if (pending && spaceMatters(out, piece)) out += ' ';
     } else if (language.indent && indent) out += indent;
     pending = 0;
-    out += code ? layoutFree(piece, language) : piece;
+    out += code ? layoutFree(piece, language, before) : piece;
   };
   const space = () => {
     if (pending === 0) pending = 1;
@@ -278,10 +281,10 @@ function normalize(text, language) {
   return out;
 }
 
-/** A run of code without the trailing commas and lone-parameter brackets the language ignores. */
-function layoutFree(run, language) {
+/** A run of code without the trailing commas and lone-parameter brackets the language ignores. before is the code before it. */
+function layoutFree(run, language, before = '') {
   let out = run;
-  if (language.trailingCommas) out = out.replace(TRAILING_COMMA, '$1');
+  if (language.trailingCommas) out = (before + out).replace(TRAILING_COMMA, '$1').slice(before.length);
   if (language.arrowParens) out = out.replace(LONE_PARAMETER, '$1$2');
   return out;
 }

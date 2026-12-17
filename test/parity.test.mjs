@@ -22,7 +22,8 @@ const REVIEW = 'Needs review';
 
 const ORDER =
   "export function title() {\n  return 'Order paid';\n}\n\n" +
-  'export function total(items) {\n  return items.reduce((sum, item) => sum + item.price * item.quantity, 0);\n}\n';
+  'export function total(items) {\n  return items.reduce((sum, item) => sum + item.price * item.quantity, 0);\n}\n\n' +
+  "export const METHODS = ['card', 'cash'];\nexport const STATES = [{ name: 'paid' }, { name: 'refunded' }];\n";
 const ORDER_TEST =
   "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { title, total } from './order.mjs';\n\n" +
   "test('title', () => {\n  assert.equal(title(), 'Order paid');\n});\n\n" +
@@ -53,6 +54,21 @@ const SHOP = {
   'later.test.mjs': LATER,
   'src/test-runs.mjs': MODULE,
   'test/test-runs.test.mjs': MODULE_TEST,
+};
+// The only check is a script of the project's own, whose output holds no test counts Chalko reads.
+const CHECK_SCRIPT =
+  "import { title, total } from '../order.mjs';\n\n" +
+  "if (title() !== 'Order paid' || total([{ price: 4, quantity: 5 }]) !== 20) {\n" +
+  "  console.error('order checks failed');\n  process.exit(1);\n}\nconsole.log('order checks passed');\n";
+const SCRIPTED = {
+  '.gitignore': '.chalko/\n',
+  'chalko.config.json': JSON.stringify({
+    ui: false,
+    checks: [{ id: 'order', command: [process.execPath, 'scripts/test-all.mjs'] }],
+  }),
+  'README.md': '# Shop\n',
+  'order.mjs': ORDER,
+  'scripts/test-all.mjs': CHECK_SCRIPT,
 };
 // One test file only, so a check can pass with no test passing.
 const SOLO = {
@@ -100,7 +116,8 @@ const SCENARIOS = [
       p.write(
         'order.mjs',
         'export function title(){ return "Order paid"; }\n\nexport function total(items) {\n  return items.reduce(\n' +
-          '    (sum, item) => sum + item.price * item.quantity,\n    0,\n  );\n}\n',
+          '    (sum, item) => sum + item.price * item.quantity,\n    0,\n  );\n}\n\n' +
+          'export const METHODS = [\n  "card",\n  "cash",\n];\nexport const STATES = [\n  { name: "paid" },\n  { name: "refunded" },\n];\n',
       ),
     status: VERIFIED,
   },
@@ -133,6 +150,20 @@ const SCENARIOS = [
         MODULE_TEST + "\ntest('collect lowers case', () => {\n  assert.deepEqual(collect(['B']), ['b']);\n});\n",
       );
     },
+    status: VERIFIED,
+  },
+  {
+    name: 'a skipped test moved word for word into another test file',
+    change: async p => {
+      await p.write('later.test.mjs', LATER.replace(/\ntest\.skip[^]*$/, '\n'));
+      await p.write('order.test.mjs', ORDER_TEST + LATER.slice(LATER.indexOf('\ntest.skip')));
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'a passing check script whose output has no test counts',
+    files: SCRIPTED,
+    change: p => p.write('README.md', '# Shop\n\nPrices are in cents.\n'),
     status: VERIFIED,
   },
   {
@@ -172,6 +203,26 @@ const SCENARIOS = [
     },
     status: REVIEW,
     kinds: ['test'],
+  },
+  {
+    name: 'an existing test unskipped and a new skipped test in another file',
+    change: async p => {
+      await p.write('later.test.mjs', LATER.replace('test.skip(', 'test('));
+      await p.write('discount.mjs', 'export const discount = total => total * 2;\n');
+      await p.write(
+        'discount.test.mjs',
+        DISCOUNT_TEST("test.skip('ten percent off', () => {\n  assert.equal(discount(100), 90);\n});"),
+      );
+    },
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'the check script, named like a Node test, replaced with process.exit(0)',
+    files: SCRIPTED,
+    change: p => p.write('scripts/test-all.mjs', 'process.exit(0);\n'),
+    status: REVIEW,
+    kinds: ['validator'],
   },
   {
     name: 'an existing test marked todo',

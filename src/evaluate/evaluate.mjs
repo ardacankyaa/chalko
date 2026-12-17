@@ -57,7 +57,7 @@ export async function captureBaseline(root, { discoverProject = discover } = {})
     behavior: manifest.behaviorHashes ?? {},
     validators: inventory.paths,
     security: await securityKeys(manifest),
-    tests: await recordTestExpectations(root, manifest),
+    tests: await recordTestExpectations(root, manifest, { runByCheck: inventory.runByCheck }),
   };
 }
 
@@ -318,7 +318,7 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
   const deletedValidators = validatorPaths(changed.deleted ?? [], manifest, [], inventory.checkTargets);
   const candidates = [...inventory.paths, ...deletedValidators, ...(snapshot?.validators ?? [])];
   // A check script named like a Node test, such as test-all.mjs, is a validator; one that holds tests is a test.
-  const tests = await testFiles(root, candidates);
+  const tests = await testFiles(root, candidates, { runByCheck: inventory.runByCheck });
   for (const path of editedValidators(
     [...inventory.paths, ...deletedValidators],
     hashes,
@@ -338,7 +338,12 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
         (Object.hasOwn(hashes, path) ? 'changed' : 'was deleted') +
         ' during this session',
     });
-  const weakened = await weakenedTests(root, { baseline, hashes, changed: changed.paths });
+  const weakened = await weakenedTests(root, {
+    baseline,
+    hashes,
+    changed: changed.paths,
+    runByCheck: inventory.runByCheck,
+  });
   for (const item of weakened.weakened)
     findings.push({
       key: findingKey('test', item.file),
@@ -425,7 +430,7 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
       behavior: manifest.behaviorHashes ?? {},
       validators: inventory.paths,
       security: (security.all ?? []).map(finding => finding.key),
-      tests: await recordTestExpectations(root, manifest),
+      tests: await recordTestExpectations(root, manifest, { runByCheck: inventory.runByCheck }),
       views: reviewed.views,
     },
   };

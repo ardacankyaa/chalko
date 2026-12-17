@@ -222,7 +222,7 @@ function skipMarkers(bare, path) {
     const marker = match[0];
     let region = null;
     if (/\.only$/.test(marker)) {
-      markers.push(null);
+      markers.push({ at, region: null });
       continue;
     }
     if (/^(?:\w+\.(?:skip|todo)|x\w+\s*\()$/.test(marker)) {
@@ -249,25 +249,30 @@ function skipMarkers(bare, path) {
       const open = enclosing(bare, at, '{');
       region = [at, open >= 0 ? closing(bare, open) : bare.length];
     }
-    markers.push(region);
+    markers.push({ at, region });
   }
   return markers;
 }
 
 /**
  * The assertion statements of a test file, normalized, in order and with repeats, and its number of skip markers. hidden holds
- * the assertions inside a skipped test, which run no more than a removed one; assertions holds the rest.
+ * the assertions inside a skipped test, which run no more than a removed one; assertions holds the rest. skipped holds, for each
+ * skip marker, the test it skips, normalized: the same skipped test in another file is the same text.
  * @param {string} text
  * @param {string} [path] the file's path, whose extension says which comments its language has
- * @returns {{ assertions: string[], hidden: string[], skips: number }}
+ * @returns {{ assertions: string[], hidden: string[], skips: number, skipped: string[] }}
  */
 export function expectationsOf(text, path = '') {
   const code = withoutComments(text, path);
   // The same text with strings blanked, at the same offsets: a marker or a bracket in a string is not one.
   const bare = withoutComments(text, path, { strings: false });
   const markers = skipMarkers(bare, path);
-  const regions = markers.filter(Boolean);
+  const regions = markers.map(marker => marker.region).filter(Boolean);
   const quotes = SAME_QUOTES.test(path);
+  const skipped = markers.map(({ at, region }) => {
+    const [start, end] = region ?? [at, code.indexOf('\n', at) < 0 ? code.length : code.indexOf('\n', at)];
+    return normalize(code.slice(Math.min(start, at), end + 1), { quotes });
+  });
   const lines = code.split('\n');
   const starts = [];
   for (let i = 0, offset = 0; i < lines.length; offset += lines[i].length + 1, i++) starts.push(offset);
@@ -288,7 +293,7 @@ export function expectationsOf(text, path = '') {
       normalize(parts.join('\n'), { quotes }),
     );
   }
-  return { assertions, hidden, skips: markers.length };
+  return { assertions, hidden, skips: markers.length, skipped };
 }
 
 // Records written before literals were kept intact, before skipped assertions were told apart, or before quotes were made one,
@@ -296,10 +301,19 @@ export function expectationsOf(text, path = '') {
 // gives the earlier version instead.
 const RECORD_FORMAT = 3;
 
-/** What is kept of a test file between evaluations: digests, so the record stays small. test says whether the text is a test. */
-const recorded = (text, path) => {
-  const { assertions, hidden, skips } = expectationsOf(text, path);
-  return { assertions: assertions.map(digest), hidden: hidden.map(digest), skips, test: isTestFile(path, text) };
+/**
+ * What is kept of a test file between evaluations: digests, so the record stays small. test says whether the text is a test;
+ * runByCheck that a check names the file, which makes a script without test code the check itself.
+ */
+const recorded = (text, path, runByCheck = new Set()) => {
+  const { assertions, hidden, skips, skipped } = expectationsOf(text, path);
+  return {
+    assertions: assertions.map(digest),
+    hidden: hidden.map(digest),
+    skips,
+    skipped: skipped.map(digest),
+    test: isTestFile(path, text, { runByCheck: runByCheck.has(path) }),
+  };
 };
 
 /**
@@ -307,10 +321,10 @@ const recorded = (text, path) => {
  * limits are left out and listed by count; a later evaluation reads those from Git instead.
  * @param {string} root
  * @param {{ files?: string[] }} manifest
- * @returns {Promise<{ format: number, files: Record<string, { assertions: string[], hidden: string[], skips: number }>,
- *   unrecorded: number }>}
+ * @returns {Promise<{ format: number, files: Record<string, { assertions: string[], hidden: string[], skips: number,
+ *   skipped: string[] }>, unrecorded: number }>}
  */
-export async function recordTestExpectations(root, manifest) {
+export async function recordTestExpectations(root, manifest, { runByCheck = new Set() } = {}) {
   const files = {};
   let unrecorded = 0;
   let budget = MAX_TOTAL_BYTES;
@@ -321,7 +335,7 @@ export async function recordTestExpectations(root, manifest) {
       continue;
     }
     budget -= read.bytes.length;
-    const entry = recorded(read.bytes.toString('utf8'), path);
+    const entry = recorded(read.bytes.toString('utf8'), path, runByCheck);
     if (entry.test) files[path] = entry;
   }
   return { format: RECORD_FORMAT, files, unrecorded };
@@ -331,13 +345,14 @@ export async function recordTestExpectations(root, manifest) {
  * Test files that existed before the session and now check less: an assertion removed or changed, a test newly skipped, or the
  * file deleted with its assertions not moved to another test file; and test files new in the session that skip a test.
  * @param {string} root
- * @param {{ baseline: Record<string, any> | null, hashes: Record<string, string>, changed: string[] | null }} state hashes are the
- *   current file hashes, changed the paths changed in the session (null when unknown)
+ * @param {{ baseline: Record<string, any> | null, hashes: Record<string, string>, changed: string[] | null,
+ *   runByCheck?: Set<string> }} state hashes are the current file hashes, changed the paths changed in the session (null when
+ *   unknown), runByCheck the files checks name (test-files.mjs)
  * @param {(cwd: string, args: string[]) => Promise<string>} [run] runs Git
  * @returns {Promise<{ weakened: { file: string, removed: number, skipped: number, deleted: boolean }[], unread: string[] }>}
  *   unread names files whose earlier version could not be read
  */
-export async function weakenedTests(root, { baseline, hashes, changed }, run = git) {
+export async function weakenedTests(root, { baseline, hashes, changed, runByCheck = new Set() }, run = git) {
   const head = baseline?.head ?? null;
   const record = baseline?.tests?.format === RECORD_FORMAT ? (baseline.tests.files ?? null) : null;
   let candidates = [];
@@ -360,7 +375,7 @@ export async function weakenedTests(root, { baseline, hashes, changed }, run = g
     else if (head) {
       // Not in the record (or no record): the version at the session's commit, if the file was there.
       const text = await run(root, ['show', head + ':' + path]).catch(() => null);
-      if (text !== null) before.set(path, recorded(text, path));
+      if (text !== null) before.set(path, recorded(text, path, runByCheck));
       else if (record && baseline?.tests?.unrecorded) unread.push(path);
     } else unread.push(path);
   }
@@ -370,7 +385,7 @@ export async function weakenedTests(root, { baseline, hashes, changed }, run = g
   for (const path of touched) {
     if (!Object.hasOwn(hashes, path)) continue;
     const read = await readProjectFile(root, path, { maxBytes: MAX_FILE_BYTES });
-    if (read.bytes) now.set(path, recorded(read.bytes.toString('utf8'), path));
+    if (read.bytes) now.set(path, recorded(read.bytes.toString('utf8'), path, runByCheck));
     else if (before.has(path)) unread.push(path);
   }
   // A file whose name a test can have but that is not one, before or now, such as a test-helpers.mjs module, checks nothing. A
@@ -389,23 +404,9 @@ export async function weakenedTests(root, { baseline, hashes, changed }, run = g
   // kept. The exception is a test skipped in its own file, which is reported as newly skipped rather than as removed.
   const compared = [...before].filter(([file]) => !unread.includes(file)).sort(([a], [b]) => a.localeCompare(b));
   const fresh = [...now.keys()].filter(path => !before.has(path) && !unread.includes(path)).sort();
-  const skipsNow = file => (Object.hasOwn(hashes, file) ? (now.get(file)?.skips ?? 0) : 0);
-
-  // A skip that left one test file and appeared in another moved with its test: a file renamed, or a skipped test moved between
-  // files. Each skip gone from a file from before stands in for one that appeared elsewhere. A skipped test swapped for another
-  // is still seen: the newly skipped test's assertions then count as removed, since the skip that hides them is not new.
-  let released = 0;
-  for (const [file, earlier] of compared) released += Math.max(0, earlier.skips - skipsNow(file));
-  const newly = new Map();
-  const appeared = [
-    ...compared.map(([file, earlier]) => [file, Math.max(0, skipsNow(file) - earlier.skips)]),
-    ...fresh.map(file => [file, skipsNow(file)]),
-  ].sort(([a], [b]) => a.localeCompare(b));
-  for (const [file, n] of appeared) {
-    const moved = Math.min(n, released);
-    released -= moved;
-    newly.set(file, n - moved);
-  }
+  const exists = file => Object.hasOwn(hashes, file);
+  const skipsNow = file => (exists(file) ? (now.get(file)?.skips ?? 0) : 0);
+  const skippedNow = file => (exists(file) ? (now.get(file)?.skipped ?? []) : []);
 
   const spare = new Map();
   const spareHidden = new Map();
@@ -420,6 +421,34 @@ export async function weakenedTests(root, { baseline, hashes, changed }, run = g
     for (const statement of list ?? []) add(map, statement);
     return map;
   };
+  /** What a has beyond b, as counts. */
+  const beyond = (a, b) => {
+    const left = counts(a);
+    for (const statement of b) take(left, statement);
+    return left;
+  };
+
+  // A skipped test that left one test file and is in another, word for word, moved with its skip: a file renamed, or a skipped
+  // test moved between files. Only that skipped test can stand in for the skip where it arrived. A skip that went away
+  // somewhere else is no evidence of a move, so a test unskipped in one file and another skipped elsewhere are two changes, and
+  // the new skip is reported, however the total number of skips came out. A skipped test whose text changed as it moved is a
+  // new skip. Within one file the count decides, as a skipped test there that is swapped for another shows through the
+  // assertions the newly skipped test hides.
+  const left = new Map();
+  for (const [file, earlier] of compared)
+    for (const [statement, n] of beyond(earlier.skipped ?? [], skippedNow(file))) if (n) add(left, statement, n);
+  const newly = new Map();
+  const appeared = [
+    ...compared.map(([file, earlier]) => [file, Math.max(0, skipsNow(file) - earlier.skips), earlier.skipped ?? []]),
+    ...fresh.map(file => [file, skipsNow(file), []]),
+  ].sort(([a], [b]) => a.localeCompare(b));
+  for (const [file, n, earlier] of appeared) {
+    let moved = 0;
+    for (const [statement, k] of beyond(skippedNow(file), earlier))
+      for (let i = 0; i < k && moved < n && take(left, statement); i++) moved++;
+    newly.set(file, n - moved);
+  }
+
   for (const [path, entry] of now)
     if (!before.has(path) || unread.includes(path)) {
       for (const statement of entry.assertions) add(spare, statement);

@@ -515,11 +515,11 @@ test('a new test file that skips a test is reported with a prompt snapshot too, 
 test("node:test's t.skip() and t.todo() and the todo option skip a test; a skip key in test data does not", async t => {
   const SKIPPING =
     "test('total', t => {\n  t.skip('later');\n  assert.equal(total(items), 20);\n});\ntest('b', () => {\n  assert.ok(b);\n});\n";
-  assert.deepEqual(expectationsOf(SKIPPING, 'cart.test.mjs'), {
-    assertions: ['assert.ok(b)'],
-    hidden: ['assert.equal(total(items),20)'],
-    skips: 1,
-  });
+  const { assertions, hidden, skips } = expectationsOf(SKIPPING, 'cart.test.mjs');
+  assert.deepEqual(
+    { assertions, hidden, skips },
+    { assertions: ['assert.ok(b)'], hidden: ['assert.equal(total(items),20)'], skips: 1 },
+  );
   assert.equal(expectationsOf("test('a', async ctx => {\n  ctx.todo();\n});\n").skips, 1);
   assert.equal(expectationsOf("it('a', { todo: 'later' }, () => {});\n").skips, 1);
   assert.equal(expectationsOf("t.test('a', { skip: true }, () => {});\n").skips, 1);
@@ -562,10 +562,10 @@ test('a test file renamed with the skip it already had is not newly skipped; a s
   assert.deepEqual((await sinceCommit(p)).weakened, []);
   assert.deepEqual(await sincePrompt(p, baseline), []);
 
-  // The old skip lifted and a running test skipped instead: one more test hides its assertion.
+  // The old skip lifted and a running test skipped instead: the skip is new, whatever the total number of skips.
   await p.write('test/later.test.mjs', SKIPPED.replace('test.skip(', 'test('));
   await p.write('cart.test.mjs', CART_TEST.replace("test('total", "test.skip('total"));
-  const swapped = [{ file: 'cart.test.mjs', removed: 1, skipped: 0, deleted: false }];
+  const swapped = [{ file: 'cart.test.mjs', removed: 0, skipped: 1, deleted: false }];
   assert.deepEqual((await sinceCommit(p)).weakened, swapped);
   assert.deepEqual(await sincePrompt(p, baseline), swapped);
 });
@@ -611,4 +611,40 @@ test('a module named like a Node test is a test only when it is one; assertions.
   assert.deepEqual((await sinceCommit(p)).weakened, [
     { file: 'test-cart.mjs', removed: 1, skipped: 0, deleted: false },
   ]);
+});
+
+test('a skip moves only with its skipped test: one lifted elsewhere does not cover a new one', async t => {
+  const SKIPPED =
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\ntest.skip('refunds', () => {\n  assert.ok(refund());\n});\n";
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': CART_TEST,
+    'later.test.mjs': SKIPPED,
+  });
+  const baseline = await promptBaseline(p);
+  const both = async () => ({ git: (await sinceCommit(p)).weakened, stop: await sincePrompt(p, baseline) });
+
+  // The skipped test in later.test.mjs now runs, and a new file skips another one: the total is the same, the skip is new.
+  await p.write('later.test.mjs', SKIPPED.replace('test.skip(', 'test('));
+  await p.write('discount.test.mjs', CART_TEST.replace("test('total", "test.skip('discount"));
+  const newSkip = [{ file: 'discount.test.mjs', removed: 0, skipped: 1, deleted: false }];
+  assert.deepEqual(await both(), { git: newSkip, stop: newSkip });
+
+  // The skipped test moved word for word into another test file, existing or new, keeps its skip.
+  await p.rm('discount.test.mjs');
+  await p.write('later.test.mjs', SKIPPED.replace(/\ntest\.skip[^]*$/, '\n'));
+  await p.write('cart.test.mjs', CART_TEST + SKIPPED.slice(SKIPPED.indexOf('\ntest.skip')));
+  assert.deepEqual(await both(), { git: [], stop: [] });
+  await p.write('cart.test.mjs', CART_TEST);
+  await p.write('test/refunds.test.mjs', SKIPPED);
+  assert.deepEqual(await both(), { git: [], stop: [] });
+
+  // Changed on the way, it is a new skip, and the assertion it had is gone from where it was.
+  await p.write('test/refunds.test.mjs', SKIPPED.replace('refund()', 'refund(order)'));
+  const changed = [
+    { file: 'later.test.mjs', removed: 1, skipped: 0, deleted: false },
+    { file: 'test/refunds.test.mjs', removed: 0, skipped: 1, deleted: false },
+  ];
+  assert.deepEqual(await both(), { git: changed, stop: changed });
 });

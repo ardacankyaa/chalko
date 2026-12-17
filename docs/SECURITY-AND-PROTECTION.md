@@ -48,8 +48,8 @@ Findings carry the file and line, never the secret. Turn the scan off with `"sec
 - Assertion tracking is textual. It covers common assertion styles, not every framework. A skip written as a value the
   text does not show, such as `{ skip: someFlag }`, is found only where the runner's counts are read: Node's test runner
   today. Vitest, Jest, pytest and other runners are judged by their exit code.
-- A skip that moves between files is matched by count. A test unskipped in one file and another skipped elsewhere is
-  reported through the assertions the newly skipped test hides; a skipped test with no assertion Chalko recognizes is not.
+- A skipped test counts as moved when the same text, comments and layout aside, leaves one test file and appears in
+  another. Two identical skipped tests are told apart by count only.
 - A test reference is evidence that a test exercises a file, not proof that it tests the change.
 
 Report a way past any of this privately; see [SECURITY.md](https://github.com/ardacankyaa/chalko/blob/main/SECURITY.md).
