@@ -9,8 +9,8 @@ export const help = `Usage: chalko accept [folder] [--id KEY --reason TEXT | --c
 
 Without options, lists the open findings from the last gate run and the accepted ones.
 Accepting needs an interactive terminal. Only review, visual and security findings can be
-accepted; a failing check or an edited validator cannot. Rendered UI limits are set in
-ui.thresholds in chalko.config.json instead.
+accepted; a failing check, an edited validator or a weakened test cannot. Rendered UI limits
+are set in ui.thresholds in chalko.config.json instead.
 
 Options:
   --id KEY        Accept the open finding with this key

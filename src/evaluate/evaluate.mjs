@@ -12,6 +12,7 @@ import { findingKey } from './finding-key.mjs';
 import { blockingFindings } from '../gate/decide.mjs';
 import { reviewSource } from '../review/source.mjs';
 import { renderedViews, reviewVisual } from '../review/visual.mjs';
+import { recordTestExpectations, weakenedTests } from '../project/test-expectations.mjs';
 
 const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
 const LOG_TAIL_LINES = 20;
@@ -19,7 +20,7 @@ const LOG_TAIL_CHARS = 1500;
 
 const sha256 = text => createHash('sha256').update(text).digest('hex');
 
-/** Findings a person may accept. A failing or blocked check and an edited validator are never accepted: the gate could not
+/** Findings a person may accept. A failing or blocked check, an edited validator and a weakened test are never accepted: the gate could not
  * verify the work, and accepting them would turn that into Verified. Behavior without a test is exempted in chalko.config.json
  * (regressionTests.exempt), where the exemption is pinned and reviewed like the rest of the config. */
 // A rendered UI problem is a failing check like any other: what the project tolerates is set in ui.thresholds, which the install
@@ -41,7 +42,8 @@ function logTail(output) {
  * Captures what the project looks like before the agent's turn, so the gate can tell this turn's changes from older ones.
  * behavior holds the behavior hashes (project/behavior.mjs), so a later comment-only edit is not taken for a code change.
  * @returns {Promise<{ capturedAt: string, head: string | null, files: Record<string, string>, behavior: Record<string, string>,
- *   validators: string[], security: string[] }>} security holds the keys of the security findings already there
+ *   validators: string[], security: string[], tests: Record<string, any> }>} security holds the keys of the security findings already
+ *   there; tests what each test file asserts (project/test-expectations.mjs)
  */
 export async function captureBaseline(root, { discoverProject = discover } = {}) {
   const manifest = await discoverProject(root);
@@ -53,6 +55,7 @@ export async function captureBaseline(root, { discoverProject = discover } = {})
     behavior: manifest.behaviorHashes ?? {},
     validators: inventory.paths,
     security: await securityKeys(manifest),
+    tests: await recordTestExpectations(root, manifest),
   };
 }
 
@@ -74,6 +77,17 @@ async function securityFindings(manifest, baseline, changedSet) {
 }
 
 /** Files that differ from the baseline: by content hash when the baseline has hashes, otherwise by Git against its commit. */
+function weakenedTitle({ file, removed, skipped, deleted }) {
+  const assertions = removed === 1 ? 'an assertion' : removed + ' assertions';
+  if (deleted)
+    return file + ' existed before this session and was deleted, with ' + assertions + ' no other test file has';
+  const parts = [];
+  if (removed)
+    parts.push(assertions + ' from before this session ' + (removed === 1 ? 'was' : 'were') + ' removed or changed');
+  if (skipped) parts.push((skipped === 1 ? 'a test is' : skipped + ' tests are') + ' newly skipped');
+  return file + ': ' + parts.join(', and ');
+}
+
 async function changedFiles(root, baseline, hashes) {
   if (baseline?.files) {
     const paths = new Set([...Object.keys(baseline.files), ...Object.keys(hashes)]);
@@ -281,6 +295,22 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
       file: path,
       title: path + ' is a validator and changed during this session',
     });
+  const tests = await weakenedTests(root, { baseline, hashes, changed: changed.paths });
+  for (const item of tests.weakened)
+    findings.push({
+      key: findingKey('test', item.file),
+      kind: 'test',
+      severity: 'high',
+      file: item.file,
+      title: weakenedTitle(item),
+    });
+  if (tests.unread.length)
+    coverage.push(
+      'Chalko could not read the earlier version of ' +
+        tests.unread.slice(0, 3).join(', ') +
+        (tests.unread.length > 3 ? ', …' : '') +
+        ', so it did not compare what those tests check.',
+    );
 
   const security = await securityFindings(manifest, baseline, changedSet);
   findings.push(...security.found, ...security.earlier.map(finding => ({ ...finding, preexisting: true })));
@@ -352,6 +382,7 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
       behavior: manifest.behaviorHashes ?? {},
       validators: inventory.paths,
       security: (security.all ?? []).map(finding => finding.key),
+      tests: await recordTestExpectations(root, manifest),
       views: reviewed.views,
     },
   };

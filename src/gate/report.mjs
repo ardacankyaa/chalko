@@ -30,6 +30,11 @@ function itemText(finding) {
         finding.file +
         ' changed during this session. Chalko does not trust a check the session edited: restore it, or stop and explain why it must change.'
       );
+    case 'test':
+      return (
+        finding.title +
+        '. Chalko does not trust a test the session weakened: restore what it checked and fix the product instead, or stop and explain why the test was wrong.'
+      );
     case 'regression':
       return (
         finding.file +
