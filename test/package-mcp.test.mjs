@@ -141,8 +141,12 @@ test('the installed npm package separates stdio discovery from configured review
     ...handshake,
     call(4, 'get_review_state'),
     call(5, 'set_review_paused', { paused: true }),
+    // An ID-less tool call must not resume a user's paused review. Zero is a valid request ID.
+    call(undefined, 'set_review_paused', { paused: false }),
+    call(0, 'get_review_state'),
   ]);
   assert.equal(value(results[3]).policy.autoRepair, false);
+  assert.equal(value(results[5]).status, 'paused');
   assert.equal(read(state).status, 'paused');
   const resumed = run([...direct, '--state', state, '--allow-repair'], [call(1, 'get_review_state')]);
   assert.equal(value(resumed[0]).status, 'paused');
