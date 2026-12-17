@@ -1,4 +1,9 @@
-<h1><img src="https://raw.githubusercontent.com/ardacankyaa/chalko/main/brand/wordmark.svg" alt="Chalko" width="180" /></h1>
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ardacankyaa/chalko/main/brand/wordmark-dark.svg" />
+    <img src="https://raw.githubusercontent.com/ardacankyaa/chalko/main/brand/wordmark.svg" alt="Chalko" width="180" />
+  </picture>
+</h1>
 
 [![Verify](https://github.com/ardacankyaa/chalko/actions/workflows/ci.yml/badge.svg)](https://github.com/ardacankyaa/chalko/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@ardacankyaa/chalko)](https://www.npmjs.com/package/@ardacankyaa/chalko)

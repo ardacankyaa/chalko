@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0 (unreleased)
+## 2.0.0 (2026-12-17)
 
 Chalko 2.0 is a rewrite around one job: when a coding agent tries to stop, check the work and send what fails back to
 it. Everything that was not that job is gone.

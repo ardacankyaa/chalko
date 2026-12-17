@@ -1,10 +1,10 @@
-# CHALKO brand kit
+# Chalko brand kit
 
 > Know what’s ready to ship.
 >
 > The completion gate for coding agents.
 
-Write the brand name as **CHALKO** in headings and identity assets. Keep the existing `chalko` command spelling in code and documentation.
+Write the name as **Chalko** in text, headings included. The wordmark and other identity assets spell it **CHALKO**. The command is `chalko`.
 
 ## Logo
 
@@ -38,23 +38,16 @@ Ink, Verified and Review meet 4.5:1 for normal text on Porcelain. Chalk reaches 
 | Headings, navigation, body                   | Geist         | Semibold or bold for hierarchy, regular for descriptions |
 | Commands, paths, IDs, commits and timestamps | IBM Plex Mono | Regular, with wrapping for long paths on narrow screens  |
 
-Use a system sans-serif and a system monospace as fallback. Give status labels and decisions the same typographic prominence in English and Turkish.
+Use a system sans-serif and a system monospace as fallback.
 
 ## Product glyphs and states
 
 The 24 px product glyphs share a rounded 1.8 px stroke. Use [Check](glyph-check.svg), [Evidence](glyph-evidence.svg), [Decision](glyph-decision.svg) and [Connection](glyph-connection.svg) with an adjacent label or accessible name. Place small state icons beside their existing text so each state is readable without color.
 
-| State                | Visual treatment                  |
-| -------------------- | --------------------------------- |
-| Verified             | Green, check in a circle          |
-| Needs review         | Amber, warning triangle           |
-| Blocked              | Red, stop outline                 |
-| Checking             | Blue, open ring                   |
-| Paused               | Ink, pause bars in a circle       |
-| Disconnected         | Ink, broken link                  |
-| Evidence unavailable | Document outline with a red alert |
-| No runs yet          | Neutral, open circle              |
+| Status       | Visual treatment         |
+| ------------ | ------------------------ |
+| Verified     | Green, check in a circle |
+| Needs review | Amber, warning triangle  |
+| Blocked      | Red, stop outline        |
 
-Use motion only to indicate ongoing work. Give completed, flagged and blocked states static marks. For reduced-motion preferences, show the same state immediately with a stationary icon.
-
-Keep the source visible wherever it qualifies a result. Label simulated, live and saved read-only evidence with the existing product labels.
+Give each status a static mark and its text label, so it is readable without color.
