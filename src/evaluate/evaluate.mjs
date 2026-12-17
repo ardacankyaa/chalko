@@ -11,6 +11,7 @@ import { scanSecurity } from '../checks/security/scan.mjs';
 import { findingKey } from './finding-key.mjs';
 import { blockingFindings } from '../gate/decide.mjs';
 import { reviewSource } from '../review/source.mjs';
+import { renderedViews, reviewVisual } from '../review/visual.mjs';
 
 const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
 const LOG_TAIL_LINES = 20;
@@ -166,32 +167,76 @@ function configBlocked(detail, current) {
 }
 
 /**
- * Source review, when a reviewer is configured. It waits while measured problems are being sent back, since the code will change
- * anyway, and reuses the last answer while the project is unchanged. Calls count against --max-calls for the gate cycle.
- * @returns {Promise<{ findings: object[], coverage: string[], state: object | null }>}
+ * Source and visual review, for the reviewers configured. Each waits while problems are being sent back, since the work will change
+ * anyway, and reuses its last answer while what it reviews is unchanged. Both count against --max-calls for the gate cycle.
+ * previous is the review state the cycle keeps: { calls, source, visual }, each part holding its last fingerprint and answer.
+ * @returns {Promise<{ findings: object[], coverage: string[], state: object | null, views: Record<string, string> }>}
  */
-async function sourceReview({ root, manifest, changed, baseline, options, fingerprint, previous, waiting }, deps) {
-  const none = (coverage = []) => ({ findings: [], coverage, state: previous });
-  if (!options.reviewer) return none();
-  if (!changed.paths)
-    return none(['Source review needs to know what this session changed: use Git or the prompt hook.']);
+async function reviews({ root, manifest, changed, baseline, options, fingerprint, previous, waiting, ranUi }, deps) {
+  let state = { calls: previous?.calls ?? 0, source: previous?.source ?? null, visual: previous?.visual ?? null };
+  const findings = [];
+  const coverage = [];
+  const views = {};
+  const sendsBack = () =>
+    blockingFindings([...waiting, ...findings].filter(finding => !finding.preexisting)).length > 0;
+  const step = async (part, label, hash, run) => {
+    if (state[part]?.fingerprint === hash) {
+      findings.push(...state[part].findings);
+      coverage.push(...state[part].coverage);
+      return;
+    }
+    if (state.calls >= options.maxCalls) {
+      coverage.push(
+        'The reviewer call budget of ' + options.maxCalls + ' for this prompt is used up; ' + label + ' did not run.',
+      );
+      return;
+    }
+    const result = await run();
+    state = {
+      ...state,
+      calls: state.calls + 1,
+      [part]: { fingerprint: hash, findings: result.findings, coverage: result.coverage },
+    };
+    findings.push(...result.findings);
+    coverage.push(...result.coverage);
+  };
+  const criteria = manifest.criteriaFiles ?? [];
   const listed = new Set(manifest.files ?? []);
-  const paths = changed.paths.filter(path => listed.has(path));
-  if (!paths.length) return none();
-  if (blockingFindings(waiting.filter(finding => !finding.preexisting)).length)
-    return none(['Source review waits until the problems sent back this round are fixed.']);
-  if (previous?.fingerprint === fingerprint)
-    return { findings: previous.findings, coverage: previous.coverage, state: previous };
-  const calls = previous?.calls ?? 0;
-  if (calls >= options.maxCalls)
-    return none([
-      'The reviewer call budget of ' + options.maxCalls + ' for this prompt is used up; source review did not run.',
-    ]);
-  const result = await reviewSource(
-    { root, paths, criteria: manifest.criteriaFiles ?? [], base: baseline?.head ?? null, reviewer: options.reviewer },
-    { ask: deps.ask },
-  );
-  return { ...result, state: { calls: calls + 1, fingerprint, findings: result.findings, coverage: result.coverage } };
+  const paths = changed.paths?.filter(path => listed.has(path)) ?? [];
+
+  if (options.reviewer) {
+    if (!changed.paths)
+      coverage.push('Source review needs to know what this session changed: use Git or the prompt hook.');
+    else if (paths.length && sendsBack())
+      coverage.push('Source review waits until the problems sent back this round are fixed.');
+    else if (paths.length)
+      await step('source', 'source review', fingerprint, () =>
+        reviewSource(
+          { root, paths, criteria, base: baseline?.head ?? null, reviewer: options.reviewer },
+          { ask: deps.ask },
+        ),
+      );
+  }
+
+  if (options.visualReviewer) {
+    const rendered = ranUi ? await renderedViews(root) : null;
+    for (const view of rendered?.views ?? []) views[view.id] = view.hash;
+    if (!rendered?.views.length)
+      coverage.push('Visual review needs screenshots from the rendered UI check, and this run has none.');
+    else if (sendsBack()) coverage.push('Visual review waits until the problems sent back this round are fixed.');
+    else {
+      if (rendered.left.length) coverage.push('Visual review did not get ' + rendered.left.join(', ') + '.');
+      const hash = sha256(JSON.stringify(rendered.views.map(view => [view.id, view.hash])));
+      await step('visual', 'visual review', hash, () =>
+        reviewVisual(
+          { root, views: rendered.views, criteria, reviewer: options.visualReviewer, earlier: baseline?.views ?? {} },
+          { ask: deps.ask },
+        ),
+      );
+    }
+  }
+  const used = options.reviewer || options.visualReviewer;
+  return { findings, coverage, state: used ? state : previous, views };
 }
 
 /**
@@ -248,8 +293,6 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
     );
 
   let checks = [];
-  // Visual review is not part of this build yet. A requested review that did not run must not read as Verified.
-  if (options.visualReviewer) coverage.push('Visual review was requested, but this build has no visual reviewer yet.');
   if (!manifest.checks.length) coverage.push('No project checks were found.');
   else if (!options.trustChecks)
     coverage.push('Project checks were not run: install the hook with --trust-checks to authorize them.');
@@ -275,8 +318,18 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
 
   const fingerprint = sha256(JSON.stringify(Object.entries(hashes).sort()));
   const unaccepted = list => list.filter(finding => !(isAcceptable(finding) && accepted.has(finding.key)));
-  const reviewed = await sourceReview(
-    { root, manifest, changed, baseline, options, fingerprint, previous: review, waiting: unaccepted(findings) },
+  const reviewed = await reviews(
+    {
+      root,
+      manifest,
+      changed,
+      baseline,
+      options,
+      fingerprint,
+      previous: review,
+      waiting: unaccepted(findings),
+      ranUi: checks.some(check => check.id === 'chalko:ui'),
+    },
     deps,
   );
   findings.push(...reviewed.findings);
@@ -299,6 +352,7 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
       behavior: manifest.behaviorHashes ?? {},
       validators: inventory.paths,
       security: (security.all ?? []).map(finding => finding.key),
+      views: reviewed.views,
     },
   };
 }

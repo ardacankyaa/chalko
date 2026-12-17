@@ -21,7 +21,10 @@ Options:
   --agent NAME          Review the changed source with claude or codex (your own signed-in CLI)
   --model ID            The reviewer's model
   --effort LEVEL        The reviewer's effort: low, medium, high, xhigh or max
-  --max-calls N         Reviewer calls per prompt (default 8)
+  --visual-agent NAME   Review the rendered UI check's screenshots with claude or codex
+  --visual-model ID     The visual reviewer's model
+  --visual-effort LEVEL The visual reviewer's effort
+  --max-calls N         Reviewer calls per prompt, source and visual together (default 8)
   --report-preexisting  Report problems measured before the session instead of sending the
                         agent back once for them
   --dry-run             Show the changes without writing anything

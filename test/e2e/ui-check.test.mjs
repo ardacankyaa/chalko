@@ -79,6 +79,15 @@ test('rendered defects fail the check, and a loosened threshold is printed', asy
   );
 });
 
+test('a page longer than a reviewer takes is shot to 8000 px, and the view says so', async t => {
+  const root = await project(t, { 'index.html': html('<h1>Feed</h1><div style="height:9000px">long</div>') });
+  const result = await run(root, { viewports: [[390, 800]] });
+  const [view] = result.views;
+  const bytes = await readFile(join(root, view.screenshot));
+  assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [390, 8000]);
+  assert.match(view.coverageLimits.join(' '), /shows the first 8000 px of a \d+ px page/);
+});
+
 test('minFontSize counts the size a person sees, per viewport', async t => {
   const root = await project(t, {
     'index.html': html(

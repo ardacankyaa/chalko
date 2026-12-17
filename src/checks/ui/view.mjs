@@ -9,8 +9,9 @@ const NAV_TIMEOUT_MS = 20000;
 const IDLE_TIMEOUT_MS = 5000;
 const BLANK_WAIT_MS = 10000;
 const MEDIA_WAIT_MS = 10000;
-/** The visual review takes images up to 8192 px a side and 16.7 megapixels; a longer page is shot down to that, and says so. */
-const MAX_SHOT_SIDE = 8192;
+/** Claude takes images up to 8000 px a side, and 16.7 megapixels keeps a shot in reach of both reviewers; a longer page is shot down
+ * to that, and says so. */
+const MAX_SHOT_SIDE = 8000;
 const MAX_SHOT_PIXELS = 16777216;
 
 export const viewId = (route, viewport) =>
