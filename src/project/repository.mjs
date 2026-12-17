@@ -337,7 +337,7 @@ function matchWorkspaceGlobs(dirs, patterns) {
   for (const raw of patterns) {
     if (typeof raw !== 'string') return null;
     let text = raw.trim();
-    if (!text || text.length > 200 || /[\x00-\x1f\x7f\\\[\]{}()]/.test(text)) return null;
+    if (!text || text.length > 200 || /[\x00-\x1f\x7f\\[\]{}()]/.test(text)) return null;
     const neg = text.startsWith('!');
     if (neg) text = text.slice(1).trim();
     text = text.replace(/^\.\//, '').replace(/\/+$/, '');
@@ -419,10 +419,10 @@ function extractTomlStringArray(sectionText, key) {
   const re = new RegExp('(?:^|\\n)[ \\t]*' + name + '[ \\t]*=[ \\t]*\\[', 'm');
   const match = re.exec(sectionText);
   if (!match) return null;
+  const items = [];
   let i = match.index + match[0].length,
     quote = null,
-    cur = '',
-    items = [];
+    cur = '';
   while (i < sectionText.length) {
     const ch = sectionText[i++];
     if (quote) {
@@ -1297,23 +1297,6 @@ export async function inspectRepository(selectedRoot, { deduplicate = true } = {
       excludedData,
     ),
   };
-}
-
-/** Matching a glob's own text against another glob's regex shows inclusion: each wildcard of the inner glob must be matched by a
- * wildcard of the outer one (`**\/` spans directories, `*` stays within one segment). */
-function globRegex(glob) {
-  let re = '';
-  for (let i = 0; i < glob.length; i++) {
-    if (glob.startsWith('**/', i)) {
-      re += '(?:.*/)?';
-      i += 2;
-    } else if (glob.startsWith('**', i)) {
-      re += '.*';
-      i += 1;
-    } else if (glob[i] === '*') re += '[^/]*';
-    else re += glob[i].replace(/[.+?^${}()|[\]\\]/g, '\\$&');
-  }
-  return new RegExp('^' + re + '$');
 }
 
 /** Source revision, excluding generated output, private state, dependencies and secret files. */

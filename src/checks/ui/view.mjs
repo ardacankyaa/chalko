@@ -89,8 +89,8 @@ export function smallText(min) {
     if (!boxes.length || clippedAway(element)) continue;
     checked++;
     let scale = 1;
-    if (element instanceof SVGElement) {
-      const matrix = element.getScreenCTM?.();
+    if (element instanceof SVGGraphicsElement) {
+      const matrix = element.getScreenCTM();
       if (matrix) scale = Math.sqrt(matrix.a * matrix.a + matrix.b * matrix.b);
     } else if (element.offsetWidth > 0) scale = element.getBoundingClientRect().width / element.offsetWidth;
     const size = parseFloat(getComputedStyle(element).fontSize) * scale;
@@ -102,7 +102,7 @@ export function smallText(min) {
 
 /**
  * Loads and measures one view. The screenshot is written to shot. Never throws: a failure is the view's error.
- * @returns {Promise<object>} the view: status, errors, blocked requests, metrics, examples, smallText, assertions and notes
+ * @returns {Promise<Record<string, any>>} the view: status, errors, blocked requests, metrics, examples, smallText, assertions and notes
  */
 export async function inspectView(
   browser,

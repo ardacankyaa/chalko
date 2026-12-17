@@ -12,10 +12,12 @@ npm test              # all tests
 npm run test:unit     # fast tests, no browser
 npm run test:e2e      # end-to-end and browser tests (needs Chrome)
 npm run build
+npm run lint          # ESLint
+npm run typecheck     # tsc --checkJs over bin/, src/ and scripts/
 npm run format:check  # fix with npm run format
 ```
 
-Run `npm test` and `npm run build` before you finish a code change.
+Run `npm run check` (lint, typecheck, tests and build) before you finish a code change.
 
 ## Rules
 

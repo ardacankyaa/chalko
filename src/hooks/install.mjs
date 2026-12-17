@@ -24,14 +24,14 @@ const LEGACY_PROJECT_FILES = ['.chalko/antigravity-permissions.json'];
 const CLI = fileURLToPath(new URL('../../bin/chalko.mjs', import.meta.url));
 const PROMPT_TIMEOUT_SECONDS = 30;
 const MAX_ALLOWED_CHECKS = 32;
-const SAFE_ARG = /^[A-Za-z0-9_.\/@+=:,-]+$/;
-const PLAIN = /^[A-Za-z0-9_.:\/@+-]+$/;
+const SAFE_ARG = /^[A-Za-z0-9_./@+=:,-]+$/;
+const PLAIN = /^[A-Za-z0-9_.:/@+-]+$/;
 
 // Every hook 1.x or 2.0 installed runs `<node> <...>/chalko.mjs <gate|guard|permit> --harness ...`, the CLI file being
 // scripts/chalko.mjs in 1.x and bin/chalko.mjs in 2.0.
 const OWNED = /chalko\.mjs["']?\s+(?:gate|guard|permit)\s+--harness\s/;
 const WINDOWS_ENCODED =
-  /^[A-Za-z0-9_.:\/@+-]+\/powershell\.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ([A-Za-z0-9+/=]{1,65536})$/i;
+  /^[A-Za-z0-9_.:/@+-]+\/powershell\.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ([A-Za-z0-9+/=]{1,65536})$/i;
 const ENCODED_SCRIPT =
   /^& '(?:[^']|'')+' '(?:[^']|'')*\/chalko\.mjs' '(?:gate|guard|permit)' '--harness' 'antigravity'(?: '--deny-unlisted')? '--args' '[A-Za-z0-9_-]+'\nexit \$LASTEXITCODE$/;
 
@@ -103,7 +103,11 @@ function antigravityCommand(node, cli, args, { platform = process.platform, env 
   return [powershell, '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded].join(' ');
 }
 
-/** The hook command lines for one harness: the Stop gate and, for Claude Code and Codex, the prompt snapshot. */
+/**
+ * The hook command lines for one harness: the Stop gate and, for Claude Code and Codex, the prompt snapshot.
+ * @param {{ harness: string, root: string, options?: Record<string, any>, cli?: string, node?: string, platform?: NodeJS.Platform,
+ *   env?: NodeJS.ProcessEnv }} request platform defaults to this machine's
+ */
 export function hookCommands({ harness, root, options = {}, cli = CLI, node = process.execPath, platform, env }) {
   if (harness === 'antigravity')
     return {
@@ -289,8 +293,8 @@ async function legacyOwnedRules(root) {
 
 /**
  * Works out every change without writing anything.
- * @param {{ root: string, harnesses: string[], options?: object, uninstall?: boolean, cli?: string, node?: string,
- *   env?: object, discoverProject?: Function }} input
+ * @param {{ root: string, harnesses: string[], options?: Record<string, any>, uninstall?: boolean, cli?: string, node?: string,
+ *   env?: Record<string, any>, discoverProject?: Function }} input
  */
 export async function planInstall({
   root,
@@ -429,7 +433,10 @@ export async function installedHarnesses(root) {
   return found;
 }
 
-/** Plans and, unless dryRun, applies the install or uninstall. */
+/**
+ * Plans and, unless dryRun, applies the install or uninstall.
+ * @param {Parameters<typeof planInstall>[0] & { dryRun?: boolean }} input
+ */
 export async function installHooks({ dryRun = false, ...input }) {
   const plan = await planInstall(input);
   const { root, state, changes, uninstall } = plan;
@@ -470,7 +477,7 @@ export async function installHooks({ dryRun = false, ...input }) {
     dryRun,
     uninstall,
     checks: plan.lines,
-    changes: changes.map(({ path, content, ...change }) => (dryRun ? { ...change, content } : change)),
+    changes: changes.map(({ path: _path, content, ...change }) => (dryRun ? { ...change, content } : change)),
     codexRules: plan.codexRules,
   };
 }

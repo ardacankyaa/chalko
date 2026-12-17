@@ -16,10 +16,10 @@ export function finalStatus(result) {
 }
 
 /**
- * @param {{ findings: object[], coverage: string[], fingerprint: string }} result evaluate() output
- * @param {{ rounds: number, lastFingerprint: string | null }} cycle the current gate cycle
+ * @param {{ findings: Record<string, any>[], coverage: string[], fingerprint: string }} result evaluate() output
+ * @param {{ rounds: number, lastFingerprint: string | null, preexistingRound?: boolean }} cycle the current gate cycle
  * @param {{ maxRounds: number, reportPreexisting?: boolean }} options
- * @returns {{ decision: 'continue' | 'allow', status: string, why: string, items: object[], preexistingRound?: boolean }} items
+ * @returns {{ decision: 'continue' | 'allow', status: string, why: string, items: Record<string, any>[], preexistingRound?: boolean }} items
  *   are the findings behind the decision: the ones sent back, the ones left open, or the ones that blocked it. preexistingRound
  *   is set when the findings sent back include older ones, which go back only once per cycle.
  */

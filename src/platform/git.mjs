@@ -33,7 +33,7 @@ export async function sessionHead(root, run = git) {
 
 /** The commit a ref names, or null when it names none. */
 export async function commitOf(root, ref, run = git) {
-  if (typeof ref !== 'string' || !/^[A-Za-z0-9._\/^~@{}-]{1,200}$/.test(ref) || ref.startsWith('-')) return null;
+  if (typeof ref !== 'string' || !/^[A-Za-z0-9._/^~@{}-]{1,200}$/.test(ref) || ref.startsWith('-')) return null;
   try {
     return (await run(root, ['rev-parse', '--verify', '--end-of-options', ref + '^{commit}'])).trim() || null;
   } catch {

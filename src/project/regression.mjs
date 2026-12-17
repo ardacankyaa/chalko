@@ -65,7 +65,7 @@ export async function testExemptions(root) {
 }
 /** Whether a test's text names a behavior file: its path (with or without extension, multi-segment paths only), its Python module
  * path, or for class-per-file languages its file stem as a whole word (Foo.java in FooTest.java). JS/TS imports are resolved separately. */
-function namesFile(text, file, python = { absolute: [], relative: new Set() }) {
+function namesFile(text, file, python = { absolute: new Set(), relative: new Set() }) {
   const stem = file.replace(/\.[^./]+$/, ''),
     forms = [file, ...(stem.includes('/') ? [stem] : [])],
     key = stem
@@ -126,7 +126,16 @@ async function referencedFiles(root, tests, behavior) {
  * Changed paths come from the snapshot when there is one (taken before the prompt, or carried from the last evaluation), else from
  * Git since base. Deleted files do not count. Check targets are validators, not behavior files: with the inventory they are
  * resolved through package.json scripts, so `npm run test` → `node checks/public.mjs` makes checks/public.mjs one. A referencing
- * test counts only when a required check runs it, as far as test-runs.mjs can read that.
+ * test counts only when a required check runs it, as far as test-runs.mjs can read that. With neither manifest nor checks there is
+ * no check list to read, so every referencing test counts.
+ * @param {string} root
+ * @param {{ base?: string | null, checks?: Record<string, any>[], manifest?: Record<string, any> | null, hashes?: Record<string, string>,
+ *   snapshot?: Record<string, any> | null }} request
+ * @param {(cwd: string, args: string[]) => Promise<string>} [run] runs Git
+ * @returns {Promise<{ status: 'not_needed' | 'covered' | 'missing' | 'unknown', reason?: string | null, source?: string,
+ *   behavior: string[], tests: string[], covered: string[], uncovered: string[], notRun?: string[], exempt: string[],
+ *   layoutOnly?: string[], unrunTests?: string[], runs?: Record<string, any> }>} uncovered files have no referencing test;
+ *   notRun files have one that no required check runs
  */
 export async function regressionCoverage(
   root,

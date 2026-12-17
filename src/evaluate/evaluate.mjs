@@ -41,7 +41,7 @@ function logTail(output) {
  * Captures what the project looks like before the agent's turn, so the gate can tell this turn's changes from older ones.
  * behavior holds the behavior hashes (project/behavior.mjs), so a later comment-only edit is not taken for a code change.
  * @returns {Promise<{ capturedAt: string, head: string | null, files: Record<string, string>, behavior: Record<string, string>,
- *   validators: string[] }>}
+ *   validators: string[], security: string[] }>} security holds the keys of the security findings already there
  */
 export async function captureBaseline(root, { discoverProject = discover } = {}) {
   const manifest = await discoverProject(root);
@@ -170,7 +170,7 @@ function configBlocked(detail, current) {
  * Source and visual review, for the reviewers configured. Each waits while problems are being sent back, since the work will change
  * anyway, and reuses its last answer while what it reviews is unchanged. Both count against --max-calls for the gate cycle.
  * previous is the review state the cycle keeps: { calls, source, visual }, each part holding its last fingerprint and answer.
- * @returns {Promise<{ findings: object[], coverage: string[], state: object | null, views: Record<string, string> }>}
+ * @returns {Promise<{ findings: Record<string, any>[], coverage: string[], state: Record<string, any> | null, views: Record<string, string> }>}
  */
 async function reviews({ root, manifest, changed, baseline, options, fingerprint, previous, waiting, ranUi }, deps) {
   let state = { calls: previous?.calls ?? 0, source: previous?.source ?? null, visual: previous?.visual ?? null };
@@ -240,8 +240,8 @@ async function reviews({ root, manifest, changed, baseline, options, fingerprint
 }
 
 /**
- * @param {{ root: string, baseline: object | null, options: { trustChecks: boolean, requireTests: boolean, maxMinutes: number,
- *   reviewer?: object | null, maxCalls?: number }, accepted?: Set<string>, configPin?: string | null, review?: object | null }} input
+ * @param {{ root: string, baseline: Record<string, any> | null, options: { trustChecks: boolean, requireTests: boolean, maxMinutes: number,
+ *   reviewer?: Record<string, any> | null, maxCalls?: number }, accepted?: Set<string>, configPin?: string | null, review?: Record<string, any> | null }} input
  *   configPin is the hash recorded by install-hooks (null when there is none); leave it out only when a person runs the command
  *   directly and the config on disk is what they mean to run. review is the review state the gate cycle keeps (the result's
  *   review): the calls made and the last answer.

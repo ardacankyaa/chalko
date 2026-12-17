@@ -51,7 +51,7 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
 
 /**
  * Scans the project the manifest describes.
- * @returns {Promise<{ findings: object[], skipped: string[] }>} skipped names files that could not be read whole
+ * @returns {Promise<{ findings: Record<string, any>[], skipped: string[] }>} skipped names files that could not be read whole
  */
 export async function scanSecurity(manifest, { run = git } = {}) {
   const root = manifest.root;

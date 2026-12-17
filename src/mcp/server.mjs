@@ -60,9 +60,9 @@ const listed = finding => ({
 
 /**
  * The request handler. project is null for discovery only.
- * @param {{ project: { root: string, trustChecks: boolean, options: object, startPin: string } | null, version: string,
- *   env?: object, deps?: object }} input startPin is the config hash when the server started
- * @returns {(message: object) => Promise<object | null>} the response, or null for a notification
+ * @param {{ project: { root: string, trustChecks: boolean, options: Record<string, any>, startPin: string } | null, version: string,
+ *   env?: Record<string, any>, deps?: Record<string, any> }} input startPin is the config hash when the server started
+ * @returns {(message: Record<string, any>) => Promise<Record<string, any> | null>} the response, or null for a notification
  */
 export function createHandler({ project, version, env, deps = {} }) {
   const tools = {

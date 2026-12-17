@@ -32,7 +32,11 @@ function describeTarget(target, root) {
   return { render: true, detail: (target.framework ? target.framework + ' dev server' : target.origin) + routes };
 }
 
-/** The plan: what the gate would run here, and the config --write would save. */
+/**
+ * The plan: what the gate would run here, and the config --write would save.
+ * @param {string} root
+ * @param {{ deps?: Record<string, any> }} [context]
+ */
 export async function initPlan(root, { deps = {} } = {}) {
   const manifest = await (deps.discover ?? discover)(root);
   const config = await readConfig(root);
@@ -66,15 +70,19 @@ export async function initPlan(root, { deps = {} } = {}) {
 
 /** Creates chalko.config.json with the checks; refuses when the file, or anything at that path, exists. */
 async function writeConfig(root, checks) {
-  const content = JSON.stringify({ checks: checks.map(({ source, ...check }) => check) }, null, 2) + '\n';
+  const content = JSON.stringify({ checks: checks.map(({ source: _source, ...check }) => check) }, null, 2) + '\n';
   try {
     await writeFile(join(root, 'chalko.config.json'), content, { flag: 'wx', mode: 0o644 });
   } catch (error) {
-    if (error.code === 'EEXIST') throw Error('chalko.config.json already exists; edit it instead');
+    if (error.code === 'EEXIST') throw Error('chalko.config.json already exists; edit it instead', { cause: error });
     throw error;
   }
 }
 
+/**
+ * @param {string[]} argv
+ * @param {import('./args.mjs').CommandIo} [io]
+ */
 export async function run(argv, { print = console.log, cwd, deps } = {}) {
   const { values, root: given } = parseCommand(argv, options, { cwd });
   const root = await realpath(given);

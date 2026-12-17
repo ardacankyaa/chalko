@@ -7,7 +7,10 @@ export const EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
 export const DEFAULTS = Object.freeze({ maxRounds: 3, maxCalls: 8, maxMinutes: 10 });
 const MODEL = /^[a-z0-9][a-z0-9._:/-]{0,127}$/i;
 
-/** Options that shape a gate run; install-hooks writes them into the hook command and `chalko check` accepts them too. */
+/**
+ * Options that shape a gate run; install-hooks writes them into the hook command and `chalko check` accepts them too.
+ * @type {Readonly<import('node:util').ParseArgsOptionsConfig>}
+ */
 export const GATE_OPTIONS = Object.freeze({
   agent: { type: 'string' },
   model: { type: 'string' },
@@ -42,7 +45,10 @@ function model(raw, name) {
   return raw;
 }
 
-/** Everything `chalko gate` accepts: the gate options plus what the installed hook adds. */
+/**
+ * Everything `chalko gate` accepts: the gate options plus what the installed hook adds.
+ * @type {Readonly<import('node:util').ParseArgsOptionsConfig>}
+ */
 export const GATE_COMMAND_OPTIONS = Object.freeze({
   ...GATE_OPTIONS,
   harness: { type: 'string' },
@@ -50,7 +56,24 @@ export const GATE_COMMAND_OPTIONS = Object.freeze({
   'prompt-snapshot': { type: 'boolean' },
 });
 
-/** Turns parsed GATE_OPTIONS values into gate options, checking each one. */
+/**
+ * @typedef {{ agent: string, model: string | null, effort: string | null }} Reviewer
+ * @typedef {object} GateOptions
+ * @property {Reviewer | null} reviewer
+ * @property {Reviewer | null} visualReviewer
+ * @property {number} maxRounds
+ * @property {number} maxCalls shared by the source and visual reviews
+ * @property {number} maxMinutes
+ * @property {boolean} trustChecks
+ * @property {boolean} reportPreexisting
+ * @property {boolean} requireTests
+ */
+
+/**
+ * Turns parsed GATE_OPTIONS values into gate options, checking each one.
+ * @param {Record<string, any>} values
+ * @returns {GateOptions}
+ */
 export function gateOptionsFrom(values) {
   const reviewer = oneOf(values.agent, 'agent', REVIEWERS) ?? null;
   const visualReviewer = oneOf(values['visual-agent'], 'visual-agent', REVIEWERS) ?? null;
@@ -82,8 +105,10 @@ export function gateOptionsFrom(values) {
  * the gate trusts.
  * @param {string[]} argv
  * @param {{ requireHarness?: boolean }} [settings]
+ * @returns {{ harness: string | null, root: string | null, promptSnapshot: boolean, options: GateOptions }}
  */
 export function parseGateOptions(argv, { requireHarness = true } = {}) {
+  /** @type {{ values: Record<string, any>, positionals: string[] }} */
   const { values, positionals } = parseArgs({
     args: argv,
     options: GATE_COMMAND_OPTIONS,

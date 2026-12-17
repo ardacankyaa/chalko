@@ -80,7 +80,11 @@ export function allowMessage(verdict, result) {
   return 'Chalko: ' + verdict.status + ' — ' + WHY[verdict.why] + '.' + open + gaps + ' See .chalko/gate-report.md.';
 }
 
-/** The full report for the last Stop or `chalko check`, written to the project's .chalko/ folder. */
+/**
+ * The full report for the last Stop or `chalko check`, written to the project's .chalko/ folder.
+ * @param {{ harness: string, verdict: Record<string, any>, result: Record<string, any>, round?: number, maxRounds?: number, at?: Date }} report
+ *   round and maxRounds are left out by `chalko check`, which has no rounds
+ */
 export function reportMarkdown({ harness, verdict, result, round, maxRounds, at = new Date() }) {
   const rounds = round === undefined ? [] : ['round ' + round + ' of ' + maxRounds];
   const lines = [

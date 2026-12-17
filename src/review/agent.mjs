@@ -50,7 +50,7 @@ const CODEX_SCOPE = [
 /**
  * The reviewer's command line. The prompt goes over standard input, so nothing from the project is parsed as an argument.
  * @param {{ agent: 'claude' | 'codex', model?: string, effort?: string }} reviewer
- * @param {{ schema?: object, images?: string[] }} [request] images are absolute paths of PNG files (Codex reads them itself)
+ * @param {{ schema?: Record<string, any>, images?: string[] }} [request] images are absolute paths of PNG files (Codex reads them itself)
  */
 export function reviewCommand({ agent, model, effort }, { schema, images = [] } = {}) {
   if (agent === 'claude') {
@@ -104,6 +104,7 @@ export function reviewCommand({ agent, model, effort }, { schema, images = [] } 
 
 /** The stream-json user message that gives Claude Code the prompt and the images. */
 export async function claudeImageInput(prompt, images) {
+  /** @type {Record<string, any>[]} */
   const content = [{ type: 'text', text: prompt }];
   for (const image of images)
     content.push({
@@ -165,7 +166,7 @@ export function readAnswer(agent, output) {
 
 /**
  * Asks the reviewer once. Never rejects.
- * @returns {Promise<{ answer?: object, reason?: string }>}
+ * @returns {Promise<{ answer?: Record<string, any>, reason?: string }>}
  */
 export async function askReviewer(
   reviewer,

@@ -22,7 +22,7 @@ npm test
 
 | Change                  | Run                                                       |
 | ----------------------- | --------------------------------------------------------- |
-| Any code change         | `npm test` and `npm run build`                            |
+| Any code change         | `npm run check` (lint, typecheck, tests and build)        |
 | Unit or end-to-end only | `npm run test:unit` or `npm run test:e2e` while iterating |
 | Formatting              | `npm run format:check` (fix with `npm run format`)        |
 

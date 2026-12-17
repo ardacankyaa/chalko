@@ -46,6 +46,10 @@ const NOTES = {
   antigravity: 'Antigravity: trust the workspace once and check that .agents/hooks.json is loaded.',
 };
 
+/**
+ * @param {string[]} argv
+ * @param {import('./args.mjs').CommandIo} [io]
+ */
 export async function run(argv, { print = console.log, cwd, env, deps = {} } = {}) {
   const { values, root: given } = parseCommand(argv, options, { cwd });
   if (!values.harness) throw Error('--harness is required: ' + HARNESSES.join(', ') + ' or all');

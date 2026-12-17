@@ -65,10 +65,11 @@ function text(status, result, reportPath) {
 /**
  * One evaluation, with the report written to .chalko/check-report.md.
  * @param {string} root the project folder, resolved
- * @param {{ base?: string, ignoreAccepted?: boolean, trustChecks?: boolean, configPin?: string | null, options: object }} request
+ * @param {{ base?: string, ignoreAccepted?: boolean, trustChecks?: boolean, configPin?: string | null, options: Record<string, any> }} request
  *   options are the gate options. Where the caller is not the person, trustChecks can be false, so project checks do not run on
  *   their say, and configPin holds chalko.config.json to a hash, so the caller cannot add a check by editing it.
- * @returns {Promise<{ status: string, result: object, report: string }>}
+ * @param {{ env?: NodeJS.ProcessEnv, deps?: Record<string, any> }} [context]
+ * @returns {Promise<{ status: string, result: Record<string, any>, report: string }>}
  */
 export async function runCheck(
   root,
@@ -103,6 +104,10 @@ export async function runCheck(
   return { status, result, report: '.chalko/check-report.md' };
 }
 
+/**
+ * @param {string[]} argv
+ * @param {import('./args.mjs').CommandIo} [io]
+ */
 export async function run(argv, { print = console.log, cwd, env, deps = {} } = {}) {
   const { values, root: given } = parseCommand(argv, options, { cwd });
   const { status, result, report } = await runCheck(

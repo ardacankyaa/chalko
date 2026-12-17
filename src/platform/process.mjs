@@ -99,7 +99,7 @@ export function executableCommand(argv, { env = process.env, platform = process.
 async function windowsDescendants(root, since, until) {
   const script =
     'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.ToUniversalTime().ToString(\'o\'))" }';
-  let stdout = '';
+  let stdout;
   try {
     ({ stdout } = await run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
       windowsHide: true,

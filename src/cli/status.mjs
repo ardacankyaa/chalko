@@ -16,6 +16,10 @@ Options:
 
 export const options = { json: { type: 'boolean' } };
 
+/**
+ * @param {string} root
+ * @param {{ env?: NodeJS.ProcessEnv }} [context]
+ */
 export async function status(root, { env } = {}) {
   const state = await openProjectState(root, { env });
   const install = await state.read(INSTALL_RECORD);
@@ -36,6 +40,10 @@ export async function status(root, { env } = {}) {
   };
 }
 
+/**
+ * @param {string[]} argv
+ * @param {import('./args.mjs').CommandIo} [io]
+ */
 export async function run(argv, { print = console.log, cwd, env } = {}) {
   const { values, root: given } = parseCommand(argv, options, { cwd });
   const report = await status(await realpath(given), { env });

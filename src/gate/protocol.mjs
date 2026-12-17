@@ -88,6 +88,8 @@ export function normalizePromptEvent(harness, input) {
 /**
  * The stdout object for one decision. 'continue' sends the agent back with a reason; 'allow' lets it stop. Allow never emits
  * continue:false, which would force-stop a Codex session.
+ * @param {string} harness
+ * @param {{ decision?: 'continue' | 'allow', reason?: string, message?: string }} [outcome]
  */
 export function formatDecision(harness, { decision, reason, message } = {}) {
   if (!HARNESSES.includes(harness)) return {};
@@ -102,7 +104,11 @@ export function formatDecision(harness, { decision, reason, message } = {}) {
   return body ? { systemMessage: body } : {};
 }
 
-/** Reads one JSON document from a stream, bounded in size and time. */
+/**
+ * Reads one JSON document from a stream, bounded in size and time.
+ * @param {import('node:stream').Readable} stream
+ * @param {{ maxBytes?: number, timeoutMs?: number, signal?: AbortSignal }} [limits]
+ */
 export function readBoundedJson(stream, { maxBytes = MAX_INPUT_BYTES, timeoutMs = 10000, signal } = {}) {
   return new Promise((resolvePromise, rejectPromise) => {
     const chunks = [];

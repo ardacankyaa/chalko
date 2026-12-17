@@ -423,7 +423,7 @@ export async function checkEntries(manifest) {
 /** The files configured checks run: their resolved entries plus the test helpers/fixtures those depend on, never capturing co-located app code. */
 export async function checkTargetFiles(manifest, entries = null) {
   const inv = await inventory(manifest);
-  let list = entries;
+  const list = entries;
   if (list === null) return (await analyzeProtection(inv, manifest, await entriesOf(inv, manifest))).checkTargets;
   // Explicit pre-parsed check entries supplied by gate.mjs: adapt entry shape { files: new Set(...) } cleanly.
   const adapted = list.map(e => ({

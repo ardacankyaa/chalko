@@ -319,12 +319,12 @@ export async function playJourney(
           const until = now() + 1000;
           let actual;
           let passed;
-          do {
+          for (;;) {
             actual = await inTime(read);
             passed = action === 'assertContains' ? actual.includes(planned.expected) : actual === planned.expected;
             if (passed || now() >= until) break;
             await new Promise(done => setTimeout(done, 20));
-          } while (true);
+          }
           const failure = stepErrors[0] ?? null;
           steps.push({
             ...record,

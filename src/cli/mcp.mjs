@@ -21,7 +21,11 @@ Options:
 
 export const options = pick(GATE_OPTIONS, ['trust-checks', 'allow-untested', 'max-minutes']);
 
-/** Serves until stdin closes. The folder is optional here, unlike the other commands: without it the server is discovery only. */
+/**
+ * Serves until stdin closes. The folder is optional here, unlike the other commands: without it the server is discovery only.
+ * @param {string[]} argv
+ * @param {import('./args.mjs').CommandIo} [io]
+ */
 export async function run(argv, { cwd = process.cwd(), env, version, io = {} } = {}) {
   const { values, positionals } = parseArgs({ args: argv, options, allowPositionals: true, strict: true });
   if (positionals.length > 1) throw Error('Unexpected argument: ' + positionals[1]);

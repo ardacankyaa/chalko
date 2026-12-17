@@ -28,6 +28,8 @@ export const options = { json: { type: 'boolean' } };
 const MIN_NODE = 22;
 
 /**
+ * @param {string} root
+ * @param {{ env?: NodeJS.ProcessEnv, deps?: Record<string, any> }} [context]
  * @returns {Promise<{ name: string, level: 'ok' | 'warn' | 'problem', detail: string, fix?: string }[]>}
  */
 export async function diagnose(root, { env = process.env, deps = {} } = {}) {
@@ -141,6 +143,10 @@ export async function diagnose(root, { env = process.env, deps = {} } = {}) {
 
 const MARK = { ok: 'ok     ', warn: 'warn   ', problem: 'PROBLEM' };
 
+/**
+ * @param {string[]} argv
+ * @param {import('./args.mjs').CommandIo} [io]
+ */
 export async function run(argv, { print = console.log, cwd, env, deps } = {}) {
   const { values, root: given } = parseCommand(argv, options, { cwd });
   const found = await diagnose(await realpath(given), { env, deps });

@@ -209,12 +209,15 @@ export async function resolveStaticFile(rootDir, urlPath) {
   }
 }
 
+/** The port a listening TCP server is bound to. */
+const portOf = server => /** @type {import('node:net').AddressInfo} */ (server.address()).port;
+
 /** A read-only server for a folder on 127.0.0.1: GET and HEAD only, and the Host header must match, against DNS rebinding. */
 export async function startStaticServer(dir) {
   const root = await realpath(dir);
   const server = http.createServer(async (request, response) => {
     const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
-    if (request.headers.host !== '127.0.0.1:' + server.address().port) return response.writeHead(421, headers).end();
+    if (request.headers.host !== '127.0.0.1:' + portOf(server)) return response.writeHead(421, headers).end();
     if (!['GET', 'HEAD'].includes(request.method))
       return response.writeHead(405, { ...headers, Allow: 'GET, HEAD' }).end();
     const pathname = String(request.url).split(/[?#]/)[0];
@@ -233,15 +236,15 @@ export async function startStaticServer(dir) {
   });
   await new Promise((done, fail) => {
     server.once('error', fail);
-    server.listen(0, '127.0.0.1', done);
+    server.listen(0, '127.0.0.1', () => done(undefined));
   });
   let closing;
   return {
-    origin: 'http://127.0.0.1:' + server.address().port,
+    origin: 'http://127.0.0.1:' + portOf(server),
     close: () =>
       (closing ??= new Promise(done => {
         server.closeAllConnections();
-        server.close(() => done());
+        server.close(() => done(undefined));
       })),
   };
 }
@@ -251,7 +254,7 @@ const freePort = () =>
     const probe = net.createServer();
     probe.once('error', fail);
     probe.listen(0, '127.0.0.1', () => {
-      const { port } = probe.address();
+      const port = portOf(probe);
       probe.close(() => done(port));
     });
   });

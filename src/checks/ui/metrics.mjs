@@ -191,8 +191,7 @@ function measureInPage(H) {
     MAX_FOCUS = 100,
     MAX_TEXTS = 40,
     MAX_DISABLED_TEXTS = 12,
-    r2 = v => Math.round(v * 100) / 100,
-    f2 = v => Math.floor(v * 100) / 100;
+    r2 = v => Math.round(v * 100) / 100;
   const CONTROLS =
     'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=option],[role=slider],[role=textbox],[role=combobox],[tabindex]:not([tabindex="-1"])';
   const shown = e => {
@@ -319,7 +318,8 @@ function measureInPage(H) {
       (truncated ? '; scan truncated at ' + MAX_TEXT : '') +
       (sampled ? '' : '; contrast.min omitted (nothing measurable)');
   // Controls
-  const all = [...document.querySelectorAll(CONTROLS)].filter(e => !e.disabled && shown(e)),
+  const candidates = /** @type {(HTMLElement & { disabled?: boolean })[]} */ ([...document.querySelectorAll(CONTROLS)]);
+  const all = candidates.filter(e => !e.disabled && shown(e)),
     controls = all.slice(0, MAX_CONTROLS),
     cut =
       all.length > controls.length
@@ -327,8 +327,8 @@ function measureInPage(H) {
         : '';
   // Content scrolled inside a clipping container or under a fixed tab bar is not an overlap a user hits: clip, and separate pinned occlusion.
   const clipped = e => {
-    let r = e.getBoundingClientRect(),
-      b = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    const r = e.getBoundingClientRect();
+    let b = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
     for (let p = e.parentElement; p && p !== document.documentElement; p = p.parentElement) {
       const s = getComputedStyle(p);
       if (s.overflowX !== 'visible' || s.overflowY !== 'visible') {
@@ -374,7 +374,7 @@ function measureInPage(H) {
   coverage['overlap.pinned'] = controls.length + ' controls; informational, not thresholded';
   coverage['overlap.area'] = coverage['overlap.controls'] =
     controls.length + ' controls; bounding boxes only, so rounded or clipped shapes can differ' + cut;
-  const sized = controls.filter((e, i) => !(e.tagName === 'A' && getComputedStyle(e).display === 'inline')),
+  const sized = controls.filter(e => !(e.tagName === 'A' && getComputedStyle(e).display === 'inline')),
     dims = sized.map(e => {
       const r = e.getBoundingClientRect();
       return r2(Math.min(r.width, r.height));
@@ -456,7 +456,8 @@ function measureInPage(H) {
       const s = getComputedStyle(e);
       return keys.map(k => s[k]).join('|');
     };
-  const previous = document.activeElement,
+  const active = () => /** @type {HTMLElement | null} */ (document.activeElement);
+  const previous = active(),
     guard = new CSSStyleSheet(),
     adopted = document.adoptedStyleSheets;
   guard.replaceSync('*,*::before,*::after{transition:none!important;animation:none!important}');
@@ -466,7 +467,7 @@ function measureInPage(H) {
   try {
     for (const e of controls.slice(0, MAX_FOCUS)) {
       if (typeof e.focus !== 'function') continue;
-      if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+      if (active() && active() !== document.body) active().blur();
       const before = snap(e);
       e.focus({ preventScroll: true });
       if (document.activeElement !== e) continue;
@@ -480,7 +481,7 @@ function measureInPage(H) {
   } finally {
     document.adoptedStyleSheets = adopted;
     if (previous && previous !== document.body && previous.focus) previous.focus({ preventScroll: true });
-    else document.activeElement?.blur?.();
+    else active()?.blur?.();
   }
   metrics['focus.checked'] = focused;
   metrics['focus.noIndicator'] = missing;
@@ -876,7 +877,7 @@ export async function measureCaptureMetricsWithExamples(page) {
     };
   } finally {
     await page.evaluate(() => {
-      document.activeElement?.blur?.();
+      /** @type {HTMLElement | null} */ (document.activeElement)?.blur?.();
       scrollTo(0, 0);
     });
   }

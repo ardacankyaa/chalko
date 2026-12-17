@@ -61,7 +61,7 @@ export function pngSize(bytes) {
 
 /**
  * The views the UI check rendered in this evaluation, as written to .chalko/ui/ui-check.json, with the images that may be sent.
- * @returns {Promise<{ views: object[], left: string[] } | null>} null when the check left no record
+ * @returns {Promise<{ views: Record<string, any>[], left: string[] } | null>} null when the check left no record
  */
 export async function renderedViews(root) {
   const { bytes: record } = await readProjectFile(root, EVIDENCE_DIR + '/ui-check.json');
@@ -134,7 +134,7 @@ const squash = value => String(value).toLowerCase().replace(/\s+/g, ' ').trim();
 /**
  * Reviews the rendered views once. earlier maps a view id to its screenshot hash at the end of the last gate cycle: a finding on a
  * view that looks the same as then was already there.
- * @returns {Promise<{ findings: object[], coverage: string[] }>}
+ * @returns {Promise<{ findings: Record<string, any>[], coverage: string[] }>}
  */
 export async function reviewVisual({ root, views, criteria, reviewer, earlier = {} }, { ask = askReviewer } = {}) {
   const reply = await ask(reviewer, {

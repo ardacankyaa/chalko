@@ -96,12 +96,6 @@ test('measured records reject invalid values and omit metrics that were not meas
     assert.throws(() => buildMetricRecord({ metrics: { 'targets.below24': bad } }), /Invalid measured value/);
 });
 
-const metrics = { 'contrast.min': 2.32, 'overlap.area': 880 },
-  metricInfo = {
-    'contrast.min': { unit: 'ratio', method: 'Lowest ratio', coverage: '11 sampled' },
-    'overlap.area': { unit: 'px2', method: 'Summed boxes', coverage: '8 controls' },
-  };
-
 test('structural a11y hygiene metrics detect duplicate IDs and broken ARIA references accurately', async t => {
   let chromium;
   try {

@@ -45,7 +45,7 @@ export async function readConfig(root) {
   try {
     config = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
   } catch (error) {
-    throw Error(CONFIG_FILE + ' is not valid JSON (' + error.message + ')');
+    throw Error(CONFIG_FILE + ' is not valid JSON (' + error.message + ')', { cause: error });
   }
   if (!config || typeof config !== 'object' || Array.isArray(config))
     throw Error(CONFIG_FILE + ' must hold a JSON object');

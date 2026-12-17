@@ -36,7 +36,10 @@ async function projectRoot(installedRoot, eventRoot) {
   return realpath(root);
 }
 
-/** UserPromptSubmit: record what the project looks like before this turn. A nested or repeated Codex prompt keeps its cycle. */
+/**
+ * UserPromptSubmit: record what the project looks like before this turn. A nested or repeated Codex prompt keeps its cycle.
+ * @param {{ harness: string, input: Record<string, any>, root: string | null, deps?: Record<string, any>, env?: NodeJS.ProcessEnv }} request
+ */
 export async function runPrompt({ harness, input, root, deps = {}, env = process.env }) {
   if (env[GATE_MARKER] === '1') return { recorded: false, reason: 'nested' };
   const event = normalizePromptEvent(harness, input);
@@ -68,7 +71,8 @@ function cycleFor(record, harness, event) {
 
 /**
  * Stop: evaluate the project and decide. Returns the harness output object and what was decided.
- * @param {{ harness: string, input: object, root: string | null, options: object, deps?: object, env?: object }} request
+ * @param {{ harness: string, input: Record<string, any>, root: string | null, options: import('./options.mjs').GateOptions,
+ *   deps?: Record<string, any>, env?: NodeJS.ProcessEnv }} request
  */
 export async function runStop({ harness, input, root, options, deps = {}, env = process.env }) {
   const allow = (kind, message) => ({

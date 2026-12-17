@@ -2,7 +2,7 @@
 // dependency manifests. An edit to one by the agent being gated is reported, since it could make failing work pass.
 import { checkTargetFiles, protectedValidationFiles } from './protection.mjs';
 import { isDependencyFile } from './dependency-files.mjs';
-import { isSnapshotPath, TEST_FILE } from './regression.mjs';
+import { TEST_FILE } from './regression.mjs';
 
 // Repair protection also covers application code imported beside a validator; naming it here would forbid the product fix.
 // checkTargets (protection.mjs checkTargetFiles) adds the files npm scripts run: `npm run test` → checks/public.mjs.

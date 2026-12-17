@@ -32,6 +32,10 @@ function list(open, accepted) {
   return lines.join('\n');
 }
 
+/**
+ * @param {string[]} argv
+ * @param {import('./args.mjs').CommandIo} [io]
+ */
 export async function run(
   argv,
   { print = console.log, cwd, stdin = process.stdin, stdout = process.stdout, env } = {},

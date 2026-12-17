@@ -32,9 +32,11 @@
     "test": "node --import ./test/support/isolate-state.mjs --test --test-concurrency=4 \"test/**/*.test.mjs\"",
     "test:unit": "node --import ./test/support/isolate-state.mjs --import ./test/support/forbid-browser.mjs --test --test-concurrency=4 \"test/*.test.mjs\"",
     "test:e2e": "node --import ./test/support/isolate-state.mjs --test --test-concurrency=4 \"test/e2e/**/*.test.mjs\"",
-    "check": "npm run test && npm run build",
-    "format": "prettier --write \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json",
-    "format:check": "prettier --check \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json"
+    "lint": "eslint .",
+    "typecheck": "tsc -p .",
+    "check": "npm run lint && npm run typecheck && npm run test && npm run build",
+    "format": "prettier --write \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json server.json tsconfig.json",
+    "format:check": "prettier --check \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json server.json tsconfig.json"
   },
   "bin": {
     "chalko": "bin/chalko.mjs"
@@ -53,6 +55,11 @@
     "playwright": "1.66.0"
   },
   "devDependencies": {
-    "prettier": "3.10.1"
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.8",
+    "eslint": "10.17.0",
+    "globals": "17.15.0",
+    "prettier": "3.10.1",
+    "typescript": "7.0.2"
   }
 }

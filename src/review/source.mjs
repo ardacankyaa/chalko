@@ -110,9 +110,9 @@ async function baseLines(root, base, path, run) {
 
 /**
  * Reviews the changed files once.
- * @param {{ root: string, paths: string[], criteria: string[], base: string | null, reviewer: object }} request paths are the
+ * @param {{ root: string, paths: string[], criteria: string[], base: string | null, reviewer: Record<string, any> }} request paths are the
  *   changed project files; base is the commit the session started from, to tell an older defect from a new one
- * @returns {Promise<{ findings: object[], coverage: string[] }>}
+ * @returns {Promise<{ findings: Record<string, any>[], coverage: string[] }>}
  */
 export async function reviewSource({ root, paths, criteria, base, reviewer }, { ask = askReviewer, run = git } = {}) {
   const coverage = [];

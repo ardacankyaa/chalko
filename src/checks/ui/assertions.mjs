@@ -164,7 +164,9 @@ export async function readSource(root, source) {
     throw Error(source + ' resolves through a link');
   const text = (await readFile(path, 'utf8')).replace(/^\uFEFF/, '');
   try {
-    return JSON.parse(text, (_key, value, context) => (typeof value === 'number' ? new Exact(context.source) : value));
+    // Node passes the source text of each value as a third reviver argument, which the bundled JSON.parse type does not declare yet.
+    const exact = (_key, value, context) => (typeof value === 'number' ? new Exact(context.source) : value);
+    return JSON.parse(text, /** @type {any} */ (exact));
   } catch {
     throw Error(source + ' is not valid JSON');
   }
