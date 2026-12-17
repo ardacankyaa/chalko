@@ -42,6 +42,36 @@ function depthOf(line) {
   return depth;
 }
 
+// The text with every block comment blanked, newlines kept so line numbers stay. Quotes are followed so an opening comment
+// marker in a string does not open one; a single or double quote ends at the line's end, since an apostrophe in a # or --
+// comment is not a quote.
+function withoutBlockComments(text) {
+  let out = '';
+  let quote = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < text.length) out += text[++i];
+      else if (ch === quote || (ch === '\n' && quote !== '`')) quote = null;
+    } else if (ch === '/' && text[i + 1] === '/') {
+      const end = text.indexOf('\n', i);
+      const stop = end < 0 ? text.length : end;
+      out += text.slice(i, stop);
+      i = stop - 1;
+    } else if (ch === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      const stop = end < 0 ? text.length : end + 2;
+      out += text.slice(i, stop).replace(/[^\n]/g, ' ');
+      i = stop - 1;
+    } else {
+      if (ch === '"' || ch === "'" || ch === '`') quote = ch;
+      out += ch;
+    }
+  }
+  return out;
+}
+
 const normalize = statement =>
   statement
     .replace(/\s+/g, '')
@@ -54,7 +84,7 @@ const normalize = statement =>
  * @returns {{ assertions: string[], skips: number }}
  */
 export function expectationsOf(text) {
-  const lines = text.split(/\r?\n/);
+  const lines = withoutBlockComments(text).split(/\r?\n/);
   const assertions = [];
   for (let i = 0; i < lines.length; i++) {
     const match = ASSERTION.exec(lines[i]);

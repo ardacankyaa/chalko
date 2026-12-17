@@ -50,6 +50,14 @@ test('an assertion is the whole statement, compared without formatting, in the c
     expectationsOf('assert.equal(total([{ price: 4, quantity: 5 }]), 4);').assertions,
     oneLine.assertions,
   );
+  // A block comment hides its assertions even when its inner lines do not start with *; one in a string is not a comment.
+  assert.deepEqual(
+    expectationsOf(
+      "/*\nassert.equal(total(items), 20);\n  expect(total).toBe(20)\n*/\nassert.ok(ready);\nconst path = 'a/*';\nassert.ok(path);\n",
+    ).assertions,
+    ['assert.ok(ready)', 'assert.ok(path)'],
+  );
+  assert.deepEqual(expectationsOf('assert.ok(a); /* assert.ok(b); */ \n').assertions, ['assert.ok(a)']);
   // A bracket inside a string does not end or extend the statement.
   assert.deepEqual(expectationsOf('expect(label(")")).toBe("(");\nconst next = 1;\n').assertions, [
     'expect(label(")")).toBe("(")',
