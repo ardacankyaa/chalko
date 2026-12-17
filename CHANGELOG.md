@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.0.0 (2026-12-17)
+
+Chalko 2.0 is a rewrite around one job: when a coding agent tries to stop, check the work and send what fails back to
+it. Everything that was not that job is gone.
+
+### Breaking
+
+- Removed `audit`, `fix`, `resume`, `preflight`, `scan` (and SARIF output), the local panel, the MCP review queue,
+  the benchmark, Polish, data-quality checks, `*.journey.json` files, `--guard-destructive`, `--prompt-evidence`,
+  `--max-agent-tokens`, the adapters and the bundled skills.
+- The commands are `init`, `install-hooks`, `check`, `status`, `doctor`, `accept`, `mcp` and `gate`.
+- `chalko.config.json` refuses unknown keys, including 1.x keys, instead of ignoring them. Journeys and data assertions
+  move into `ui`. Reviewers are chosen with `--agent` and `--visual-agent` (`claude` or `codex`).
+- Gate state moved out of the project to `~/.chalko/projects/` (or `CHALKO_STATE_DIR`). `chalko doctor` finds hooks
+  left by 1.x and prints how to replace them.
+- `chalko mcp` has three read and check tools, `gate_status`, `findings` and `run_check`, and no tool that accepts
+  a finding.
+
+### Added
+
+- Tests that existed before the session are compared with their earlier version: a removed or changed assertion, a new
+  skip or a deleted test file is reported, and cannot be accepted.
+- `chalko.config.json` is pinned by hash at install; a change blocks the gate until it is installed again.
+- `chalko.schema.json`, shipped in the package, for editor completion through `$schema`.
+- `chalko init` shows what the gate will run; `chalko doctor` finds what would stop it from working.
+- A static security check with four rules: private keys, tokens, hidden characters and unpinned MCP servers.
+
+### Changed
+
+- No runtime dependencies. Playwright stays an optional dependency for the rendered UI check.
+- Types are checked with `tsc --checkJs`, and the code is linted with ESLint.
+
 ## 1.0.2 (2026-12-15)
 
 - Added `chalko mcp` for stdio discovery without a project, checkpoint or lock. All five tools require a configured review. Use `--config PATH` to start one, with optional `--state PATH` and explicit `--allow-repair`.
@@ -53,7 +85,7 @@
 - Added targeted Stop-hook finding verification against actual source ranges and strict task budget/deadline accounting.
 - Added the visual diagnosis and bounded `--improve-ux` design pipeline, plus zero-config standalone root HTML discovery and covered test-script preflight.
 - Modularized `scripts/chalko/harness.mjs` into focused modules (`harness-checkpoint.mjs`, `harness-checks.mjs`, `harness-review-exec.mjs`, `harness-repair.mjs`) with zero behavior change.
-- Consolidated self-contained 1.0 documentation in [evidence](docs/EVIDENCE.md), [benchmark method](docs/BENCHMARK-METHOD.md), and [roadmap](docs/ROADMAP.md), removing all external archive dependencies.
+- Consolidated self-contained 1.0 documentation in [evidence](https://github.com/ardacankyaa/chalko/blob/v1.0.2/docs/EVIDENCE.md), [benchmark method](https://github.com/ardacankyaa/chalko/blob/v1.0.2/docs/BENCHMARK-METHOD.md), and [roadmap](https://github.com/ardacankyaa/chalko/blob/v1.0.2/docs/ROADMAP.md), removing all external archive dependencies.
 - `chalko archive <folder>` moves an idle CLI task to `.chalko/history/` so the Stop-hook gate can own the folder. An incomplete CLI task, such as a checks-only audit that ended in Needs review, previously left the gate unable to check stops with no command to hand the folder over. The gate message now names `archive` and `resume`, and `install-hooks` warns when such a task exists. `chalko doctor --hooks-only` reports hooks installed under the former name VYRUN.
 - VYRUN is now CHALKO. `.vyrun/` stays private. `VYRUN_*` environment variables still apply when the `CHALKO_*` name is unset. `chalko install-hooks` replaces hooks that call `scripts/vyrun.mjs`, and `--uninstall` removes them. The demo runner and MCP bridge migrate default checkpoints from `.vyrun/`. Rename `vyrun.config.json`, start fresh CLI tasks and update external adapters to `chalko/v1`. See [Projects set up under the former name](docs/CHALKO.md#projects-set-up-under-the-former-name-vyrun).
 - The CLI groups operator commands and hook commands separately. Use `chalko doctor --agent antigravity` for native Antigravity qualification and limits.

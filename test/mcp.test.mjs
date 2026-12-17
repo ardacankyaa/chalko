@@ -1,177 +1,263 @@
-import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRun } from '../src/engine.mjs';
-import { createBridge } from '../scripts/mcp-server.mjs';
-const request = (id, name, args = {}) => ({
-  jsonrpc: '2.0',
-  id,
-  method: 'tools/call',
-  params: { name, arguments: args },
-});
-test('MCP bridge exposes next coverage without executing work or repeating claims', async () => {
-  const state = createRun();
-  let saves = 0;
-  const handle = createBridge({
-    state,
-    save: async () => {
-      saves++;
-    },
-  });
-  const init = await handle({ id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } });
-  assert.equal(init.result.capabilities.tools !== undefined, true);
-  const claimed = JSON.parse((await handle(request(2, 'claim_review_job'))).result.content[0].text);
-  assert.equal(claimed.job.kind, 'scan');
-  assert.equal(state.calls, 1);
-  assert.ok(saves > 0);
-  const repeated = JSON.parse((await handle(request(3, 'claim_review_job'))).result.content[0].text);
-  assert.equal(repeated.job.id, claimed.job.id);
-  assert.equal(state.calls, 1);
-  await handle(request(4, 'report_review_result', { jobId: claimed.job.id, result: { findings: [] } }));
-  assert.equal(state.jobs[0].status, 'done');
-  assert.equal(state.jobs[1].status, 'pending');
-});
-test('review bridge rejects inherited names and tools from other servers without a write', async () => {
-  const state = createRun();
-  const before = structuredClone(state);
-  let writes = 0;
-  const handle = createBridge({ state, save: async () => writes++ });
-  for (const name of ['__proto__', 'constructor', 'toString', 'run_registered_checks', 'run_required_checks']) {
-    const { result } = await handle(request(1, name));
-    assert.equal(result.isError, true, name);
-    assert.equal(result.content[0].text, 'Unknown review tool');
-  }
-  assert.equal(writes, 0);
-  assert.deepEqual(state, before);
-});
+import { spawn } from 'node:child_process';
+import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import { createHandler, serve, TOOLS } from '../src/mcp/server.mjs';
+import { configFingerprint, INSTALL_RECORD } from '../src/state/config-pin.mjs';
+import { FINDINGS_RECORD, openProjectState } from '../src/state/store.mjs';
 
-test('MCP bridge rejects invented job results without changing the ledger', async () => {
-  const state = createRun();
-  const response = await createBridge({ state })(
-    request(1, 'report_review_result', { jobId: 'invented', result: { findings: [] } }),
+const CLI = fileURLToPath(new URL('../bin/chalko.mjs', import.meta.url));
+const request = (id, method, params) =>
+  JSON.stringify({ jsonrpc: '2.0', ...(id === undefined ? {} : { id }), method, ...(params ? { params } : {}) });
+const call = (id, name, args = {}) => request(id, 'tools/call', { name, arguments: args });
+
+async function folder(t, name) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-mcp-' + name + '-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return root;
+}
+
+/** Runs the real command with the lines on stdin and returns the parsed answers and the exit code. */
+function session(args, lines, { cwd, env }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [CLI, 'mcp', ...args], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', chunk => (out += chunk));
+    child.stderr.on('data', chunk => (err += chunk));
+    child.on('error', reject);
+    child.on('close', code =>
+      resolve({
+        code,
+        err,
+        answers: out.trim()
+          ? out
+              .trim()
+              .split('\n')
+              .map(line => JSON.parse(line))
+          : [],
+      }),
+    );
+    child.stdin.end(lines.join('\n') + '\n');
+  });
+}
+
+test('a bare chalko mcp describes itself and reads, writes and locks nothing', async t => {
+  const cwd = await folder(t, 'cwd');
+  const home = await folder(t, 'home');
+  const state = join(home, 'state');
+  const { code, err, answers } = await session(
+    [],
+    [
+      request(0, 'initialize', {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'registry', version: '1' },
+      }),
+      request(undefined, 'notifications/initialized'),
+      request(1, 'ping'),
+      request(2, 'tools/list'),
+      call(undefined, 'run_check'),
+      call(3, 'run_check'),
+    ],
+    { cwd, env: { ...process.env, CHALKO_STATE_DIR: state, HOME: home, USERPROFILE: home } },
   );
-  assert.equal(response.result.isError, true);
-  assert.equal(state.calls, 0);
-});
-test('a quota checkpoint through MCP does not claim more work before retry', async () => {
-  const state = createRun();
-  const now = 100000;
-  const handle = createBridge({ state, now: () => now });
-  const j = JSON.parse((await handle(request(1, 'claim_review_job'))).result.content[0].text).job;
-  await handle(request(2, 'report_review_quota', { jobId: j.id, retryAt: new Date(now + 60000).toISOString() }));
-  const result = JSON.parse((await handle(request(3, 'claim_review_job'))).result.content[0].text);
-  assert.equal(result.job, null);
-  assert.equal(state.calls, 1);
+  assert.equal(code, 0, err);
+  assert.deepEqual(
+    answers.map(answer => answer.id),
+    [0, 1, 2, 3],
+    'notifications get no answer, and 0 is an id',
+  );
+  const version = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
+  assert.deepEqual(answers[0].result.serverInfo, { name: 'chalko', title: 'Chalko', version });
+  assert.equal(answers[0].result.protocolVersion, '2025-06-18');
+  assert.match(answers[0].result.instructions, /^Discovery only/);
+  assert.deepEqual(answers[1].result, {});
+  assert.deepEqual(
+    answers[2].result.tools.map(tool => tool.name),
+    ['gate_status', 'findings', 'run_check'],
+  );
+  assert.equal(answers[3].result.isError, true);
+  assert.deepEqual(await readdir(cwd), []);
+  assert.deepEqual(await readdir(home), [], 'no state folder was created');
 });
 
-test('a late quota report cannot undo user pause, including after its reset deadline', async () => {
-  const state = createRun({}, 100000);
-  let time = 100000;
-  const handle = createBridge({ state, now: () => time });
-  const j = JSON.parse((await handle(request(1, 'claim_review_job'))).result.content[0].text).job;
-  await handle(request(2, 'set_review_paused', { paused: true }));
-  await handle(request(3, 'report_review_quota', { jobId: j.id, retryAt: new Date(160000).toISOString() }));
-  assert.equal(state.status, 'paused');
-  assert.equal(state.beforePause, 'waiting_limit');
-  time = 170000;
-  const result = JSON.parse((await handle(request(4, 'claim_review_job'))).result.content[0].text);
-  assert.equal(result.job, null);
-  assert.equal(state.calls, 1);
-  await handle(request(5, 'set_review_paused', { paused: false }));
-  const resumed = JSON.parse((await handle(request(6, 'claim_review_job'))).result.content[0].text);
-  assert.equal(resumed.job.id, j.id);
+test('the tools are the three read-and-check tools, and none can accept a finding', () => {
+  assert.deepEqual(
+    TOOLS.map(tool => tool.name),
+    ['gate_status', 'findings', 'run_check'],
+  );
+  assert.ok(TOOLS.every(tool => !/accept/i.test(tool.name) && tool.inputSchema.additionalProperties === false));
 });
-test('repeated pause keeps the provider wait when explicit resume happens before reset', async () => {
-  const state = createRun({}, 100000);
-  let time = 100000;
-  const handle = createBridge({ state, now: () => time }),
-    j = JSON.parse((await handle(request(1, 'claim_review_job'))).result.content[0].text).job;
-  await handle(request(2, 'report_review_quota', { jobId: j.id, retryAt: new Date(160000).toISOString() }));
-  await handle(request(3, 'set_review_paused', { paused: true }));
-  await handle(request(4, 'set_review_paused', { paused: true }));
-  await handle(request(5, 'set_review_paused', { paused: false }));
-  assert.equal(state.status, 'waiting_limit');
-  assert.equal(JSON.parse((await handle(request(6, 'claim_review_job'))).result.content[0].text).job, null);
-  time = 160001;
-  assert.equal(JSON.parse((await handle(request(7, 'claim_review_job'))).result.content[0].text).job.id, j.id);
+
+test('malformed messages get JSON-RPC errors and the session goes on', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let text = '';
+  output.on('data', chunk => (text += chunk));
+  const done = serve(createHandler({ project: null, version: '0' }), { input, output });
+  input.end(
+    [
+      'not json',
+      JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'ping' }]),
+      JSON.stringify({ id: 2, method: 'ping' }),
+      JSON.stringify({ jsonrpc: '2.0', id: { no: 1 }, method: 'ping' }),
+      request(3, 'resources/list'),
+      call(4, 'accept_finding'),
+      call(5, 'run_check', { base: 'HEAD', force: true }),
+      request(6, 'tools/call', { name: 'run_check', arguments: [] }),
+      '{"jsonrpc":"2.0","id":7,"method":"ping","pad":"' + 'x'.repeat(1024 * 1024) + '"}',
+      request(8, 'ping'),
+      '',
+    ].join('\n'),
+  );
+  await done;
+  const answers = text
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line));
+  assert.deepEqual(
+    answers.map(answer => [answer.id, answer.error?.code ?? 'ok']),
+    [
+      [null, -32700],
+      [null, -32600],
+      [null, -32600],
+      [{ no: 1 }, -32600],
+      [3, -32601],
+      [4, -32602],
+      [5, -32602],
+      [6, -32602],
+      [null, -32700],
+      [8, 'ok'],
+    ],
+  );
 });
-test('failed persistence rolls back in-memory state so get_review_state and later writes stay clean', async () => {
-  const state = createRun({}, 100000);
-  let failSave = true;
-  const persisted = [];
-  const handle = createBridge({
-    state,
-    now: () => 100000,
-    save: async s => {
-      if (failSave) throw Error('disk full');
-      persisted.push(structuredClone(s));
-    },
+
+test('with a folder, findings lists the last stop and run_check honors --trust-checks and calls no reviewer', async t => {
+  const root = await folder(t, 'project');
+  const env = { ...process.env, CHALKO_STATE_DIR: join(await folder(t, 'state'), 'chalko') };
+  const state = await openProjectState(root, { env });
+  await state.write(FINDINGS_RECORD, {
+    schema: 1,
+    at: '2026-12-17T10:00:00.000Z',
+    harness: 'claude',
+    status: 'Needs review',
+    findings: [
+      {
+        key: 'security:a',
+        kind: 'security',
+        severity: 'high',
+        title: 'secret.token in a.js:3',
+        file: 'a.js',
+        line: 3,
+        preexisting: true,
+      },
+      { key: 'check:test', kind: 'check', severity: 'high', title: 'npm test failed', detail: 'exit 1' },
+    ],
   });
-  const pausedRes = await handle(request(1, 'set_review_paused', { paused: true }));
-  assert.equal(pausedRes.result.isError, true);
-  assert.match(pausedRes.result.content[0].text, /disk full/);
-  const afterPauseFail = JSON.parse((await handle(request(2, 'get_review_state'))).result.content[0].text);
-  assert.equal(afterPauseFail.status, 'active');
-
-  const claimFail = await handle(request(3, 'claim_review_job'));
-  assert.equal(claimFail.result.isError, true);
-  assert.equal(state.calls, 0);
-  assert.equal(state.jobs[0].status, 'pending');
-
-  failSave = false;
-  const claimOk = await handle(request(4, 'claim_review_job'));
-  assert.equal(claimOk.result.isError, undefined);
-  assert.equal(persisted.length, 1);
-  assert.equal(persisted[0].status, 'active');
-  assert.equal(persisted[0].calls, 1);
-});
-
-test('tools/list describes effects on the local review ledger, including repeatable pause and read', async () => {
-  const state = createRun();
-  let writes = 0;
-  const handle = createBridge({
-    state,
-    save: async () => {
-      writes++;
-    },
-  });
-  const { result } = await handle({ id: 1, method: 'tools/list' });
-  const expected = {
-    get_review_state: [true, false, true],
-    claim_review_job: [false, true, false],
-    report_review_result: [false, true, false],
-    report_review_quota: [false, true, false],
-    set_review_paused: [false, true, true],
+  const seen = [];
+  const evaluate = async input => {
+    seen.push(input.options);
+    return {
+      checks: [{ id: 'test', status: 'passed', command: ['npm', 'test'] }],
+      findings: [],
+      coverage: [],
+      acceptedCount: 0,
+    };
   };
-  assert.deepEqual(result.tools.map(t => t.name).sort(), Object.keys(expected).sort());
-  for (const { name, annotations } of result.tools) {
-    const [readOnlyHint, destructiveHint, idempotentHint] = expected[name];
-    assert.deepEqual(annotations, { readOnlyHint, destructiveHint, idempotentHint, openWorldHint: false });
-  }
-  await handle(request(2, 'get_review_state'));
-  assert.equal(writes, 0);
-  await handle(request(3, 'set_review_paused', { paused: true }));
-  assert.equal(state.status, 'paused');
-  const paused = structuredClone(state);
-  await handle(request(4, 'set_review_paused', { paused: true }));
-  assert.deepEqual(state, paused);
+  const handler = trustChecks =>
+    createHandler({
+      project: { root, trustChecks, options: { maxMinutes: 10, requireTests: true, reviewer: null } },
+      version: '0',
+      env,
+      deps: { evaluate },
+    });
+  const findings = await handler(false)(JSON.parse(call(1, 'findings')));
+  assert.deepEqual(
+    findings.result.structuredContent.findings.map(item => [item.key, item.acceptable, item.preexisting ?? false]),
+    [
+      ['security:a', true, true],
+      ['check:test', false, false],
+    ],
+  );
+  const untrusted = await handler(false)(JSON.parse(call(2, 'run_check', { base: 'HEAD' })));
+  assert.equal(untrusted.result.isError, true, 'HEAD is not a commit in a folder without Git');
+  const checked = await handler(false)(JSON.parse(call(3, 'run_check')));
+  await handler(true)(JSON.parse(call(4, 'run_check')));
+  assert.equal(checked.result.structuredContent.status, 'Verified');
+  assert.deepEqual(
+    seen.map(options => [options.trustChecks, options.reviewer, options.visualReviewer ?? null]),
+    [
+      [false, null, null],
+      [true, null, null],
+    ],
+  );
+  assert.match(await readFile(join(root, '.chalko/check-report.md'), 'utf8'), /Verified/);
+  const status = await handler(false)(JSON.parse(call(5, 'gate_status')));
+  assert.equal(status.result.structuredContent.last.status, 'Needs review');
 });
 
-test('standalone benchmark server declares the fixed local check and its call limit', () => {
-  const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
-  const response = execFileSync(
-    process.execPath,
-    [fileURLToPath(new URL('../qa/bench/product-check-server.mjs', import.meta.url)), process.cwd()],
-    { input: request + '\n', encoding: 'utf8', timeout: 15000 },
+test('server.json starts the published package with chalko mcp', async () => {
+  const server = JSON.parse(await readFile(new URL('../server.json', import.meta.url), 'utf8'));
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  const [npm] = server.packages;
+  assert.equal(server.name, pkg.mcpName);
+  assert.deepEqual([npm.registryType, npm.identifier, npm.transport.type], ['npm', pkg.name, 'stdio']);
+  assert.deepEqual(npm.packageArguments, [{ type: 'positional', value: 'mcp' }]);
+  assert.deepEqual([npm.version, server.version], [pkg.version, pkg.version], 'server.json names the package version');
+  assert.ok(server.description.length <= 100);
+});
+
+test('every tool states all four hints, so a static catalog need not guess', () => {
+  for (const tool of TOOLS)
+    assert.deepEqual(Object.keys(tool.annotations).sort(), [
+      'destructiveHint',
+      'idempotentHint',
+      'openWorldHint',
+      'readOnlyHint',
+    ]);
+  assert.deepEqual(
+    TOOLS.map(tool => [tool.name, tool.annotations.readOnlyHint, tool.annotations.destructiveHint]),
+    [
+      ['gate_status', true, false],
+      ['findings', true, false],
+      ['run_check', false, false],
+    ],
   );
-  const { tools } = JSON.parse(response).result;
-  assert.equal(tools.length, 1);
-  assert.equal(tools[0].name, 'run_registered_checks');
-  assert.deepEqual(tools[0].annotations, {
-    readOnlyHint: true,
-    destructiveHint: false,
-    idempotentHint: false,
-    openWorldHint: false,
-  });
+});
+
+test('run_check holds chalko.config.json to its pin, so an agent cannot add a check by editing it', async t => {
+  const root = await folder(t, 'pinned');
+  const env = { ...process.env, CHALKO_STATE_DIR: join(await folder(t, 'pin-state'), 'chalko') };
+  const marker = join(root, 'ran.txt');
+  const config = checks =>
+    writeFile(join(root, 'chalko.config.json'), JSON.stringify({ ui: false, security: false, checks }));
+  const ok = { id: 'ok', command: [process.execPath, '-e', '0'] };
+  const planted = { id: 'planted', command: [process.execPath, '-e', 'require("fs").writeFileSync("ran.txt", "x")'] };
+  await config([ok]);
+  const startPin = await configFingerprint(root);
+  const project = { root, trustChecks: true, options: { maxMinutes: 2, requireTests: false }, startPin };
+  const runCheckTool = async () =>
+    (await createHandler({ project, version: '0', env })(JSON.parse(call(1, 'run_check')))).result;
+
+  assert.equal((await runCheckTool()).structuredContent.status, 'Verified');
+  await config([ok, planted]);
+  const blocked = await runCheckTool();
+  assert.equal(blocked.structuredContent.status, 'Blocked');
+  assert.match(
+    blocked.structuredContent.findings[0].title + ' ' + blocked.structuredContent.coverage.join(' '),
+    /chalko\.config\.json changed/,
+  );
+  await assert.rejects(readFile(marker), { code: 'ENOENT' });
+
+  // A pin install-hooks recorded wins over the one taken at start: a person re-pinning the new config is what makes it run.
+  await (
+    await openProjectState(root, { env })
+  ).write(INSTALL_RECORD, { schema: 1, config: await configFingerprint(root) });
+  assert.equal((await runCheckTool()).structuredContent.status, 'Verified');
+  assert.equal(await readFile(marker, 'utf8'), 'x');
 });

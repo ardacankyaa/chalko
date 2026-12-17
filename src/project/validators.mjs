@@ -1,0 +1,61 @@
+// Validators are the files that decide whether work passes: tests, check scripts, criteria, lint and build configuration,
+// dependency manifests. An edit to one by the agent being gated is reported, since it could make failing work pass.
+import { checkTargetFiles, protectedValidationFiles } from './protection.mjs';
+import { isDependencyFile } from './dependency-files.mjs';
+import { TEST_FILE } from './regression.mjs';
+
+// Repair protection also covers application code imported beside a validator; naming it here would forbid the product fix.
+// checkTargets (protection.mjs checkTargetFiles) adds the files npm scripts run: `npm run test` → checks/public.mjs.
+export function validatorPaths(paths, manifest, items = [], checkTargets = []) {
+  const commands = new Set([
+      ...(manifest?.checks ?? [])
+        .flatMap(c => c.command ?? [])
+        .map(a => String(a).replaceAll('\\', '/').replace(/^\.\//, '')),
+      ...checkTargets,
+      ...(manifest?.criteriaFiles ?? []),
+    ]),
+    targets = new Set(items.filter(i => i.type !== 'check' && i.type !== 'protected').map(i => i.path));
+  return paths.filter(
+    p =>
+      !targets.has(p) &&
+      (commands.has(p) ||
+        /(?:^|\/)(?:test|tests|__tests__|qa|spec)\/|\.(?:test|spec)\.|(?:^|\/)test_[^/]+\.py$|(?:^|\/)(?:AGENTS|CLAUDE|GEMINI|TASK|SKILL|ACCEPTANCE(?:-CRITERIA)?)\.md$|(?:package(?:-lock)?\.json|chalko\.config\.json|tsconfig[^/]*\.json)$|(?:eslint|prettier|vitest|jest|playwright|pytest|ruff)[^/]*$/i.test(
+          p,
+        ) ||
+        isDependencyFile(p)),
+  );
+}
+
+export async function validatorInventory(manifest) {
+  const checkTargets = await checkTargetFiles(manifest),
+    protectedFiles = await protectedValidationFiles(manifest),
+    protectedInputs = new Set(manifest.checks?.flatMap(check => check.protectedInputs ?? []) ?? []);
+  return {
+    checkTargets,
+    protectedFiles,
+    protectedInputs,
+    paths: validatorPaths(protectedFiles, manifest, [], checkTargets),
+  };
+}
+
+/** The hashes an install pin records: line-ending-normalized review hashes, plus raw hashes of dependency files too large to review. */
+export function installHashes(manifest) {
+  return {
+    ...(manifest.dependencyReviewHashes ?? manifest.dependencyHashes ?? {}),
+    ...(manifest.fileReviewHashes ?? manifest.fileHashes),
+  };
+}
+
+export function editedValidators(paths, hashes, snapshot, changed, protectedInputs = new Set()) {
+  return [...new Set([...paths, ...(snapshot?.validators ?? [])])]
+    .filter(path => {
+      if ((!protectedInputs.has(path) && TEST_FILE.test(path)) || path === 'chalko.config.json') return false;
+      // A snapshot or pin written before dependency files were protected says nothing about one it lacks: Git decides for that file.
+      const known =
+        snapshot?.dependencies === 1 || Object.hasOwn(snapshot?.files ?? {}, path) || !isDependencyFile(path);
+      if (snapshot && known && (snapshot.validators || Object.hasOwn(snapshot.files, path)))
+        return snapshot.files[path] !== hashes[path];
+      return changed?.has(path);
+    })
+    .sort();
+}

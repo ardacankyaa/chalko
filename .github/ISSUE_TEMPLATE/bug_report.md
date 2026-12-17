@@ -6,7 +6,7 @@ about: Share a reproducible CHALKO problem
 ## Environment
 
 - OS and shell
-- CHALKO version (`chalko --version`, or `node <CHALKO folder>/scripts/chalko.mjs --version` from a source checkout) and commit if known
+- Chalko version (`chalko --version`, or `node <Chalko folder>/bin/chalko.mjs --version` from a source checkout) and commit if known
 - Node.js version (`node --version`)
 - Integration and harness version, if applicable
 

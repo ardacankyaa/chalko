@@ -4,16 +4,16 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>CHALKO — A completion gate for coding agents</title>
+    <title>Chalko — A completion gate for coding agents</title>
     <meta
       name="description"
-      content="Run trusted project checks before your coding agent stops. Return failures to the same session and inspect the evidence locally."
+      content="When your coding agent tries to stop, Chalko runs the project's checks, notices edits that make them prove less, and sends what fails back to the same agent."
     />
-    <link rel="icon" href="../docs/brand-mark.svg" />
-    <link rel="stylesheet" href="../docs/brand.css" />
+    <link rel="icon" href="../brand/mark.svg" />
+    <link rel="stylesheet" href="brand.css" />
     <link rel="stylesheet" href="site.css" />
     <script defer src="site.js"></script>
   </head>
@@ -21,9 +21,9 @@
     <a class="skip" href="#main">Skip to content</a>
     <header>
       <div class="wrap bar">
-        <a href="#main"><img src="../docs/brand-wordmark.svg" alt="CHALKO" width="142" height="29" /></a>
+        <a href="#main"><img src="../brand/wordmark.svg" alt="Chalko" width="142" height="29" /></a>
         <nav aria-label="Main">
-          <a href="#workflow">How it works</a><a href="../docs/guide.html">Guide</a
+          <a href="#workflow">How it works</a><a href="../docs/INTEGRATION.md">Docs</a
           ><a class="git" href="https://github.com/ardacankyaa/chalko">GitHub <span aria-hidden="true">↗</span></a>
         </nav>
       </div>
@@ -34,12 +34,12 @@
           <p class="eyebrow"><i></i> Completion gate for coding agents</p>
           <h1 id="title">Verify the work.<br />Then let it <em>finish.</em></h1>
           <p class="lead">
-            CHALKO runs your project’s checks before your agent stops. Failed checks go back to the same session with
-            the evidence needed to fix them.
+            When your agent tries to stop, Chalko runs the project’s checks and its rendered UI, notices edits that make
+            those checks prove less, and sends what fails back to the same agent.
           </p>
           <div class="actions">
             <a class="btn" href="#install">Get started <span aria-hidden="true">↓</span></a
-            ><a href="#demo">Watch 20s demo <span aria-hidden="true">→</span></a>
+            ><a href="#example">See an example <span aria-hidden="true">→</span></a>
           </div>
         </div>
         <img
@@ -53,112 +53,75 @@
       <div class="compat">
         <div class="wrap bar">
           <span class="mono">Works with</span><strong>Claude Code</strong><strong>Codex</strong
-          ><strong>Antigravity</strong><a href="#compatibility">Check compatibility ↓</a>
+          ><strong>Antigravity</strong><a href="#install">Set it up ↓</a>
         </div>
       </div>
-      <section class="wrap block" id="demo" aria-labelledby="demo-title">
-        <p class="eyebrow"><i></i> Stop hook illustration · 20 seconds</p>
-        <h2 id="demo-title">“Done.” Show me the receipt.</h2>
-        <video
-          id="story"
-          controls
-          playsinline
-          preload="none"
-          poster="intro.jpg"
-          width="1920"
-          height="1080"
-          src="stop-hook.mp4?v=bach1"
-          aria-label="Illustrated Stop hook workflow"
-          aria-describedby="transcript"
-        ></video>
-        <p id="transcript">
-          The agent says it’s done. Its checkout code returns $4 instead of $20. CHALKO sends the failed test back to
-          the same agent. The agent changes subtraction to addition. CHALKO reruns the test and it passes.
+      <section class="wrap block" id="example" aria-labelledby="example-title">
+        <p class="eyebrow"><i></i> Why not just npm test?</p>
+        <h2 id="example-title">Because the agent can change what it checks.</h2>
+        <p>
+          An agent changed <code>total()</code> and broke it: a cart of 5 items at 4 now totals 4 instead of 20. Then it
+          edited the existing test until it passed.
         </p>
-        <details id="real-run">
-          <summary>Inside the terminal · 63 seconds</summary>
-          <p id="terminal-note">
-            A PowerShell replay of CHALKO v1.0.0 on a sample checkout. We fed the gate simulated Claude Code Stop
-            events, edited the code by hand and recorded the actual responses. No model ran. Timing is edited and output
-            is excerpted.
-          </p>
-          <video
-            controls
-            playsinline
-            preload="none"
-            poster="terminal.jpg"
-            width="1920"
-            height="1080"
-            src="terminal.mp4"
-            aria-label="PowerShell replay of three gate decisions"
-            aria-describedby="terminal-note"
-          ></video>
-          <h3>What the gate saw</h3>
-          <p>
-            <b>00:18</b> The checkout test expects 20 and gets 4. The gate returns <code>block</code> with the failing
-            command.
-          </p>
-          <p>
-            <b>00:36</b> Changing subtraction to addition fixes the result. The gate blocks again because the changed
-            behavior has no new regression test.
-          </p>
-          <p>
-            <b>00:54</b> After we add <code>checks/added/total.test.mjs</code>, both checks pass. The gate allows the
-            session to stop. Source review was off, so the project is still unverified.
-          </p>
-        </details>
-        <small class="score"
-          >Piano · J. S. Bach, Goldberg Variations, performed by Kimiko Ishizaka ·
-          <a href="https://commons.wikimedia.org/wiki/File:Goldberg_Variations_02_Variatio_1_a_1_Clav.ogg"
-            >Variation 1</a
-          >
-          in the film and <a href="https://commons.wikimedia.org/wiki/File:Goldberg_Variations_01_Aria.ogg">Aria</a> in
-          the terminal replay · <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a></small
-        >
-        <small
-          >Field recordings · CC0 ·
-          <a href="https://freesound.org/people/Licorne_En_Fer/sounds/772976/">Printer by Licorne_En_Fer</a> ·
-          <a href="https://freesound.org/people/I.fekry/sounds/470710/">Stamp by I.fekry</a> ·
-          <a href="https://freesound.org/people/callmethefoo/sounds/744447/">Room tone by callmethefoo</a></small
-        >
+        <article class="terminal" aria-label="The test the agent edited">
+          <div class="termbar"><span>cart.test.mjs</span><span>Agent’s edit</span></div>
+          <pre><span> </span> test('total multiplies price by quantity', () => {
+<mark>-</mark>   assert.equal(total([{ price: 4, quantity: 5 }]), 20);
+<span>+</span>   assert.equal(total([{ price: 4, quantity: 5 }]), 4);
+<span> </span> });</pre>
+        </article>
+        <p><code>npm test</code> passes. Chalko does not:</p>
+        <article class="terminal" aria-label="chalko check output">
+          <div class="termbar"><span>~/shop</span><span>chalko check</span></div>
+          <pre>
+Chalko check: Needs review
+  pass  npm --ignore-scripts run test
+
+Problems:
+  <mark>1.</mark> cart.test.mjs: an assertion from before this session was removed or changed</pre>
+        </article>
+        <p>
+          The same holds for a skipped test, a changed test script, a loosened lint or build config, an edited
+          dependency file, and a behavior change that no new or updated test covers.
+        </p>
       </section>
       <section class="wrap block" id="workflow">
         <p class="eyebrow"><i></i> How it works</p>
-        <h2>One task, from failure to proof.</h2>
+        <h2>One stop, from failure to proof.</h2>
         <div class="split">
           <div class="steps">
             <details open>
-              <summary><b>01</b>Check the result</summary>
+              <summary><b>01</b>Check the work</summary>
               <p>
-                The Stop hook runs the checks you trust. In this example, a checkout test catches an incorrect balance
-                after a split payment.
+                The Stop hook runs the checks you trusted, compares the project with the snapshot taken at your prompt,
+                and renders the UI when there is one.
               </p>
             </details>
             <details>
-              <summary><b>02</b>Return the evidence</summary>
+              <summary><b>02</b>Send it back</summary>
               <p>
-                The agent gets the failing step and expected result. Continuation rounds and budgets limit retries. A
-                decision that needs you stays visible.
+                The agent gets a numbered list of what to fix, in the same session. It is sent back at most three times
+                by default, and not again when a round changed nothing.
               </p>
             </details>
             <details>
-              <summary><b>03</b>Verify the revision</summary>
+              <summary><b>03</b>Stop with a status</summary>
               <p>
-                CHALKO rechecks the changed project. Verified covers the required checks and declared reviews for that
-                revision. Inspect the local report for limits.
+                When nothing is open, the agent stops as Verified. Anything left, or anything that could not be checked,
+                stays visible to you as Needs review or Blocked in <code>.chalko/gate-report.md</code>.
               </p>
             </details>
           </div>
           <article class="terminal" aria-label="Illustrative gate results">
-            <div class="termbar"><span>~/checkout</span><span>Example run</span></div>
+            <div class="termbar"><span>~/shop</span><span>Stop hook</span></div>
             <div aria-live="polite">
               <pre id="output"><span>›</span> Stop hook
-<span>01</span>  Running required checks
+<span>01</span>  npm --ignore-scripts run test   pass
 
-<mark>×</mark>   Split payment
-    Expected   €5 remaining
-    Received   €8 remaining</pre>
-              <div id="result">Needs attention</div>
+<mark>×</mark>   cart.test.mjs
+    an assertion from before this
+    session was removed or changed</pre>
+              <div id="result">Needs review</div>
             </div>
           </article>
         </div>
@@ -168,49 +131,36 @@
           <p class="eyebrow"><i></i> Quick start</p>
           <h2>Set up your first gate.</h2>
           <p>
-            Use Node.js 22+ and Git. Chrome is needed for rendered checks. Install
-            <a href="https://www.npmjs.com/package/@ardacankyaa/chalko">CHALKO from npm</a>.
+            Use Node.js 22+ and Git. The rendered UI check also needs Google Chrome. Install
+            <a href="https://www.npmjs.com/package/@ardacankyaa/chalko">Chalko from npm</a>.
           </p>
           <div class="command">
             <code>npm install -g @ardacankyaa/chalko</code><button aria-label="Copy install command">Copy</button>
           </div>
-          <p>
-            In your project folder, see which checks CHALKO finds. This preview runs no project checks and installs no
-            hooks.
-          </p>
-          <div class="command">
-            <code>chalko preflight . --checks-only</code><button aria-label="Copy project preview">Copy</button>
-          </div>
-          <label id="compatibility" for="client">Choose your agent</label>
+          <p>In your project folder, see what the gate will run. This runs no project checks and installs nothing.</p>
+          <div class="command"><code>chalko init</code><button aria-label="Copy init command">Copy</button></div>
+          <label for="client">Choose your agent</label>
           <select id="client">
             <option value="claude">Claude Code</option>
             <option value="codex">Codex</option>
             <option value="antigravity">Antigravity</option>
           </select>
-          <p id="support" aria-live="polite">Claude Code uses a project Stop hook in .claude/settings.local.json.</p>
-          <details>
-            <summary>Optional agent-specific preview</summary>
-            <p>Run <code>chalko init .</code> if you need custom checks.</p>
-            <div class="command">
-              <code id="preview">chalko preflight . --entry gate --agent claude --checks-only</code
-              ><button aria-label="Copy preflight command">Copy</button>
-            </div>
-          </details>
-          <p>
-            Preview the checks-only hook. Remove <code>--dry-run</code> only after you trust the project’s checks and
-            want to install it.
+          <p id="support" aria-live="polite">
+            Writes .claude/settings.local.json, loaded without a restart. Keep that file out of Git.
           </p>
           <div class="command">
-            <code id="hook">chalko install-hooks . --harness claude --checks-only --trust-checks --dry-run</code
-            ><button aria-label="Copy hook preview">Copy</button>
+            <code id="hook">chalko install-hooks --harness claude --trust-checks</code
+            ><button aria-label="Copy install-hooks command">Copy</button>
           </div>
           <p>
-            Checks alone cannot grant Verified. Enabling model review separately may send project content to your
-            provider and use your quota. Read the <a href="../PRIVACY.md">privacy policy</a> before you enable it.
+            <code>--trust-checks</code> lets the gate run the project’s checks. Add <code>--dry-run</code> to see the
+            hook files first. Review with <code>--agent claude</code> or <code>--agent codex</code> sends the changed
+            files to your own CLI and its provider; read the <a href="../PRIVACY.md">privacy policy</a> before you
+            enable it.
           </p>
-          <p>After a run, use <code>chalko status --json</code> or read <code>.chalko/gate-report.md</code>.</p>
+          <p>After a run, use <code>chalko status</code> or read <code>.chalko/gate-report.md</code>.</p>
           <p>
-            Trying CHALKO for the first time?
+            Trying Chalko for the first time?
             <a href="https://github.com/ardacankyaa/chalko/issues/1">Tell us where you got stuck.</a>
           </p>
           <div id="notice" role="status"></div>

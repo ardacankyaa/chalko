@@ -1,9 +1,9 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.ardacankyaa/chalko",
-  "title": "CHALKO",
-  "description": "Completion gate review state for coding agents: coverage, evidence ledger and review jobs.",
-  "version": "1.0.2",
+  "title": "Chalko",
+  "description": "Completion gate for coding agents: gate status, open findings and a one-shot check run.",
+  "version": "2.0.0",
   "websiteUrl": "https://ardacankyaa.github.io/chalko/",
   "repository": {
     "url": "https://github.com/ardacankyaa/chalko",
@@ -14,7 +14,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@ardacankyaa/chalko",
-      "version": "1.0.2",
+      "version": "2.0.0",
       "runtimeHint": "npx",
       "transport": { "type": "stdio" },
       "packageArguments": [{ "type": "positional", "value": "mcp" }]

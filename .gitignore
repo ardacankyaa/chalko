@@ -21,3 +21,9 @@ artifacts/
 /CHALKO-archive-*/
 __pycache__/
 *.pyc
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
+ehthumbs.db

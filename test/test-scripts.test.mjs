@@ -22,7 +22,7 @@ const select = pattern =>
   globSync(pattern, { cwd: root })
     .map(f => f.replaceAll('\\', '/'))
     .sort();
-const base = ['node', '--import', './test/support/isolate-owner-data.mjs'];
+const base = ['node', '--import', './test/support/isolate-state.mjs'];
 const expected = {
   test: [...base, '--test', '--test-concurrency=4', 'test/**/*.test.mjs'],
   'test:unit': [

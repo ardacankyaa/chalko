@@ -1,0 +1,216 @@
+// The Stop and UserPromptSubmit hooks. A prompt opens a gate cycle with a baseline; each Stop evaluates the project and either
+// sends the agent back or lets it stop. Any internal error lets the agent stop: a broken gate must never trap a session.
+import { realpath } from 'node:fs/promises';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { atomicWrite } from '../platform/atomic-write.mjs';
+import { outputFolder } from '../platform/folder.mjs';
+import { readConfigPin } from '../state/config-pin.mjs';
+import { ACCEPTED_RECORD, FINDINGS_RECORD, openProjectState, sessionRecordName } from '../state/store.mjs';
+import { captureBaseline, evaluate } from '../evaluate/evaluate.mjs';
+import { sessionHead } from '../platform/git.mjs';
+import { decide } from './decide.mjs';
+import { expandEncodedArgs, parseGateOptions } from './options.mjs';
+import {
+  GATE_MARKER,
+  clip,
+  formatDecision,
+  normalizePromptEvent,
+  normalizeStopEvent,
+  readBoundedJson,
+} from './protocol.mjs';
+import { allowMessage, continuationReason, reportMarkdown } from './report.mjs';
+
+const SCHEMA = 1;
+
+/** Antigravity reports these for an ordinary finish; errors and step limits are not a model stop and are not gated. */
+const ANTIGRAVITY_FINISH = new Set(['model_stop', 'no_tool_call']);
+
+function newCycle(baseline, turnId = null) {
+  return { id: randomUUID(), turnId, baseline, rounds: 0, lastFingerprint: null };
+}
+
+async function projectRoot(installedRoot, eventRoot) {
+  const root = installedRoot ?? eventRoot;
+  if (!root) throw Error('The hook event names no project folder and the hook has no --root');
+  return realpath(root);
+}
+
+/**
+ * UserPromptSubmit: record what the project looks like before this turn. A nested or repeated Codex prompt keeps its cycle.
+ * @param {{ harness: string, input: Record<string, any>, root: string | null, deps?: Record<string, any>, env?: NodeJS.ProcessEnv }} request
+ */
+export async function runPrompt({ harness, input, root, deps = {}, env = process.env }) {
+  if (env[GATE_MARKER] === '1') return { recorded: false, reason: 'nested' };
+  const event = normalizePromptEvent(harness, input);
+  if (!event.sessionId) throw Error('A prompt event needs a session_id');
+  const target = await projectRoot(root, event.root);
+  const state = await (deps.openState ?? openProjectState)(target, { env });
+  const name = sessionRecordName(harness, event.sessionId);
+  const record = await state.read(name);
+  if (harness === 'codex' && record?.cycle?.turnId && record.cycle.turnId === event.turnId)
+    return { recorded: false, reason: 'same-turn' };
+  const baseline = await (deps.captureBaseline ?? captureBaseline)(target);
+  await state.write(name, {
+    schema: SCHEMA,
+    harness,
+    sessionId: event.sessionId,
+    last: record?.last ?? null,
+    carry: null,
+    cycle: newCycle({ ...baseline, source: 'prompt' }, event.turnId ?? null),
+  });
+  return { recorded: true };
+}
+
+function cycleFor(record, harness, event) {
+  const cycle = record?.cycle;
+  if (!cycle) return null;
+  if (harness === 'codex' && cycle.turnId && event.turnId && cycle.turnId !== event.turnId) return null;
+  return cycle;
+}
+
+/**
+ * Stop: evaluate the project and decide. Returns the harness output object and what was decided.
+ * @param {{ harness: string, input: Record<string, any>, root: string | null, options: import('./options.mjs').GateOptions,
+ *   deps?: Record<string, any>, env?: NodeJS.ProcessEnv }} request
+ */
+export async function runStop({ harness, input, root, options, deps = {}, env = process.env }) {
+  const allow = (kind, message) => ({
+    kind,
+    decision: 'allow',
+    output: formatDecision(harness, { decision: 'allow', message }),
+  });
+  if (env[GATE_MARKER] === '1') return allow('nested');
+  const event = normalizeStopEvent(harness, input);
+  if (harness === 'antigravity') {
+    if (event.idle === false) return allow('skip', 'Chalko skipped the gate: background tasks are still running.');
+    if (event.terminationReason && !ANTIGRAVITY_FINISH.has(event.terminationReason.toLowerCase()))
+      return allow(
+        'skip',
+        'Chalko skipped the gate: the run ended with ' + clip(event.terminationReason, 60) + ', not a model stop.',
+      );
+  }
+  const target = await projectRoot(root, event.root);
+  const state = await (deps.openState ?? openProjectState)(target, { env });
+  const name = sessionRecordName(harness, event.sessionId);
+  const record = (await state.read(name)) ?? { schema: SCHEMA, harness, sessionId: event.sessionId };
+  // Without a prompt snapshot the cycle starts from where the session's previous cycle ended (Antigravity has no prompt event, so
+  // each task in a conversation starts there), or, at a session's first stop, from the last commit: older uncommitted changes then
+  // count as this session's.
+  const cycle =
+    cycleFor(record, harness, event) ??
+    newCycle(
+      record.carry ?? {
+        // Only the commit: reading the project here would read chalko.config.json before evaluate() checks its pin.
+        head: await (deps.sessionHead ?? sessionHead)(target),
+        files: null,
+        validators: [],
+        source: 'first-stop',
+      },
+      event.turnId ?? null,
+    );
+
+  const previous = env[GATE_MARKER];
+  env[GATE_MARKER] = '1';
+  let result;
+  try {
+    const accepted = new Set(((await state.read(ACCEPTED_RECORD))?.findings ?? []).map(finding => finding.key));
+    result = await (deps.evaluate ?? evaluate)(
+      {
+        root: target,
+        baseline: cycle.baseline,
+        options,
+        accepted,
+        configPin: await readConfigPin(state),
+        review: cycle.review ?? null,
+      },
+      deps.evaluateDeps,
+    );
+  } finally {
+    if (previous === undefined) delete env[GATE_MARKER];
+    else env[GATE_MARKER] = previous;
+  }
+
+  const verdict = decide(result, cycle, options);
+  const round = verdict.decision === 'continue' ? cycle.rounds + 1 : cycle.rounds;
+  const folder = await outputFolder(target);
+  await atomicWrite(
+    join(folder, 'gate-report.md'),
+    reportMarkdown({ harness, verdict, result, round, maxRounds: options.maxRounds }),
+    { mode: 0o644 },
+  );
+  const at = new Date().toISOString();
+  // The latest open findings of the project, for `chalko status` and `chalko accept`.
+  await state.write(FINDINGS_RECORD, {
+    schema: SCHEMA,
+    at,
+    harness,
+    status: verdict.status,
+    findings: result.findings,
+  });
+  // A final allow ends the cycle. The next stop without a new prompt starts a fresh one with its own rounds, from the project as
+  // this cycle left it.
+  await state.write(
+    name,
+    verdict.decision === 'continue'
+      ? {
+          ...record,
+          cycle: {
+            ...cycle,
+            rounds: round,
+            lastFingerprint: result.fingerprint,
+            lastStopAt: at,
+            ...(result.review ? { review: result.review } : {}),
+            ...(verdict.preexistingRound ? { preexistingRound: true } : {}),
+          },
+        }
+      : {
+          ...record,
+          cycle: null,
+          carry: result.snapshot ? { ...result.snapshot, source: 'previous-cycle' } : null,
+          last: { status: verdict.status, why: verdict.why, rounds: round, at },
+        },
+  );
+  if (verdict.decision === 'continue')
+    return {
+      kind: 'continue',
+      decision: 'continue',
+      status: verdict.status,
+      items: verdict.items.length,
+      output: formatDecision(harness, {
+        decision: 'continue',
+        reason: continuationReason(verdict.items, { round, maxRounds: options.maxRounds }),
+      }),
+    };
+  return { ...allow(verdict.why, allowMessage(verdict, result)), status: verdict.status, items: verdict.items.length };
+}
+
+/**
+ * `chalko gate` entry point. Reads one hook event from stdin and prints exactly one JSON object. Every failure prints an allow
+ * object with the reason, so the agent can always stop.
+ */
+export async function gateMain(
+  argv,
+  { stdin = process.stdin, write = text => process.stdout.write(text), env = process.env, deps = {} } = {},
+) {
+  let harness = null;
+  try {
+    const parsed = parseGateOptions(expandEncodedArgs(argv));
+    harness = parsed.harness;
+    const input = await readBoundedJson(stdin);
+    if (parsed.promptSnapshot) {
+      await runPrompt({ harness, input, root: parsed.root, deps, env });
+      write('{}\n');
+      return 0;
+    }
+    const outcome = await runStop({ harness, input, root: parsed.root, options: parsed.options, deps, env });
+    write(JSON.stringify(outcome.output) + '\n');
+    return 0;
+  } catch (error) {
+    const message =
+      'Chalko could not run the gate, so the work was not verified: ' + clip(error?.message ?? error, 300);
+    const output = harness ? formatDecision(harness, { decision: 'allow', message }) : { systemMessage: message };
+    write(JSON.stringify(output) + '\n');
+    return 0;
+  }
+}

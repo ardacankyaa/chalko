@@ -1,67 +1,76 @@
-import { mkdir, copyFile, writeFile, readFile, lstat, realpath, rm } from 'node:fs/promises';
-import { dirname, resolve, relative } from 'node:path';
-import { PANEL_FILES, PANEL_MODULES, PUBLIC_PANEL_DOCS } from './distribution-files.mjs';
-import { syncReviewSkill } from './generate-review-skill.mjs';
-const project = await realpath(process.cwd()),
-  target = resolve(project, 'dist');
-if (relative(project, target) !== 'dist') throw Error('Refusing build cleanup outside the project output directory');
-// skills/harness-review/SKILL.md is the one hand-edited source; the build fails if src/exports.mjs lacks exactly one generated block.
-await syncReviewSkill(project);
-const pages = process.argv.includes('--pages');
-const panel = [
-  ...PANEL_FILES.map(name => ['web/' + name, name]),
-  ...PANEL_MODULES.map(name => ['src/' + name, 'src/' + name]),
-  ...PUBLIC_PANEL_DOCS.map(name => ['docs/' + name, 'docs/' + name]),
-  ['skills/harness-review/SKILL.md', 'skills/harness-review/SKILL.md'],
-  ['LICENSE', 'LICENSE'],
-  ['NOTICE', 'NOTICE'],
-];
-// Keep local builds at the root. Only the Pages build nests the diagnostic panel.
-const files = pages
-  ? [
-      ...panel.map(([source, name]) => [source, 'panel/' + name]),
-      ...[
-        'index.html',
-        'site.css',
-        'site.js',
-        'gate.svg',
-        'stop-hook.mp4',
-        'intro.jpg',
-        'terminal.jpg',
-        'terminal.mp4',
-      ].map(name => ['site/' + name, name]),
-    ]
-  : panel;
-for (const [source] of files) {
-  const path = resolve(project, source),
-    info = await lstat(path);
+// Builds the product site into dist/ for GitHub Pages.
+import { copyFile, lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { dirname, relative, resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const REPOSITORY = 'https://github.com/ardacankyaa/chalko/blob/main/';
+
+// Exact paths keep scratch files and drafts in site/ out of the published build.
+export const SITE_FILES = Object.freeze([
+  ['site/index.html', 'index.html'],
+  ['site/site.css', 'site.css'],
+  ['site/site.js', 'site.js'],
+  ['site/brand.css', 'brand.css'],
+  ['site/gate.svg', 'gate.svg'],
+  ['site/fonts/geist-latin-wght-normal.woff2', 'fonts/geist-latin-wght-normal.woff2'],
+  ['site/fonts/geist-latin-ext-wght-normal.woff2', 'fonts/geist-latin-ext-wght-normal.woff2'],
+  ['site/fonts/ibm-plex-mono-latin-400-normal.woff2', 'fonts/ibm-plex-mono-latin-400-normal.woff2'],
+  ['site/fonts/ibm-plex-mono-latin-ext-400-normal.woff2', 'fonts/ibm-plex-mono-latin-ext-400-normal.woff2'],
+  ['site/fonts/Geist-OFL.txt', 'fonts/Geist-OFL.txt'],
+  ['site/fonts/IBM-Plex-Mono-OFL.txt', 'fonts/IBM-Plex-Mono-OFL.txt'],
+  ['brand/mark.svg', 'brand/mark.svg'],
+  ['brand/wordmark.svg', 'brand/wordmark.svg'],
+]);
+
+/** In the source, the page links repository files as ../FILE; the published page links them on GitHub instead. */
+export function publishedHtml(html) {
+  return html.replaceAll('"../brand/', '"brand/').replaceAll('href="../', 'href="' + REPOSITORY);
+}
+
+async function regularFile(path, label) {
+  const info = await lstat(path);
   if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || (await realpath(path)) !== path)
-    throw Error('Refusing non-regular or linked panel source: ' + source);
+    throw Error('Refusing non-regular or linked site source: ' + label);
 }
-try {
-  const info = await lstat(target);
-  if (info.isSymbolicLink() || !info.isDirectory()) throw Error('Refusing linked or non-directory build output');
-  const actual = relative(project, await realpath(target));
-  if ((process.platform === 'win32' ? actual.toLowerCase() : actual) !== 'dist')
-    throw Error('Refusing build cleanup outside the project output directory');
-  await rm(target, { recursive: true, force: true });
-} catch (error) {
-  if (error.code !== 'ENOENT') throw error;
+
+async function emptyOutput(project, target) {
+  try {
+    const info = await lstat(target);
+    if (info.isSymbolicLink() || !info.isDirectory()) throw Error('Refusing linked or non-directory build output');
+    const actual = relative(project, await realpath(target));
+    if ((process.platform === 'win32' ? actual.toLowerCase() : actual) !== 'dist')
+      throw Error('Refusing build cleanup outside the project output directory');
+    await rm(target, { recursive: true, force: true });
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
 }
-for (const [source, name] of files) {
-  const rootPath = resolve(project, source),
-    destination = resolve(target, name);
-  await mkdir(dirname(destination), { recursive: true });
-  if (source === 'site/index.html') {
-    const html = (await readFile(rootPath, 'utf8'))
-      .replaceAll('"../docs/', '"panel/docs/')
-      .replaceAll('href="../', 'href="https://github.com/ardacankyaa/chalko/blob/main/');
-    await writeFile(destination, html);
-  } else await copyFile(rootPath, destination);
+
+export async function build(project) {
+  const target = resolve(project, 'dist');
+  if (relative(project, target) !== 'dist') throw Error('Refusing build cleanup outside the project output directory');
+  for (const [source] of SITE_FILES) await regularFile(resolve(project, source), source);
+  await emptyOutput(project, target);
+  for (const [source, name] of SITE_FILES) {
+    const from = resolve(project, source),
+      to = resolve(target, name);
+    await mkdir(dirname(to), { recursive: true });
+    if (name === 'index.html') await writeFile(to, publishedHtml(await readFile(from, 'utf8')));
+    else await copyFile(from, to);
+  }
+  await writeFile(resolve(target, '.nojekyll'), '');
 }
-await writeFile(resolve(target, '.nojekyll'), '');
-const html = await readFile(resolve(target, 'index.html'), 'utf8');
-if (!/<title>CHALKO\b/i.test(html)) throw Error('Missing application title');
-console.log(
-  pages ? 'Built product site and panel in dist/.' : 'Built dist/ with the panel, public documentation and notices.',
-);
+
+// Build only when run as a script, not when imported for its build function.
+const direct = (() => {
+  try {
+    return realpathSync.native(process.argv[1]) === realpathSync.native(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+if (direct) {
+  await build(await realpath(process.cwd()));
+  console.log('Built the product site in dist/.');
+}
