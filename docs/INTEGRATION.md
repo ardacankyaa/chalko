@@ -32,7 +32,8 @@ chalko install-hooks --harness claude --trust-checks
 `--harness all` installs all three. Only Chalko's own entries are added, replaced or removed; other settings and hooks
 stay as they were. Run with `--dry-run` first to see the exact content, and `--uninstall` to remove it.
 
-`--trust-checks` lets the gate run the project's checks. For Claude Code it also adds exact allow rules for them
+`--trust-checks` lets the gate run the project's checks and the rendered UI check, which runs the page's scripts or dev
+server. For Claude Code it also adds exact allow rules for the project's checks
 (`Bash(npm --ignore-scripts run test)`, never a prefix rule). For Codex it prints `prefix_rule` lines for you to review and
 add yourself.
 

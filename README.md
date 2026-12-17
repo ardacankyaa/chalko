@@ -15,7 +15,7 @@ for a bounded number of rounds. It runs on your machine, has no service behind i
 
 ## Why not just `npm test`?
 
-Because the agent can change what `npm test` checks. Here an agent changed `total()` and broke it, then edited the
+Your AI agent passed every test. It changed the tests. Here an agent changed `total()` and broke it, then edited the
 existing test until it passed:
 
 ```diff
@@ -51,8 +51,10 @@ chalko init                                       # what the gate will run here
 chalko install-hooks --harness claude --trust-checks
 ```
 
-`--harness` takes `claude`, `codex`, `antigravity` or `all`. `--trust-checks` lets the gate run the project's checks;
-without it, Chalko runs only its own. Use `--dry-run` to see the hook files before they are written, and `--uninstall` to
+`--harness` takes `claude`, `codex`, `antigravity` or `all`. `--trust-checks` lets the gate run what executes project code:
+the project's checks, and the rendered UI check, which loads the page's scripts or starts its dev server. Without it,
+those are listed as not run and the result is at most Needs review. `chalko init` adds the flag to the command it
+suggests whenever it finds either. Use `--dry-run` to see the hook files before they are written, and `--uninstall` to
 remove them.
 
 ## What one stop runs

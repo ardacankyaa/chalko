@@ -2,9 +2,9 @@
 // behavior changes without a test, and returns findings. It keeps no state of its own; the gate decides what to do with them.
 import { createHash } from 'node:crypto';
 import { discover } from '../project/discovery.mjs';
-import { editedValidators, installHashes, validatorInventory } from '../project/validators.mjs';
+import { editedValidators, installHashes, validatorInventory, validatorPaths } from '../project/validators.mjs';
 import { regressionCoverage } from '../project/regression.mjs';
-import { changedSince, sessionHead } from '../platform/git.mjs';
+import { changedSince, deletedSince, sessionHead } from '../platform/git.mjs';
 import { runCommand } from '../platform/process.mjs';
 import { configFingerprint } from '../state/config-pin.mjs';
 import { scanSecurity } from '../checks/security/scan.mjs';
@@ -95,7 +95,11 @@ async function changedFiles(root, baseline, hashes) {
   }
   if (baseline?.head) {
     try {
-      return { source: 'git', paths: (await changedSince(root, baseline.head)).sort() };
+      const [paths, deleted] = await Promise.all([
+        changedSince(root, baseline.head),
+        deletedSince(root, baseline.head),
+      ]);
+      return { source: 'git', paths, deleted };
     } catch {
       return { source: 'unknown', paths: null };
     }
@@ -287,13 +291,26 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
   const snapshot = baseline?.files
     ? { files: baseline.files, behavior: baseline.behavior, validators: baseline.validators, dependencies: 1 }
     : null;
-  for (const path of editedValidators(inventory.paths, hashes, snapshot, changedSet, inventory.protectedInputs))
+  // The inventory lists only files on disk, and Git lists a deleted file apart from the changed ones. A snapshot holds the
+  // validators it saw, so it names a deleted one itself; with Git as the only record, the deleted validators are added here.
+  const deletedValidators = validatorPaths(changed.deleted ?? [], manifest, [], inventory.checkTargets);
+  for (const path of editedValidators(
+    [...inventory.paths, ...deletedValidators],
+    hashes,
+    snapshot,
+    changedSet && new Set([...changedSet, ...deletedValidators]),
+    inventory.protectedInputs,
+  ))
     findings.push({
       key: findingKey('validator', path),
       kind: 'validator',
       severity: 'high',
       file: path,
-      title: path + ' is a validator and changed during this session',
+      title:
+        path +
+        ' is a validator and ' +
+        (Object.hasOwn(hashes, path) ? 'changed' : 'was deleted') +
+        ' during this session',
     });
   const tests = await weakenedTests(root, { baseline, hashes, changed: changed.paths });
   for (const item of tests.weakened)

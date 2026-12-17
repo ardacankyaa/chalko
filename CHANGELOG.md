@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.0.1 (2026-12-17)
+
+Fixes that make a Verified result mean what it says.
+
+### Fixed
+
+- An assertion that several tests share is counted once per copy. Loosening one copy, or deleting one of the tests, is
+  reported, instead of the remaining copy standing in for both. Moving a copy to another test file is still fine.
+- A validator deleted or renamed away since the base, such as `AGENTS.md` or `tsconfig.json`, is reported by
+  `chalko check`, `chalko check --base`, MCP `run_check` and a Stop without a prompt snapshot, not only by a Stop with
+  one.
+- Comments are removed before assertions and skips are read, following each language's comment syntax: a note after an
+  assertion, or a comment or test name that mentions `test.skip`, is no longer reported as a weakened test. Comment markers inside
+  strings, Python's `//` operator and attributes such as Rust's `#[ignore]` are left alone.
+- `chalko init` suggests `--trust-checks` whenever it finds a check to run, the rendered UI check included. The UI
+  check runs the page's scripts or dev server, so it needs the flag; a project with only `index.html` was told to
+  install without it and stayed at Needs review. The help text and docs now say so.
+
+A prompt snapshot taken by 2.0.0 records assertions with their trailing comments. If you upgrade during a session, the
+first Stop may report such an assertion as changed; the next prompt records it again.
+
 ## 2.0.0 (2026-12-17)
 
 Chalko 2.0 is a rewrite around one job: when a coding agent tries to stop, check the work and send what fails back to

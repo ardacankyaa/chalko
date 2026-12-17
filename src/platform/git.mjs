@@ -41,13 +41,26 @@ export async function commitOf(root, ref, run = git) {
   }
 }
 
+const sessionPaths = paths =>
+  [
+    ...new Set(paths.map(path => path.replaceAll('\\', '/')).filter(path => path && !HARNESS_PRIVATE.test(path))),
+  ].sort();
+
 /** Paths added, modified or renamed since base, plus untracked files, sorted. Rejects when Git fails. */
 export async function changedSince(root, base, run = git) {
   const changed = [
     ...(await run(root, ['diff', '--name-only', '--diff-filter=ACMR', '-z', base, '--'])).split('\0'),
     ...(await run(root, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0'),
   ];
-  return [
-    ...new Set(changed.map(path => path.replaceAll('\\', '/')).filter(path => path && !HARNESS_PRIVATE.test(path))),
-  ].sort();
+  return sessionPaths(changed);
+}
+
+/**
+ * Paths that existed at base and are gone now, sorted. A rename counts as the old path deleted, since the file under its old
+ * name no longer decides anything. Rejects when Git fails.
+ */
+export async function deletedSince(root, base, run = git) {
+  return sessionPaths(
+    (await run(root, ['diff', '--name-only', '--no-renames', '--diff-filter=D', '-z', base, '--'])).split('\0'),
+  );
 }

@@ -29,7 +29,8 @@ A cycle starts with your prompt and ends when the agent is allowed to stop.
 | Security          | a key, token, hidden character or unpinned MCP server is in what the project would commit      |
 | Review (optional) | your reviewer CLI reports a problem in the changed source or the screenshots                   |
 
-Project checks run only with `--trust-checks`. Without it they are listed as not run, and the result is at most Needs
+Project checks and the rendered UI check run only with `--trust-checks`, since both run project code: the UI check loads
+the page's scripts or starts its dev server. Without it they are listed as not run, and the result is at most Needs
 review.
 
 ### Project checks
