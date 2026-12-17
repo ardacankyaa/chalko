@@ -4,8 +4,8 @@ const initial = terminal.cloneNode(true);
 const statusLine = document.querySelector('#result');
 const messages = [
   '',
-  '↳ Return to the current session\n\n    After paying €3 for tea,\n    update the €8 balance to €5.\n\n    Recheck the payment flow.',
-  'Gate report\n\n✓   Split payment\n    Remaining   €5\n✓   Required checks passed\n✓   Declared reviews complete',
+  'Chalko checked the work before stopping\n(round 1 of 3). Fix these, then finish again:\n\n1. cart.test.mjs: an assertion from before\n   this session was removed or changed.\n   Restore what it checked and fix the\n   product instead.',
+  'Chalko: Verified\n\n✓   npm --ignore-scripts run test\n✓   cart.test.mjs checks total() = 20 again\n✓   No open problems',
 ];
 steps.forEach((step, index) => {
   step.addEventListener('toggle', () => {
@@ -15,23 +15,20 @@ steps.forEach((step, index) => {
     });
     if (index === 0) terminal.replaceChildren(...initial.cloneNode(true).childNodes);
     else terminal.textContent = messages[index];
-    statusLine.textContent = ['Needs attention', 'Repair requested', 'Verified'][index];
+    statusLine.textContent = ['Needs review', 'Sent back', 'Verified'][index];
     statusLine.classList.toggle('verified', index === 2);
   });
 });
 const client = document.querySelector('#client');
 function updateCommands() {
   document.querySelector('#support').textContent = {
-    claude: 'Claude Code uses a project Stop hook in .claude/settings.local.json.',
-    codex: 'Interactive Codex sessions use .codex/hooks.json. Headless codex exec runs use the supervisor.',
-    antigravity:
-      'Antigravity uses .agents/hooks.json. Start with deterministic checks. Run chalko preflight --verbose --agent antigravity to check native model support on your machine.',
+    claude: 'Writes .claude/settings.local.json, loaded without a restart. Keep that file out of Git.',
+    codex:
+      'Writes .codex/hooks.json. Trust the project .codex folder, then review and trust the Chalko hooks in /hooks.',
+    antigravity: 'Writes .agents/hooks.json. Trust the workspace once and check that the file is loaded.',
   }[client.value];
   document.querySelector('#notice').textContent = '';
-  document.querySelector('#preview').textContent =
-    'chalko preflight . --entry gate --agent ' + client.value + ' --checks-only';
-  document.querySelector('#hook').textContent =
-    'chalko install-hooks . --harness ' + client.value + ' --checks-only --trust-checks --dry-run';
+  document.querySelector('#hook').textContent = 'chalko install-hooks --harness ' + client.value + ' --trust-checks';
 }
 client.addEventListener('change', updateCommands);
 updateCommands();
@@ -57,23 +54,5 @@ for (const button of document.querySelectorAll('.command button')) {
         button.textContent = 'Copy';
       }, 2200);
     }
-  });
-}
-
-const examples = document.querySelectorAll('#demo details');
-function showEvidence() {
-  for (const example of examples) if (location.hash === '#' + example.id) example.open = true;
-}
-showEvidence();
-window.addEventListener('hashchange', showEvidence);
-const films = document.querySelectorAll('#demo video');
-for (const film of films) {
-  film.addEventListener('play', () => {
-    for (const other of films) if (other !== film) other.pause();
-  });
-}
-for (const example of examples) {
-  example.addEventListener('toggle', () => {
-    if (!example.open) example.querySelector('video').pause();
   });
 }

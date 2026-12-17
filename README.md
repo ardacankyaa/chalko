@@ -1,4 +1,8 @@
-# Chalko
+<h1><img src="https://raw.githubusercontent.com/ardacankyaa/chalko/main/brand/wordmark.svg" alt="Chalko" width="180" /></h1>
+
+[![Verify](https://github.com/ardacankyaa/chalko/actions/workflows/ci.yml/badge.svg)](https://github.com/ardacankyaa/chalko/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@ardacankyaa/chalko)](https://www.npmjs.com/package/@ardacankyaa/chalko)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 A completion gate for coding agents. When Claude Code, Codex or Antigravity tries to stop, Chalko runs the project's
 checks and its rendered UI, looks for edits that make those checks prove less, and sends what fails back to the same agent
@@ -102,6 +106,15 @@ Gate state (rounds, baselines, accepted findings) lives outside the project in `
 Chalko measures; it does not prove the work is right. A test that references a file is evidence it exercises it, not
 proof. Assertion tracking is textual and covers common assertion styles. An agent with shell access outside the project
 can still change user-level settings; Chalko protects the project and its own state.
+
+## More
+
+- [Setting up a project](docs/INTEGRATION.md): harnesses, reviewers, CI and MCP
+- [How the gate decides](docs/COMPLETION-GATE.md): cycles, checks, validators and statuses
+- [Configuration](docs/CONFIGURATION.md): `chalko.config.json` reference
+- [Security and protection](docs/SECURITY-AND-PROTECTION.md): what the agent cannot change unseen, and the limits
+- [Website](https://ardacankyaa.github.io/chalko/) · [Contributing](https://github.com/ardacankyaa/chalko/blob/main/CONTRIBUTING.md) · [Security policy](https://github.com/ardacankyaa/chalko/blob/main/SECURITY.md) ·
+  [Privacy](PRIVACY.md) · [Changelog](https://github.com/ardacankyaa/chalko/blob/main/CHANGELOG.md)
 
 ## License
 

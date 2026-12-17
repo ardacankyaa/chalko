@@ -429,44 +429,18 @@ footer {
   }
 }
 
-#demo {
+#example {
   max-width: 940px;
   padding-bottom: 0;
 }
-#demo video {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: 14px;
-  background: #101c25;
-}
-#demo p:not(.eyebrow) {
+#example p:not(.eyebrow) {
   max-width: 75ch;
   font-size: 17px;
 }
-#demo a {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+#example .terminal {
+  margin: 22px 0;
 }
-
-#demo details {
-  margin: 30px 0 18px;
-  border-bottom: 1px solid var(--brand-line);
-  padding-bottom: 4px;
-}
-#demo details b {
-  color: var(--brand-ink);
-  font: 500 15px var(--brand-mono);
-  margin-right: 8px;
-}
-#demo details p {
-  margin: 18px 0;
-}
-#demo details h3 {
-  margin: 24px 0 8px;
-}
-
-#demo .score {
-  display: block;
-  margin-bottom: 6px;
+#example pre {
+  min-height: 0;
+  padding-bottom: 24px;
 }
