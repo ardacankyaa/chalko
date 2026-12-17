@@ -9,13 +9,15 @@ import { parseCommand } from './args.mjs';
 export const help = `Usage: chalko accept [folder] [--id KEY --reason TEXT | --clear | --release]
 
 Without options, lists the open findings from the last gate run and the accepted ones.
-Accepting needs an interactive terminal. Only review, visual and security findings can be
+Accepting and --release need an interactive terminal. That keeps them a deliberate act at a
+terminal; it does not prove who is typing, and a process with a pseudo-terminal of its own gets
+past it. Only review, visual and security findings can be
 accepted; a failing check, an edited validator or a weakened test cannot. Rendered UI limits
 are set in ui.thresholds in chalko.config.json instead.
 
-A gate cycle that ends short of Verified holds the files of its findings: the next prompt in the
-same session still compares them with how they were before, so the findings stay open until they
-are fixed. --release is for a person who reviewed those changes, or committed them, and wants the
+A gate cycle that ends short of Verified with findings holds the files it changed: the next prompt
+in the same session still compares them with how they were before, so the findings stay open
+until they are fixed. --release is for a person who reviewed those changes, or committed them, and wants the
 next cycle to start from the project as it is.
 
 Options:

@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.3 (2026-12-17)
+## 2.0.3 (2026-12-18)
 
 The same change now gets the same status from every way in, and fewer legitimate changes are sent back.
 

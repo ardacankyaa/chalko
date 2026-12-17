@@ -18,7 +18,7 @@ A cycle that ends short of Verified with findings of its own does not hand them 
 The files it changed stay held: the next prompt's snapshot, or the next cycle without one, takes them as they were before
 the session changed them, so a weakened test or an edited validator is still reported after another prompt, in `chalko
 status` and in the MCP `findings` tool, until it is fixed. A person who reviewed those changes, or committed them, lets
-the next cycle start from the project as it is with `chalko accept --release` at a terminal. A new session starts without
+the next cycle start from the project as it is with `chalko accept --release` in an interactive terminal. A new session starts without
 a hold.
 
 `chalko check` runs the same evaluation once, without rounds, against the uncommitted changes (or `--base REF`). With
@@ -166,8 +166,9 @@ measured one (a security finding) is sent back once per cycle, and `--report-pre
 
 ## Accepting a finding
 
-`chalko accept --id KEY --reason TEXT` accepts a review, visual or security finding from an interactive terminal, so an
-agent cannot accept its own. A failing check, an edited validator and a weakened test cannot be accepted. UI limits are
+`chalko accept --id KEY --reason TEXT` accepts a review, visual or security finding from an interactive terminal. An
+agent's shell tool usually has none, so accepting stays a deliberate act at a terminal. The check does not prove who is
+typing: a process that opens a pseudo-terminal of its own gets past it. A failing check, an edited validator and a weakened test cannot be accepted. UI limits are
 changed in `ui.thresholds` instead, where the pin makes the change visible.
 
 ## Files

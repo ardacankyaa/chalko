@@ -12,14 +12,14 @@ stops.
 - **The tests.** A test that existed before the session cannot lose an assertion, gain a skip or disappear without it
   being reported.
 - **Open findings.** A cycle that ends short of Verified holds the files it changed, so the next prompt does not make them
-  the new starting point. Only a person at a terminal releases them, with `chalko accept --release`.
+  the new starting point. They are released with `chalko accept --release`, which needs an interactive terminal.
 - **Commits.** An agent's commits do not hide its work from MCP `run_check`: it counts from the commit the server started
   at and refuses a later `base`. `chalko check` without `--base` warns when the tree is clean and `HEAD` is ahead of
   its upstream.
 - **The gate's state.** Rounds, snapshots, the pin and accepted findings live in `~/.chalko/projects/` (or
   `CHALKO_STATE_DIR`), outside the project. The project's `.chalko/` holds only reports.
-- **Acceptance.** Only a person at an interactive terminal can accept a finding. There is no MCP tool for it, and checks,
-  validators and weakened tests cannot be accepted at all.
+- **Acceptance.** Accepting a finding needs an interactive terminal. There is no MCP tool for it, and checks, validators
+  and weakened tests cannot be accepted at all.
 
 ## What the gate runs
 
@@ -50,6 +50,9 @@ read again. When what changed is not known, the files left unread are reported.
 
 - An agent that can write outside the project can change user-level settings or the harness. Chalko protects the project
   and its own state, not the machine.
+- The interactive-terminal check of `chalko accept` and `chalko accept --release` does not prove that a person is at the
+  keyboard, and nothing about it is cryptographic. An agent's shell tool usually has no terminal, so the check keeps
+  accepting and releasing a deliberate act at a terminal; a process that opens a pseudo-terminal of its own gets past it.
 - A check you trusted runs project code the agent can edit, such as a new test file. Run the harness in a sandbox if you
   need that contained.
 - Assertion tracking is textual: it compares the assertion statements, and the literal constants of their file they read,
