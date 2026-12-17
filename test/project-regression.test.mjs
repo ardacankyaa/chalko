@@ -139,6 +139,10 @@ test("every changed behavior file needs a test that imports or names it, or a pe
   c = await coverage();
   assert.equal(c.status, 'unknown', 'a malformed list leaves the rule not evaluated, never met');
   assert.match(c.reason, /regressionTests\.exempt/);
+  await write('chalko.config.json', JSON.stringify({ regressionTests: { exclude: ['app/**'] } }));
+  c = await coverage();
+  assert.equal(c.status, 'unknown', 'an unknown key under regressionTests is refused, not ignored');
+  assert.match(c.reason, /only key is exempt/);
   await write('chalko.config.json', '{}');
 
   // Python module paths, Go package directories and Java class names.

@@ -1,0 +1,331 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/ardacankyaa/chalko/main/chalko.schema.json",
+  "title": "chalko.config.json",
+  "description": "Configuration for Chalko, the completion gate for coding agents. install-hooks pins this file: the gate stops with Blocked if it changes afterwards.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "checks": {
+      "description": "Commands that must pass before the agent may stop. A check with the id of a discovered one (such as test) replaces it. Every configured check is required.",
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "command"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(?![./])(?!.*\\.\\.)(?!.*//)(?!.*/$)[a-zA-Z0-9:_./-]{1,120}$",
+            "description": "Unique name, such as lint or web:test."
+          },
+          "command": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "maxLength": 4095 },
+            "description": "The program and its arguments. No shell runs it: [\"npm\", \"run\", \"lint\"], not \"npm run lint\"."
+          },
+          "cwd": {
+            "type": "string",
+            "maxLength": 240,
+            "pattern": "^(?![/])[^\\\\:]*[^/\\\\:]$",
+            "description": "A folder inside the project, with forward slashes, such as packages/api. Links are refused."
+          }
+        }
+      }
+    },
+    "criteriaFiles": {
+      "description": "Files that state what the work must do, besides AGENTS.md, CLAUDE.md and the like, which are found on their own. Each must be a project file. An agent's edit to one is reported.",
+      "type": "array",
+      "maxItems": 20,
+      "items": { "type": "string" }
+    },
+    "security": {
+      "description": "false turns the security scan off. It is on by default.",
+      "type": "boolean"
+    },
+    "regressionTests": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "exempt": {
+          "description": "Files that need no regression test when their behavior changes, as globs: ** crosses folders, * and ? stay within one. Only a person should add these.",
+          "type": "array",
+          "maxItems": 100,
+          "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+        }
+      }
+    },
+    "ui": {
+      "description": "The rendered UI check. false turns it off. Left out, Chalko renders a root index.html or a known framework's dev server when it finds one.",
+      "oneOf": [{ "const": false }, { "$ref": "#/$defs/ui" }]
+    }
+  },
+  "$defs": {
+    "route": { "type": "string", "pattern": "^/(?!/)[^\\s\\\\]*$", "maxLength": 512 },
+    "argv": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 40,
+      "items": { "type": "string", "minLength": 1, "maxLength": 4095 }
+    },
+    "loopbackUrl": {
+      "type": "string",
+      "pattern": "^https?://(127\\.0\\.0\\.1|localhost|\\[::1\\]):[0-9]+(/.*)?$",
+      "description": "http(s) on 127.0.0.1, localhost or [::1], with an explicit port."
+    },
+    "viewport": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "integer", "minimum": 200, "maximum": 4000 },
+        { "type": "integer", "minimum": 200, "maximum": 4000 }
+      ],
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "[width, height] in CSS px."
+    },
+    "startTimeoutMs": { "type": "integer", "minimum": 1000, "maximum": 120000 },
+    "limit": {
+      "description": "The most of this problem a view may have; null reports it without failing.",
+      "oneOf": [
+        { "type": ["number", "null"], "minimum": 0 },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mobile": { "type": ["number", "null"], "minimum": 0 },
+            "desktop": { "type": ["number", "null"], "minimum": 0 }
+          }
+        }
+      ]
+    },
+    "fontSize": { "type": ["number", "null"], "minimum": 1, "maximum": 72 },
+    "target": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["selector"],
+          "properties": { "selector": { "type": "string", "minLength": 1, "maxLength": 200 } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["role", "name"],
+          "properties": {
+            "role": { "enum": ["button", "textbox", "combobox", "checkbox", "link"] },
+            "name": { "type": "string", "minLength": 1, "maxLength": 200 }
+          }
+        }
+      ]
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action"],
+      "properties": {
+        "action": {
+          "enum": [
+            "fill",
+            "type",
+            "select",
+            "click",
+            "press",
+            "reload",
+            "assertText",
+            "assertContains",
+            "assertCount",
+            "assertVisible",
+            "assertValue"
+          ]
+        },
+        "target": { "$ref": "#/$defs/target" },
+        "value": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "For fill and select; type takes at most 40 characters."
+        },
+        "key": {
+          "enum": [
+            "Enter",
+            "Escape",
+            "Tab",
+            "Space",
+            "Backspace",
+            "Delete",
+            "ArrowUp",
+            "ArrowDown",
+            "ArrowLeft",
+            "ArrowRight",
+            "Home",
+            "End",
+            "PageUp",
+            "PageDown"
+          ]
+        },
+        "expected": {
+          "description": "Text for assertText, assertContains and assertValue; 0-100 for assertCount; true or false for assertVisible.",
+          "type": ["string", "integer", "boolean"]
+        }
+      }
+    },
+    "ui": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "$ref": "#/$defs/loopbackUrl",
+          "description": "Where the app answers. Without start, it must already be running."
+        },
+        "start": { "$ref": "#/$defs/argv", "description": "Starts the app for the check; needs url." },
+        "readyPath": {
+          "$ref": "#/$defs/route",
+          "description": "The path that answers once the app is ready; needs url."
+        },
+        "startTimeoutMs": {
+          "$ref": "#/$defs/startTimeoutMs",
+          "description": "How long start may take; needs start. Default 30000."
+        },
+        "static": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A project folder to serve instead of a server; excludes url."
+        },
+        "routes": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/$defs/route" } },
+        "viewports": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": { "$ref": "#/$defs/viewport" },
+          "description": "Default [[1440, 1000], [390, 900]]. A width under 768 counts as mobile."
+        },
+        "allowedLocalOrigins": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/loopbackUrl" },
+          "description": "Other local servers the page may call, as origins with no path."
+        },
+        "services": {
+          "type": "array",
+          "maxItems": 3,
+          "description": "Other local servers to start for the check, such as an API.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["url"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,60}$" },
+              "url": { "$ref": "#/$defs/loopbackUrl" },
+              "start": { "$ref": "#/$defs/argv" },
+              "readyPath": { "$ref": "#/$defs/route" },
+              "startTimeoutMs": { "$ref": "#/$defs/startTimeoutMs" }
+            }
+          }
+        },
+        "thresholds": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The most of each measured problem a view may have. A looser value than the default is printed in every report.",
+          "properties": {
+            "pageErrors": { "$ref": "#/$defs/limit" },
+            "consoleErrors": { "$ref": "#/$defs/limit" },
+            "failedRequests": { "$ref": "#/$defs/limit" },
+            "blank": { "$ref": "#/$defs/limit" },
+            "overflow.horizontal": { "$ref": "#/$defs/limit" },
+            "overlap.area": { "$ref": "#/$defs/limit" },
+            "controls.unnamed": { "$ref": "#/$defs/limit" },
+            "images.missingAlt": { "$ref": "#/$defs/limit" },
+            "contrast.belowAA": { "$ref": "#/$defs/limit" },
+            "focus.noIndicator": { "$ref": "#/$defs/limit" },
+            "targets.below24": { "$ref": "#/$defs/limit" },
+            "targets.below44": { "$ref": "#/$defs/limit" }
+          }
+        },
+        "minFontSize": {
+          "description": "The smallest rendered text allowed, in CSS px, for all viewports or per side.",
+          "oneOf": [
+            { "$ref": "#/$defs/fontSize" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": { "mobile": { "$ref": "#/$defs/fontSize" }, "desktop": { "$ref": "#/$defs/fontSize" } }
+            }
+          ]
+        },
+        "assertions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "description": "Rendered values that must match the project's data, such as a total computed from a JSON file.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "selector", "source", "aggregate"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,40}$" },
+              "route": { "$ref": "#/$defs/route" },
+              "selector": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "The element that shows the value."
+              },
+              "source": {
+                "type": "string",
+                "pattern": "\\.json$",
+                "maxLength": 240,
+                "description": "A project JSON file, at most 256 KiB. The gate reports an agent's edit to it."
+              },
+              "at": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "A JSON pointer into source, such as /orders."
+              },
+              "aggregate": { "enum": ["sum", "min", "max", "count", "value"] },
+              "field": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "description": "The field to sum, min or max."
+              },
+              "locale": { "type": "string", "description": "How the page formats numbers. Default en-US." }
+            }
+          }
+        },
+        "journeys": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "description": "Interactions to play and the results they must show.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "steps"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,80}$" },
+              "route": { "$ref": "#/$defs/route" },
+              "viewport": { "$ref": "#/$defs/viewport" },
+              "allowStatus": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 10,
+                "uniqueItems": true,
+                "items": { "type": "integer", "minimum": 400, "maximum": 599 },
+                "description": "Error statuses the journey expects, so they do not fail it."
+              },
+              "steps": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 20,
+                "items": { "$ref": "#/$defs/step" },
+                "description": "At least one step must be an assertion; at most 3 may reload."
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

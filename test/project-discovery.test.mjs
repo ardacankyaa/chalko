@@ -22,7 +22,7 @@ test('configured checks join the discovered ones and replace one with the same i
     join(root, 'chalko.config.json'),
     JSON.stringify({
       checks: [
-        { id: 'test', command: ['node', '--test', 'spec'], required: false },
+        { id: 'test', command: ['node', '--test', 'spec'] },
         { id: 'lint', command: ['node', 'lint.mjs'] },
       ],
     }),
@@ -30,7 +30,7 @@ test('configured checks join the discovered ones and replace one with the same i
   const checks = (await discover(root)).checks;
   const test = checks.find(check => check.id === 'test');
   assert.deepEqual(test.command, ['node', '--test', 'spec']);
-  // A person configured it, so it is required whatever the entry says.
+  // A person configured it, so it is required.
   assert.equal(test.required, true);
   assert.equal(test.cwd, root);
   assert.ok(checks.some(check => check.id === 'lint' && check.source === 'config'));
@@ -72,6 +72,20 @@ test('malformed checks, criteria files or config are refused', async t => {
   const root = await project(t);
   await writeFile(join(root, 'chalko.config.json'), '{ not json');
   await assert.rejects(discover(root), /not valid JSON/);
+});
+
+test('an unknown key is refused by name, at the top level and in a check, so a typo never looks like a setting', async t => {
+  await assert.rejects(discover(await project(t, { cheks: [] })), /Unknown key cheks in chalko\.config\.json/);
+  // Chalko 1.x keys are not carried over silently.
+  await assert.rejects(discover(await project(t, { criteria: [] })), /Unknown key criteria/);
+  await assert.rejects(
+    discover(await project(t, { checks: [{ id: 'lint', command: ['node', 'lint.mjs'], required: false }] })),
+    /Unknown key required in check lint/,
+  );
+  const known = await discover(
+    await project(t, { $schema: './node_modules/@ardacankyaa/chalko/chalko.schema.json', security: true }),
+  );
+  assert.equal(known.security, true);
 });
 
 test('criteria files are the instruction files plus the configured ones', async t => {

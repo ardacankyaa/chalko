@@ -35,8 +35,8 @@
     "lint": "eslint .",
     "typecheck": "tsc -p .",
     "check": "npm run lint && npm run typecheck && npm run test && npm run build",
-    "format": "prettier --write \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json server.json tsconfig.json",
-    "format:check": "prettier --check \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json server.json tsconfig.json"
+    "format": "prettier --write \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json server.json chalko.schema.json tsconfig.json",
+    "format:check": "prettier --check \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json server.json chalko.schema.json tsconfig.json"
   },
   "bin": {
     "chalko": "bin/chalko.mjs"
@@ -44,6 +44,7 @@
   "files": [
     "bin/",
     "src/",
+    "chalko.schema.json",
     "docs/COMPLETION-GATE.md",
     "docs/INTEGRATION.md",
     "docs/SECURITY-AND-PROTECTION.md",

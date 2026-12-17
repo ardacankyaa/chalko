@@ -8,8 +8,12 @@ import { readConfig } from './config.mjs';
 import { reviewCriteriaFiles } from './criteria.mjs';
 import { deduplicateChecks, inspectRepository } from './repository.mjs';
 
-const MAX_CHECKS = 30;
-const MAX_CRITERIA_FILES = 20;
+export const MAX_CHECKS = 30;
+// Every key the file may hold. An unknown key is refused rather than ignored, so a typo or a key from Chalko 1.x does not look
+// like a setting that took effect.
+export const CONFIG_KEYS = Object.freeze(['$schema', 'checks', 'criteriaFiles', 'ui', 'security', 'regressionTests']);
+export const CHECK_KEYS = Object.freeze(['id', 'command', 'cwd']);
+export const MAX_CRITERIA_FILES = 20;
 const CHECK_ID = /^[a-zA-Z0-9:_./-]{1,120}$/;
 
 export function validCheckId(id) {
@@ -87,6 +91,8 @@ async function configuredChecks(root, list) {
       throw Error(
         'Checks need a unique id and argv; cwd must be a safe relative directory inside the selected repository',
       );
+    const extra = Object.keys(check).find(key => !CHECK_KEYS.includes(key));
+    if (extra !== undefined) throw Error('Unknown key ' + extra + ' in check ' + check.id + ' of chalko.config.json');
     seen.add(check.id);
     const packageDir = check.cwd ?? '';
     out.push({
@@ -112,6 +118,8 @@ function configuredCriteriaFiles(list) {
 export async function discover(root) {
   const manifest = await inspectRepository(root, { deduplicate: false });
   const config = await readConfig(manifest.root);
+  const unknown = Object.keys(config).find(key => !CONFIG_KEYS.includes(key));
+  if (unknown !== undefined) throw Error('Unknown key ' + unknown + ' in chalko.config.json');
   const checks = [...manifest.checks];
   for (const check of await configuredChecks(manifest.root, config.checks)) {
     const index = checks.findIndex(existing => existing.id === check.id);

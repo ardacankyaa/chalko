@@ -13,11 +13,11 @@ import { lstat, readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { identifier, onlyKeys, routePath, uiError } from './values.mjs';
 
-const MAX_ASSERTIONS = 16;
+export const MAX_ASSERTIONS = 16;
 const MAX_SOURCE_BYTES = 256 * 1024;
 const FRACTION_DIGITS = 12;
 const SCALE = 10n ** BigInt(FRACTION_DIGITS);
-const AGGREGATES = ['sum', 'min', 'max', 'count', 'value'];
+export const AGGREGATES = Object.freeze(['sum', 'min', 'max', 'count', 'value']);
 const DECIMAL = /^(-?)(\d{1,30})(?:\.(\d{1,12}))?$/;
 
 /** A JSON number kept as its source text, so no binary rounding happens before the comparison. */

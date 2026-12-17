@@ -263,9 +263,6 @@ async function analyzeProtection(inv, manifest, entries) {
     if (inCheckTarget) checkTargets.add(file);
   };
   for (const criterion of reviewCriteriaFiles(manifest)) addProtected(criterion, 'criteria');
-  for (const criterion of manifest.criteria ?? [])
-    if (typeof criterion?.criteriaPath === 'string' && inv.files.has(criterion.criteriaPath))
-      addProtected(criterion.criteriaPath, 'criteria');
   for (const check of manifest.checks ?? [])
     for (const input of check.protectedInputs ?? []) if (inv.files.has(input)) addProtected(input, 'check-input', true);
   // Declared data (dataQuality) is the source of record: a pipeline may filter it, the agent may not rewrite it.
@@ -296,10 +293,6 @@ async function analyzeProtection(inv, manifest, entries) {
           config.criteriaFiles === undefined ? [] : config.criteriaFiles,
         ))
           addProtected(criterion, 'criteria');
-        if (Array.isArray(config.criteria))
-          for (const entry of config.criteria)
-            if (typeof entry?.criteriaPath === 'string' && inv.files.has(entry.criteriaPath))
-              addProtected(entry.criteriaPath, 'criteria');
         break;
       } catch (error) {
         if (error.code !== 'ENOENT') throw error;

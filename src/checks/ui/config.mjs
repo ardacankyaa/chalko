@@ -121,7 +121,7 @@ function startTimeout(value, label) {
   return value;
 }
 
-const KEYS = [
+export const UI_KEYS = Object.freeze([
   'url',
   'start',
   'readyPath',
@@ -135,13 +135,13 @@ const KEYS = [
   'minFontSize',
   'assertions',
   'journeys',
-];
+]);
 
 /** Returns null when the key is absent, false for ui: false, or the normalized config. Unknown keys are refused. */
 export function parseUiConfig(raw) {
   if (raw === undefined) return null;
   if (raw === false) return false;
-  onlyKeys(raw, KEYS, 'ui');
+  onlyKeys(raw, UI_KEYS, 'ui');
   const out = {};
   if (raw.url !== undefined) out.url = loopbackUrl(raw.url, 'url').href;
   if (raw.start !== undefined) {

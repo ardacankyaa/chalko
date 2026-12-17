@@ -53,7 +53,16 @@ export const exemptPattern = glob =>
 export async function testExemptions(root) {
   const source = CONFIG_FILE;
   const config = await readConfig(root);
-  const list = config.regressionTests?.exempt;
+  const settings = config.regressionTests;
+  if (settings === undefined) return [];
+  if (
+    !settings ||
+    typeof settings !== 'object' ||
+    Array.isArray(settings) ||
+    Object.keys(settings).some(key => key !== 'exempt')
+  )
+    throw Error('regressionTests in ' + source + ' must be an object whose only key is exempt');
+  const list = settings.exempt;
   if (list === undefined) return [];
   if (
     !Array.isArray(list) ||

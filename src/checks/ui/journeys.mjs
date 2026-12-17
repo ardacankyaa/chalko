@@ -8,8 +8,8 @@
 // codes the app is expected to answer during the journey, such as the 401 of a wrong password.
 import { identifier, onlyKeys, routePath, uiError, viewport } from './values.mjs';
 
-const MAX_JOURNEYS = 8;
-const MAX_STEPS = 20;
+export const MAX_JOURNEYS = 8;
+export const MAX_STEPS = 20;
 export const MAX_RELOADS = 3;
 /** Pause between keys for type, so a defect in a partial value ("1," before "1,5") shows as it would for a person. */
 export const TYPE_DELAY_MS = 120;
@@ -23,7 +23,7 @@ const ACTION_TIMEOUT_MS = 1000;
 // runs on the page's own timer queue, so an app timer set earlier with a shorter delay always fires first, and its pageerror
 // event arrives before the wait ends.
 const AFTER_ACTION_MS = 100;
-const ROLES = ['button', 'textbox', 'combobox', 'checkbox', 'link'];
+export const ROLES = Object.freeze(['button', 'textbox', 'combobox', 'checkbox', 'link']);
 export const PRESS_KEYS = Object.freeze([
   'Enter',
   'Escape',
@@ -41,7 +41,7 @@ export const PRESS_KEYS = Object.freeze([
   'PageDown',
 ]);
 const INPUTS = ['fill', 'type', 'select'];
-const ACTIONS = [
+export const ACTIONS = Object.freeze([
   ...INPUTS,
   'click',
   'press',
@@ -51,7 +51,7 @@ const ACTIONS = [
   'assertCount',
   'assertVisible',
   'assertValue',
-];
+]);
 const text = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 
 function step(raw, label) {

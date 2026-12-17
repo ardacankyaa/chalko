@@ -385,19 +385,10 @@ test('a workspace runner can replace checks only for its own membership', async 
 test('identical explicitly configured commands retain both linkable check IDs', async t => {
   const command = ['node', '-e', '0'];
   const { root } = await fixture(t, {
-    'ACCEPTANCE.md': 'Both requirements exist.\n',
     'chalko.config.json': JSON.stringify({
       checks: [
         { id: 'first', command },
         { id: 'second', command },
-      ],
-      criteria: [
-        {
-          id: 'second-criterion',
-          goal: 'Second check verifies this criterion',
-          criteriaPath: 'ACCEPTANCE.md',
-          checkId: 'second',
-        },
       ],
     }),
   });
