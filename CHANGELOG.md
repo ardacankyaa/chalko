@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.0.2 (2026-12-17)
+
+More cases where a test that checks less could still end Verified.
+
+### Fixed
+
+- An assertion inside a skipped test no longer counts as kept. A test deleted from one file and added to another inside
+  `test.skip(…)`, or moved into a test that was already skipped, is reported. A skip in a test file new to the session is
+  reported too. The skipped test is found for `test.skip`, `xit`, `describe.skip`, `{ skip: … }`, pytest and unittest
+  decorators, `pytest.skip()`, Go's `t.Skip()`, JUnit's `@Disabled` and Rust's `#[ignore]`.
+- Whitespace inside a string, template or regular expression literal is part of the assertion: `'Order paid'` →
+  `'Orderpaid'` is a change. Layout outside literals still is not.
+- Criteria files have one definition: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `TASK.md`, `REQUIREMENTS.md`,
+  `ACCEPTANCE.md`, `ACCEPTANCE-CRITERIA.md`, `DESIGN.md`, `BRIEF.md` and `SKILL.md`, at any depth. Each is
+  discovered, protected and reported when edited or deleted. `DESIGN.md` and `BRIEF.md` were never discovered, and a
+  deleted `REQUIREMENTS.md` went unreported by `chalko check` and MCP `run_check`. The reviewer reads root criteria
+  files before nested ones.
+- The unit tests no longer need Chrome. `npm run test:unit` now runs as on a machine without it, so a test that depends
+  on a local browser fails everywhere.
+
+A prompt snapshot taken by an earlier version is not compared after the upgrade; the first Stop reads the earlier version
+of each test from Git instead.
+
 ## 2.0.1 (2026-12-17)
 
 Fixes that make a Verified result mean what it says.

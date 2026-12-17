@@ -94,11 +94,21 @@ test('a page with no other checks still gets --trust-checks, which is what lets 
   assert.match(text, /^Rendered UI check: serves \., routes \/$/m);
   assert.match(text, /^Next: chalko install-hooks --harness claude --trust-checks$/m);
 
-  // The command as suggested runs the UI check; without --trust-checks it would not run.
+  // The command as suggested runs the UI check; without --trust-checks it would not run. This is about authorization, not about
+  // this machine: whether Chrome and Playwright are installed is left out, and the check runs through a stand-in.
   const gate = parseGateOptions(['--harness', 'claude', '--allow-untested']).options;
   const ran = [];
   const execute = async ({ command }) => (ran.push(command), { status: 'passed', exitCode: 0, output: '' });
-  const result = trustChecks => evaluate({ root, baseline: null, options: { ...gate, trustChecks } }, { execute });
+  const discoverProject = async dir => {
+    const manifest = await discover(dir);
+    for (const check of manifest.checks.filter(check => check.id === 'chalko:ui' && check.blockedReason)) {
+      assert.match(check.blockedReason, /Chrome|Playwright/);
+      delete check.blockedReason;
+    }
+    return manifest;
+  };
+  const result = trustChecks =>
+    evaluate({ root, baseline: null, options: { ...gate, trustChecks } }, { execute, discoverProject });
   assert.match((await result(false)).coverage.join('\n'), /Project checks were not run/);
   assert.equal(ran.length, 0);
   assert.deepEqual(

@@ -3,6 +3,9 @@
 // fast unit suite: move it to test/e2e/ instead. Playwright launches the browser in-process through child_process.spawn, which is
 // the path hooked here (spawn, spawnSync, execFile, execFileSync, exec, execSync, fork).
 //
+// The suite also runs as on a machine without Chrome: fs.existsSync answers false for a browser executable, so a unit test that
+// passes only where Chrome is installed (through the rendered UI check's browser lookup) fails everywhere.
+//
 // Limit: in-process only. It is deliberately not propagated to child processes through NODE_OPTIONS, because that changes the child
 // environment/options that many tests assert on (an earlier probe that did so broke 18 files). A browser started by a CLI child that
 // a test spawns is therefore not caught here.
@@ -11,6 +14,7 @@
 // argument's basename is matched (spaces in a path are not separators). A shell call (exec/execSync, or any call with `shell: true`)
 // takes a command line, so only its leading program, with single or double quotes honoured, is matched: `echo /tmp/chrome` is fine.
 import cp from 'node:child_process';
+import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { basename } from 'node:path';
 import { promisify } from 'node:util';
@@ -18,6 +22,8 @@ import { promisify } from 'node:util';
 const BROWSER =
   /^(google-chrome(-stable|-beta)?|chrome|chromium(-browser)?|chrome-headless-shell|headless_shell|msedge|microsoft-edge(-stable)?)(\.exe)?$/i;
 const MESSAGE = 'this test launches a browser; move it to test/e2e/';
+// The macOS Chrome binary is named "Google Chrome".
+const BROWSER_LEAF = /^google chrome$/i;
 
 const leaf = value => basename(value.replace(/\\/g, '/'));
 
@@ -81,5 +87,11 @@ if (!globalThis.__chalkoForbidBrowser) {
       });
     cp[name] = wrapped;
   }
+  const existsSync = fs.existsSync;
+  fs.existsSync = function (path) {
+    const file = typeof path === 'string' ? path : path instanceof URL ? path.pathname : String(path ?? '');
+    if (isBrowserExecutable(file) || BROWSER_LEAF.test(leaf(file))) return false;
+    return Reflect.apply(existsSync, this, arguments);
+  };
   syncBuiltinESMExports();
 }

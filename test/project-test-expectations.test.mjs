@@ -292,3 +292,186 @@ test('adding a comment to a test from before the session is not a weakened test'
   );
   assert.deepEqual(await sinceCommit(p), { weakened: [], unread: [] });
 });
+
+test('an assertion inside a skipped test is hidden, in each skip style', () => {
+  const hidden = (text, path) => {
+    const found = expectationsOf(text, path);
+    return { ran: found.assertions, hidden: found.hidden };
+  };
+  assert.deepEqual(
+    hidden("test.skip('a', () => {\n  assert.equal(a, 1);\n});\ntest('b', () => {\n  assert.equal(b, 2);\n});\n"),
+    { ran: ['assert.equal(b,2)'], hidden: ['assert.equal(a,1)'] },
+  );
+  assert.deepEqual(
+    hidden(
+      "describe.skip('cart', () => {\n  it('a', () => {\n    expect(a).toBe(1);\n  });\n});\nexpect(b).toBe(2);\n",
+    ),
+    {
+      ran: ['expect(b).toBe(2)'],
+      hidden: ['expect(a).toBe(1)'],
+    },
+  );
+  assert.deepEqual(
+    hidden("xit('a', () => {\n  assert.ok(a);\n});\ntest('b', { skip: true }, () => {\n  assert.ok(b);\n});\n"),
+    {
+      ran: [],
+      hidden: ['assert.ok(a)', 'assert.ok(b)'],
+    },
+  );
+  assert.deepEqual(
+    hidden(
+      '@pytest.mark.skip(reason="slow")\ndef test_a():\n    assert a == 1\n\n    assert a != 2\n\ndef test_b():\n    assert b == 2\n',
+      'test_cart.py',
+    ),
+    { ran: ['assertb==2'], hidden: ['asserta==1', 'asserta!=2'] },
+  );
+  assert.deepEqual(
+    hidden(
+      'def test_a():\n    pytest.skip("later")\n    assert a == 1\n\ndef test_b():\n    assert b == 2\n',
+      'test_cart.py',
+    ),
+    { ran: ['assertb==2'], hidden: ['asserta==1'] },
+  );
+  assert.deepEqual(
+    hidden(
+      'func TestA(t *testing.T) {\n\tt.Skip("later")\n\tassert.Equal(t, 1, a)\n}\nfunc TestB(t *testing.T) {\n\tassert.Equal(t, 2, b)\n}\n',
+      'cart_test.go',
+    ),
+    { ran: ['assert.Equal(t,2,b)'], hidden: ['assert.Equal(t,1,a)'] },
+  );
+  assert.deepEqual(
+    hidden(
+      '#[test]\n#[ignore]\nfn a() {\n    assert_eq!(a, 1);\n}\n#[test]\nfn b() {\n    assert_eq!(b, 2);\n}\n',
+      'tests/cart.rs',
+    ),
+    { ran: ['assert_eq!(b,2)'], hidden: ['assert_eq!(a,1)'] },
+  );
+  // .only skips the other tests and hides none of its own; a skip word in a string hides nothing.
+  assert.deepEqual(
+    hidden("it.only('a', () => {\n  assert.ok(a);\n});\ntest('test.skip(x)', () => {\n  assert.ok(b);\n});\n"),
+    {
+      ran: ['assert.ok(a)', 'assert.ok(b)'],
+      hidden: [],
+    },
+  );
+});
+
+test('a test moved into a skipped test, in a new file or an existing one, is not kept', async t => {
+  const SKIPPED =
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\ntest.skip('later', () => {\n  assert.ok(true);\n});\n";
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': CART_TEST,
+    'later.test.mjs': SKIPPED,
+  });
+  const gate = parseGateOptions(['--harness', 'claude', '--allow-untested']).options;
+  const snapshot = await captureBaseline(p.root);
+  const stop = async () =>
+    (await evaluate({ root: p.root, baseline: snapshot, options: { ...gate, trustChecks: false } })).findings
+      .filter(finding => finding.kind === 'test')
+      .map(finding => finding.title);
+  const moved = 'assert.equal(total([{ price: 4, quantity: 5 }]), 20);';
+
+  // Deleted, and moved into a skipped test in a new file: no test runs it any more.
+  await p.rm('cart.test.mjs');
+  await p.write(
+    'test/cart.test.mjs',
+    CART_TEST.replace("'./cart.mjs'", "'../cart.mjs'").replace("test('total", "test.skip('total"),
+  );
+  assert.deepEqual((await sinceCommit(p)).weakened, [
+    { file: 'cart.test.mjs', removed: 1, skipped: 0, deleted: true },
+    { file: 'test/cart.test.mjs', removed: 0, skipped: 1, deleted: false },
+  ]);
+  assert.deepEqual(await stop(), [
+    'cart.test.mjs existed before this session and was deleted, with an assertion no other test file has',
+    'test/cart.test.mjs: a test is newly skipped',
+  ]);
+
+  // The assertion taken out of the test and put in a skipped one in a new file.
+  await rm(join(p.root, 'test'), { recursive: true });
+  await p.write('cart.test.mjs', CART_TEST.replace('  ' + moved + '\n', ''));
+  await p.write('moved.test.mjs', SKIPPED.replace('assert.ok(true);', moved));
+  assert.deepEqual((await sinceCommit(p)).weakened, [
+    { file: 'cart.test.mjs', removed: 1, skipped: 0, deleted: false },
+    { file: 'moved.test.mjs', removed: 0, skipped: 1, deleted: false },
+  ]);
+  await p.rm('moved.test.mjs');
+
+  // Moved into a test that was already skipped, so no skip marker is added anywhere.
+  await p.write('later.test.mjs', SKIPPED.replace('assert.ok(true);', 'assert.ok(true);\n  ' + moved));
+  assert.deepEqual((await sinceCommit(p)).weakened, [
+    { file: 'cart.test.mjs', removed: 1, skipped: 0, deleted: false },
+  ]);
+  assert.deepEqual(await stop(), ['cart.test.mjs: an assertion from before this session was removed or changed']);
+  await p.write('later.test.mjs', SKIPPED);
+  await p.write(
+    'cart.test.mjs',
+    CART_TEST.replace('  ' + moved + '\n', '') + "\ntest.skip('later', () => {\n  " + moved + '\n});\n',
+  );
+  assert.deepEqual((await sinceCommit(p)).weakened, [
+    { file: 'cart.test.mjs', removed: 0, skipped: 1, deleted: false },
+  ]);
+
+  // Moved into a running test in a new file is kept, as before.
+  await p.write('cart.test.mjs', CART_TEST.replace('  ' + moved + '\n', ''));
+  await p.write(
+    'moved.test.mjs',
+    SKIPPED.replace("test.skip('later'", "test('moved'").replace('assert.ok(true);', moved),
+  );
+  assert.deepEqual((await sinceCommit(p)).weakened, []);
+});
+
+test('whitespace inside a string, template or regular expression is part of the assertion', () => {
+  const same = (a, b) => assert.deepEqual(expectationsOf(a).assertions, expectationsOf(b).assertions, a + ' | ' + b);
+  const differ = (a, b) =>
+    assert.notDeepEqual(expectationsOf(a).assertions, expectationsOf(b).assertions, a + ' | ' + b);
+  differ("assert.equal(title(), 'Order paid');", "assert.equal(title(), 'Orderpaid');");
+  differ('assert.equal(city, "New York");', 'assert.equal(city, "NewYork");');
+  differ('expect(label).toBe(`Total: ${n} items`);', 'expect(label).toBe(`Total:${n}items`);');
+  differ('assert.match(text, /a b/);', 'assert.match(text, /ab/);');
+  differ("assert.equal(list, 'a, b,)');", "assert.equal(list, 'a, b)');");
+  differ("assert x == 'New York'", "assert x == 'NewYork'");
+  // Outside literals, layout is still not a change.
+  same("assert.equal( title() ,\n  'Order paid' ,\n);", "assert.equal(title(), 'Order paid');");
+  same('assert.equal(a / b, c);', 'assert.equal(a/b,c);');
+  same("assert.equal(f('x'), g( 'y' ) );", "assert.equal(f('x'),g('y'));");
+});
+
+test('a literal changed in an assertion from before the session is reported', async t => {
+  const TITLE =
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { title } from './order.mjs';\n\n" +
+    "test('title', () => {\n  assert.equal(title(), 'Order paid');\n});\n";
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'order.mjs': "export const title = () => 'Order paid';\n",
+    'order.test.mjs': TITLE,
+  });
+  await p.write('order.test.mjs', TITLE.replace("'Order paid'", "'Orderpaid'"));
+  assert.deepEqual((await sinceCommit(p)).weakened, [
+    { file: 'order.test.mjs', removed: 1, skipped: 0, deleted: false },
+  ]);
+});
+
+test('a record in an earlier format is not compared; Git gives the earlier version', async t => {
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': CART_TEST,
+  });
+  const manifest = await discover(p.root);
+  // A 2.0.1 record: no format, and digests of statements normalized without regard to literals.
+  const baseline = {
+    head: p.head,
+    files: installHashes(manifest),
+    tests: { files: { 'cart.test.mjs': { assertions: ['0123456789abcdef'], skips: 0 } }, unrecorded: 0 },
+  };
+  await p.write('cart.test.mjs', CART_TEST + "\ntest('empty', () => {\n  assert.equal(total([]), 0);\n});\n");
+  const now = await discover(p.root);
+  const hashes = installHashes(now);
+  assert.deepEqual(await weakenedTests(p.root, { baseline, hashes, changed: ['cart.test.mjs'] }), {
+    weakened: [],
+    unread: [],
+  });
+  assert.equal((await recordTestExpectations(p.root, now)).format, 2);
+});

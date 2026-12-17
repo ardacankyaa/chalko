@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCheck } from '../src/cli/check.mjs';
@@ -18,9 +18,13 @@ async function project(t) {
     'chalko.config.json': JSON.stringify({ ui: false, checks: [{ id: 'ok', command: [process.execPath, '-e', '0'] }] }),
     'AGENTS.md': 'Keep the cart total right.\n',
     'tsconfig.json': '{ "compilerOptions": { "strict": true } }\n',
+    'REQUIREMENTS.md': 'Totals include tax.\n',
+    'DESIGN.md': 'Prices are right-aligned.\n',
+    'docs/BRIEF.md': 'A cart for a small shop.\n',
     'cart.mjs': 'export const total = items => items.length;\n',
     '.gitignore': '.chalko/\n',
   };
+  await mkdir(join(root, 'docs'));
   for (const [path, text] of Object.entries(files)) await writeFile(join(root, path), text);
   const git = (...args) =>
     execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
@@ -90,4 +94,26 @@ test('MCP run_check reports a deleted validator', async t => {
   const answer = await runCheckTool();
   assert.equal(answer.status, 'Needs review');
   assert.match(JSON.stringify(answer.findings), /tsconfig\.json is a validator and was deleted/);
+});
+
+test('a deleted criteria file is reported by chalko check and MCP run_check, whatever its name', async t => {
+  const p = await project(t);
+  for (const path of ['REQUIREMENTS.md', 'DESIGN.md', 'docs/BRIEF.md']) await rm(join(p.root, path));
+  const { status, result } = await runCheck(p.root, { options: OPTIONS });
+  assert.equal(status, 'Needs review');
+  assert.deepEqual(
+    validators(result).map(([file]) => file),
+    ['DESIGN.md', 'REQUIREMENTS.md', 'docs/BRIEF.md'],
+  );
+  const served = { root: p.root, trustChecks: true, options: OPTIONS, startPin: await configFingerprint(p.root) };
+  const answer = await createHandler({ project: served, version: '0' })({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'run_check', arguments: {} },
+  });
+  assert.match(
+    JSON.stringify(answer.result.structuredContent.findings),
+    /REQUIREMENTS\.md is a validator and was deleted/,
+  );
 });
