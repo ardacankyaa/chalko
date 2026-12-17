@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline';
 import { isAcceptable } from '../evaluate/evaluate.mjs';
 import { runCheck } from '../cli/check.mjs';
 import { status } from '../cli/status.mjs';
+import { readConfigPin } from '../state/config-pin.mjs';
 import { FINDINGS_RECORD, openProjectState } from '../state/store.mjs';
 
 export const PROTOCOL_VERSIONS = Object.freeze(['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']);
@@ -20,7 +21,7 @@ export const TOOLS = Object.freeze([
     description:
       'The installed Chalko hooks, whether chalko.config.json still matches the version install-hooks recorded, and the result of the last gate run.',
     inputSchema: NO_ARGUMENTS,
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: 'findings',
@@ -28,7 +29,7 @@ export const TOOLS = Object.freeze([
     description:
       'The problems the last gate run left open, each with its key, kind and whether a person may accept it. Accepting is done by a person with chalko accept, not through this server.',
     inputSchema: NO_ARGUMENTS,
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: 'run_check',
@@ -59,7 +60,8 @@ const listed = finding => ({
 
 /**
  * The request handler. project is null for discovery only.
- * @param {{ project: { root: string, trustChecks: boolean, options: object } | null, version: string, env?: object, deps?: object }} input
+ * @param {{ project: { root: string, trustChecks: boolean, options: object, startPin: string } | null, version: string,
+ *   env?: object, deps?: object }} input startPin is the config hash when the server started
  * @returns {(message: object) => Promise<object | null>} the response, or null for a notification
  */
 export function createHandler({ project, version, env, deps = {} }) {
@@ -72,22 +74,22 @@ export function createHandler({ project, version, env, deps = {} }) {
         : { at: null, status: null, findings: [] };
     },
     run_check: async ({ base }) => {
-      const {
-        status: verdict,
-        result,
-        report,
-      } = await runCheck(
+      // The pin install-hooks recorded, else the config as it was when the server started: either way an agent that edits
+      // chalko.config.json during the session gets Blocked, not its own command run as a check.
+      const configPin = (await readConfigPin(await openProjectState(project.root, { env }))) ?? project.startPin;
+      const checked = await runCheck(
         project.root,
-        { base, trustChecks: project.trustChecks, options: project.options },
+        { base, trustChecks: project.trustChecks, configPin, options: project.options },
         { env, deps },
       );
+      const { result } = checked;
       return {
-        status: verdict,
+        status: checked.status,
         checks: result.checks.map(check => ({ id: check.id, status: check.status })),
         findings: result.findings.map(listed),
         coverage: result.coverage,
         acceptedCount: result.acceptedCount,
-        report,
+        report: checked.report,
       };
     },
   };

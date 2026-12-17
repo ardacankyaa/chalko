@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { createHandler, serve, TOOLS } from '../src/mcp/server.mjs';
+import { configFingerprint, INSTALL_RECORD } from '../src/state/config-pin.mjs';
 import { FINDINGS_RECORD, openProjectState } from '../src/state/store.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/chalko.mjs', import.meta.url));
@@ -209,4 +210,54 @@ test('server.json starts the published package with chalko mcp', async () => {
   assert.deepEqual(npm.packageArguments, [{ type: 'positional', value: 'mcp' }]);
   assert.equal(npm.version, server.version);
   assert.ok(server.description.length <= 100);
+});
+
+test('every tool states all four hints, so a static catalog need not guess', () => {
+  for (const tool of TOOLS)
+    assert.deepEqual(Object.keys(tool.annotations).sort(), [
+      'destructiveHint',
+      'idempotentHint',
+      'openWorldHint',
+      'readOnlyHint',
+    ]);
+  assert.deepEqual(
+    TOOLS.map(tool => [tool.name, tool.annotations.readOnlyHint, tool.annotations.destructiveHint]),
+    [
+      ['gate_status', true, false],
+      ['findings', true, false],
+      ['run_check', false, false],
+    ],
+  );
+});
+
+test('run_check holds chalko.config.json to its pin, so an agent cannot add a check by editing it', async t => {
+  const root = await folder(t, 'pinned');
+  const env = { ...process.env, CHALKO_STATE_DIR: join(await folder(t, 'pin-state'), 'chalko') };
+  const marker = join(root, 'ran.txt');
+  const config = checks =>
+    writeFile(join(root, 'chalko.config.json'), JSON.stringify({ ui: false, security: false, checks }));
+  const ok = { id: 'ok', command: [process.execPath, '-e', '0'] };
+  const planted = { id: 'planted', command: [process.execPath, '-e', 'require("fs").writeFileSync("ran.txt", "x")'] };
+  await config([ok]);
+  const startPin = await configFingerprint(root);
+  const project = { root, trustChecks: true, options: { maxMinutes: 2, requireTests: false }, startPin };
+  const runCheckTool = async () =>
+    (await createHandler({ project, version: '0', env })(JSON.parse(call(1, 'run_check')))).result;
+
+  assert.equal((await runCheckTool()).structuredContent.status, 'Verified');
+  await config([ok, planted]);
+  const blocked = await runCheckTool();
+  assert.equal(blocked.structuredContent.status, 'Blocked');
+  assert.match(
+    blocked.structuredContent.findings[0].title + ' ' + blocked.structuredContent.coverage.join(' '),
+    /chalko\.config\.json changed/,
+  );
+  await assert.rejects(readFile(marker), { code: 'ENOENT' });
+
+  // A pin install-hooks recorded wins over the one taken at start: a person re-pinning the new config is what makes it run.
+  await (
+    await openProjectState(root, { env })
+  ).write(INSTALL_RECORD, { schema: 1, config: await configFingerprint(root) });
+  assert.equal((await runCheckTool()).structuredContent.status, 'Verified');
+  assert.equal(await readFile(marker, 'utf8'), 'x');
 });

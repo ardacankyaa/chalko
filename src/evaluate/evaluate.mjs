@@ -259,7 +259,7 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
     return configBlocked('Chalko has no install record for this project. Run chalko install-hooks.', current);
   if (configPin !== undefined && configPin !== current)
     return configBlocked(
-      'chalko.config.json changed after chalko install-hooks. Review the change, then run chalko install-hooks again.',
+      'chalko.config.json changed after it was pinned by chalko install-hooks or when chalko mcp started. Review the change, then run chalko install-hooks again or restart chalko mcp.',
       current,
     );
   const manifest = await (deps.discoverProject ?? discover)(root);

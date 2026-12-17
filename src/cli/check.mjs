@@ -65,13 +65,14 @@ function text(status, result, reportPath) {
 /**
  * One evaluation, with the report written to .chalko/check-report.md.
  * @param {string} root the project folder, resolved
- * @param {{ base?: string, ignoreAccepted?: boolean, trustChecks?: boolean, options: object }} request options are the gate
- *   options; trustChecks is false only where the caller is not the person, so project checks do not run on their say
+ * @param {{ base?: string, ignoreAccepted?: boolean, trustChecks?: boolean, configPin?: string | null, options: object }} request
+ *   options are the gate options. Where the caller is not the person, trustChecks can be false, so project checks do not run on
+ *   their say, and configPin holds chalko.config.json to a hash, so the caller cannot add a check by editing it.
  * @returns {Promise<{ status: string, result: object, report: string }>}
  */
 export async function runCheck(
   root,
-  { base, ignoreAccepted = false, trustChecks = true, options },
+  { base, ignoreAccepted = false, trustChecks = true, configPin, options },
   { env, deps = {} } = {},
 ) {
   const head = await baseCommit(root, base);
@@ -81,7 +82,13 @@ export async function runCheck(
         ((await (await openProjectState(root, { env })).read(ACCEPTED_RECORD))?.findings ?? []).map(item => item.key),
       );
   const result = await (deps.evaluate ?? evaluate)(
-    { root, baseline: { head, files: null, validators: [] }, options: { ...options, trustChecks }, accepted },
+    {
+      root,
+      baseline: { head, files: null, validators: [] },
+      options: { ...options, trustChecks },
+      accepted,
+      configPin,
+    },
     deps.evaluateDeps,
   );
   const status = finalStatus(result);

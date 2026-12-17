@@ -3,6 +3,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createHandler, serve } from '../mcp/server.mjs';
+import { configFingerprint } from '../state/config-pin.mjs';
 import { gateOptionsFrom, GATE_OPTIONS } from '../gate/options.mjs';
 import { pick } from './args.mjs';
 
@@ -28,7 +29,12 @@ export async function run(argv, { cwd = process.cwd(), env, version, io = {} } =
   if (positionals.length) {
     const root = await realpath(resolve(cwd, positionals[0])).catch(() => null);
     if (!root || !(await stat(root)).isDirectory()) throw Error('not a folder: ' + positionals[0]);
-    project = { root, trustChecks: values['trust-checks'] === true, options: gateOptionsFrom(values) };
+    project = {
+      root,
+      trustChecks: values['trust-checks'] === true,
+      options: gateOptionsFrom(values),
+      startPin: await configFingerprint(root),
+    };
   } else if (Object.keys(values).length)
     throw Error('--trust-checks, --allow-untested and --max-minutes need a project folder');
   await serve(createHandler({ project, version, env }), io);
