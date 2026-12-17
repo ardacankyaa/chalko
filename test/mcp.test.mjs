@@ -208,7 +208,7 @@ test('server.json starts the published package with chalko mcp', async () => {
   assert.equal(server.name, pkg.mcpName);
   assert.deepEqual([npm.registryType, npm.identifier, npm.transport.type], ['npm', pkg.name, 'stdio']);
   assert.deepEqual(npm.packageArguments, [{ type: 'positional', value: 'mcp' }]);
-  assert.equal(npm.version, server.version);
+  assert.deepEqual([npm.version, server.version], [pkg.version, pkg.version], 'server.json names the package version');
   assert.ok(server.description.length <= 100);
 });
 
