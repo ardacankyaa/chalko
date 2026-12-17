@@ -7,6 +7,8 @@ import { regressionCoverage } from '../project/regression.mjs';
 import { changedSince, sessionHead } from '../platform/git.mjs';
 import { runCommand } from '../platform/process.mjs';
 import { configFingerprint } from '../state/config-pin.mjs';
+import { scanSecurity } from '../checks/security/scan.mjs';
+import { findingKey } from './finding-key.mjs';
 
 const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
 const LOG_TAIL_LINES = 20;
@@ -22,8 +24,7 @@ const sha256 = text => createHash('sha256').update(text).digest('hex');
 export const ACCEPTABLE_KINDS = Object.freeze(['review', 'visual', 'security']);
 export const isAcceptable = finding => ACCEPTABLE_KINDS.includes(finding.kind);
 
-/** A finding's key stays the same across rounds and runs for the same problem, so accepted findings and no-progress checks match. */
-export const findingKey = (kind, subject) => kind + ':' + sha256(String(subject)).slice(0, 16);
+export { findingKey };
 
 function logTail(output) {
   const lines = String(output ?? '')
@@ -48,7 +49,24 @@ export async function captureBaseline(root, { discoverProject = discover } = {})
     files: installHashes(manifest),
     behavior: manifest.behaviorHashes ?? {},
     validators: inventory.paths,
+    security: await securityKeys(manifest),
   };
+}
+
+const securityKeys = async manifest =>
+  manifest.security === false ? [] : (await scanSecurity(manifest)).findings.map(finding => finding.key);
+
+/**
+ * Security findings, split into the ones this session brought in and the ones that were already there. A finding is old when the
+ * baseline recorded its key, or, for a baseline without keys, when it is in a file the session did not change. With no way to
+ * tell, it counts as new.
+ */
+async function securityFindings(manifest, baseline, changedSet) {
+  if (manifest.security === false) return { found: [], earlier: [], skipped: [] };
+  const { findings, skipped } = await scanSecurity(manifest);
+  const recorded = Array.isArray(baseline?.security) ? new Set(baseline.security) : null;
+  const old = finding => (recorded ? recorded.has(finding.key) : changedSet ? !changedSet.has(finding.file) : false);
+  return { found: findings.filter(finding => !old(finding)), earlier: findings.filter(old), skipped, all: findings };
 }
 
 /** Files that differ from the baseline: by content hash when the baseline has hashes, otherwise by Git against its commit. */
@@ -185,6 +203,29 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
       title: path + ' is a validator and changed during this session',
     });
 
+  const security = await securityFindings(manifest, baseline, changedSet);
+  findings.push(...security.found);
+  // Reported rather than sent back: the agent is steered by what it changed, and a person decides about the rest.
+  const earlier = security.earlier.filter(finding => !accepted.has(finding.key));
+  if (earlier.length)
+    coverage.push(
+      earlier.length +
+        ' security finding(s) were already there and are not sent back: ' +
+        earlier
+          .slice(0, 5)
+          .map(finding => finding.title)
+          .join('; ') +
+        (earlier.length > 5 ? '; and ' + (earlier.length - 5) + ' more' : '') +
+        '.',
+    );
+  if (security.skipped.length)
+    coverage.push(
+      'The security check did not read ' +
+        security.skipped.slice(0, 3).join(', ') +
+        (security.skipped.length > 3 ? ', …' : '') +
+        '.',
+    );
+
   let checks = [];
   // Source and visual review are not part of this build yet. A requested review that did not run must not read as Verified.
   if (options.reviewer || options.visualReviewer)
@@ -227,6 +268,7 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
       files: hashes,
       behavior: manifest.behaviorHashes ?? {},
       validators: inventory.paths,
+      security: (security.all ?? []).map(finding => finding.key),
     },
   };
 }

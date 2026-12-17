@@ -2,6 +2,7 @@
 // chalko.config.json merged in, Chalko's own rendered UI check, and the criteria files that act as validators.
 import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
+import { parseSecurityConfig } from '../checks/security/scan.mjs';
 import { builtInUiCheck } from '../checks/ui/run.mjs';
 import { readConfig } from './config.mjs';
 import { reviewCriteriaFiles } from './criteria.mjs';
@@ -122,6 +123,7 @@ export async function discover(root) {
   manifest.deduplicatedChecks = deduplicated.deduplicatedChecks;
   manifest.criteriaFiles = reviewCriteriaFiles(manifest, configuredCriteriaFiles(config.criteriaFiles));
   // The rendered UI check is added after deduplication: it is Chalko's own and never stands in for a project check.
+  manifest.security = parseSecurityConfig(config.security);
   const ui = await builtInUiCheck(manifest, config.ui);
   if (ui) manifest.checks.push(ui);
   return manifest;
