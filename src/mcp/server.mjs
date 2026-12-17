@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline';
 import { isAcceptable } from '../evaluate/evaluate.mjs';
 import { runCheck } from '../cli/check.mjs';
 import { status } from '../cli/status.mjs';
+import { commitOf, isAncestor } from '../platform/git.mjs';
 import { readConfigPin } from '../state/config-pin.mjs';
 import { FINDINGS_RECORD, openProjectState } from '../state/store.mjs';
 
@@ -39,13 +40,37 @@ export const TOOLS = Object.freeze([
     inputSchema: {
       type: 'object',
       properties: {
-        base: { type: 'string', description: 'Count changes since this Git ref (default: HEAD)', maxLength: 200 },
+        base: {
+          type: 'string',
+          description:
+            'Count changes since this Git ref: the commit the server started at (the default) or an earlier one',
+          maxLength: 200,
+        },
       },
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 ]);
+
+/**
+ * The commit run_check counts changes from. An agent can commit its work, so HEAD at the time of the call would leave its commits
+ * out: the default is the commit the server started at, and a base given must be that commit or an earlier one. A server started
+ * before the project's first commit has none, and counts from HEAD.
+ */
+async function sinceStart(project, base) {
+  const start = project.startHead ?? null;
+  if (base === undefined) return start ?? undefined;
+  const commit = await commitOf(project.root, base);
+  if (!commit) throw Error('base ' + base + ' is not a commit in this repository');
+  if (start && !(await isAncestor(project.root, commit, start)))
+    throw Error(
+      'base must be the commit the server started at (' +
+        start.slice(0, 12) +
+        ') or an earlier one: a later base would leave out the commits made since.',
+    );
+  return commit;
+}
 
 const listed = finding => ({
   key: finding.key,
@@ -60,8 +85,9 @@ const listed = finding => ({
 
 /**
  * The request handler. project is null for discovery only.
- * @param {{ project: { root: string, trustChecks: boolean, options: Record<string, any>, startPin: string } | null, version: string,
- *   env?: Record<string, any>, deps?: Record<string, any> }} input startPin is the config hash when the server started
+ * @param {{ project: { root: string, trustChecks: boolean, options: Record<string, any>, startPin: string, startHead?: string | null }
+ *   | null, version: string, env?: Record<string, any>, deps?: Record<string, any> }} input startPin is the config hash when the
+ *   server started, and startHead the commit then
  * @returns {(message: Record<string, any>) => Promise<Record<string, any> | null>} the response, or null for a notification
  */
 export function createHandler({ project, version, env, deps = {} }) {
@@ -79,13 +105,22 @@ export function createHandler({ project, version, env, deps = {} }) {
       const configPin = (await readConfigPin(await openProjectState(project.root, { env }))) ?? project.startPin;
       const checked = await runCheck(
         project.root,
-        { base, trustChecks: project.trustChecks, configPin, options: project.options },
+        {
+          base: await sinceStart(project, base),
+          trustChecks: project.trustChecks,
+          configPin,
+          options: project.options,
+        },
         { env, deps },
       );
       const { result } = checked;
       return {
         status: checked.status,
-        checks: result.checks.map(check => ({ id: check.id, status: check.status })),
+        checks: result.checks.map(check => ({
+          id: check.id,
+          status: check.status,
+          ...(check.tests ? { tests: check.tests } : {}),
+        })),
         findings: result.findings.map(listed),
         coverage: result.coverage,
         acceptedCount: result.acceptedCount,

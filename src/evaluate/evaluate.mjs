@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { discover } from '../project/discovery.mjs';
 import { editedValidators, installHashes, validatorInventory, validatorPaths } from '../project/validators.mjs';
 import { regressionCoverage } from '../project/regression.mjs';
-import { changedSince, deletedSince, sessionHead } from '../platform/git.mjs';
+import { changedSince, deletedSince, git, sessionHead } from '../platform/git.mjs';
 import { runCommand } from '../platform/process.mjs';
 import { configFingerprint } from '../state/config-pin.mjs';
 import { scanSecurity } from '../checks/security/scan.mjs';
@@ -13,6 +13,8 @@ import { blockingFindings } from '../gate/decide.mjs';
 import { reviewSource } from '../review/source.mjs';
 import { renderedViews, reviewVisual } from '../review/visual.mjs';
 import { recordTestExpectations, weakenedTests } from '../project/test-expectations.mjs';
+import { formerValidators, testFiles, TEST_FILE } from '../project/test-files.mjs';
+import { SUMMARY_LINE, summaryText, testSummary } from '../project/test-summary.mjs';
 
 const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
 const LOG_TAIL_LINES = 20;
@@ -20,7 +22,7 @@ const LOG_TAIL_CHARS = 1500;
 
 const sha256 = text => createHash('sha256').update(text).digest('hex');
 
-/** Findings a person may accept. A failing or blocked check, an edited validator and a weakened test are never accepted: the gate could not
+/** Findings a person may accept. A failing or blocked check, a check that passed no test, an edited validator and a weakened test are never accepted: the gate could not
  * verify the work, and accepting them would turn that into Verified. Behavior without a test is exempted in chalko.config.json
  * (regressionTests.exempt), where the exemption is pinned and reviewed like the rest of the config. */
 // A rendered UI problem is a failing check like any other: what the project tolerates is set in ui.thresholds, which the install
@@ -42,20 +44,24 @@ function logTail(output) {
  * Captures what the project looks like before the agent's turn, so the gate can tell this turn's changes from older ones.
  * behavior holds the behavior hashes (project/behavior.mjs), so a later comment-only edit is not taken for a code change.
  * @returns {Promise<{ capturedAt: string, head: string | null, files: Record<string, string>, behavior: Record<string, string>,
- *   validators: string[], security: string[], tests: Record<string, any> }>} security holds the keys of the security findings already
- *   there; tests what each test file asserts (project/test-expectations.mjs)
+ *   validators: string[], scripts: string[], security: string[], tests: Record<string, any> }>} scripts holds the validators named
+ *   like tests that are not tests (project/test-files.mjs); security the keys of the security findings already there; tests what
+ *   each test file asserts (project/test-expectations.mjs)
  */
 export async function captureBaseline(root, { discoverProject = discover } = {}) {
   const manifest = await discoverProject(root);
   const inventory = await validatorInventory(manifest);
+  const named = inventory.paths.filter(path => TEST_FILE.test(path));
+  const tests = await testFiles(root, named, { runByCheck: inventory.runByCheck });
   return {
     capturedAt: new Date().toISOString(),
     head: manifest.gitHead ?? (await sessionHead(root).catch(() => null)),
     files: installHashes(manifest),
     behavior: manifest.behaviorHashes ?? {},
     validators: inventory.paths,
+    scripts: named.filter(path => !tests.has(path)),
     security: await securityKeys(manifest),
-    tests: await recordTestExpectations(root, manifest),
+    tests: await recordTestExpectations(root, manifest, { runByCheck: inventory.runByCheck }),
   };
 }
 
@@ -70,7 +76,7 @@ const securityKeys = async manifest =>
  */
 async function securityFindings(manifest, baseline, changedSet) {
   if (manifest.security === false) return { found: [], earlier: [], skipped: [] };
-  const { findings, skipped } = await scanSecurity(manifest);
+  const { findings, skipped } = await scanSecurity(manifest, { changed: changedSet });
   const recorded = Array.isArray(baseline?.security) ? new Set(baseline.security) : null;
   const old = finding => (recorded ? recorded.has(finding.key) : changedSet ? !changedSet.has(finding.file) : false);
   return { found: findings.filter(finding => !old(finding)), earlier: findings.filter(old), skipped, all: findings };
@@ -136,11 +142,38 @@ async function runChecks(manifest, { deadline, execute }) {
       command: check.command,
       cwd: check.cwd ?? manifest.root,
       timeoutMs: Math.min(remaining, CHECK_TIMEOUT_MS),
+      // A long log is not a failure: the check runs to its end, and its summary and last lines are kept.
+      keepOutputEnds: true,
+      keepLines: SUMMARY_LINE,
     });
-    ran.push({ id: check.id, command: check.command, status: result.status, exitCode: result.exitCode ?? null });
+    // Chalko's own checks print no test summary; a project check's counts are read where its runner's summary can be.
+    const tests = check.builtIn ? null : testSummary(result.output);
+    // A runner's own report that tests failed outweighs the exit code: a wrapper script that prints the report and exits 0, or
+    // a pipe into another command, does not make the failures pass.
+    const failedTests = result.status === 'passed' && tests !== null && tests.failed > 0;
+    const status = failedTests ? 'failed' : result.status;
+    ran.push({
+      id: check.id,
+      command: check.command,
+      status,
+      exitCode: result.exitCode ?? null,
+      ...(tests ? { tests } : {}),
+    });
+    // A check that passed with no test passing verified nothing: every test was skipped or todo, or none was found. Without a
+    // summary Chalko can read, the exit code decides, as for any check.
+    if (status === 'passed' && tests?.passed === 0)
+      findings.push({
+        key: findingKey('no-tests', check.id),
+        kind: 'no-tests',
+        check: check.id,
+        severity: 'high',
+        title: subject + ' passed without passing a test',
+        command: check.command.join(' '),
+        detail: summaryText(tests),
+      });
     // Chalko's own checks exit 2 when they could not run at all, without Chrome or with nothing to render. That is for the person
     // to fix, so it is Blocked rather than sent back to the agent.
-    if (result.status !== 'passed' && check.builtIn && result.exitCode === 2)
+    if (status !== 'passed' && check.builtIn && result.exitCode === 2)
       findings.push({
         key: findingKey('check', check.id),
         kind: 'blocked',
@@ -153,7 +186,7 @@ async function runChecks(manifest, { deadline, execute }) {
             .split('\n')
             .at(-1) || 'exit code 2',
       });
-    else if (result.status !== 'passed')
+    else if (status !== 'passed')
       findings.push({
         key: findingKey('check', check.id),
         kind: 'check',
@@ -161,7 +194,9 @@ async function runChecks(manifest, { deadline, execute }) {
         severity: 'high',
         title: subject + ' failed',
         command: check.command.join(' '),
-        detail: result.reason ?? (result.exitCode === null ? 'did not finish' : 'exit code ' + result.exitCode),
+        detail: failedTests
+          ? 'exit code ' + result.exitCode + ', but its test report says ' + summaryText(tests)
+          : (result.reason ?? (result.exitCode === null ? 'did not finish' : 'exit code ' + result.exitCode)),
         log: logTail(result.output),
       });
   }
@@ -294,12 +329,26 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
   // The inventory lists only files on disk, and Git lists a deleted file apart from the changed ones. A snapshot holds the
   // validators it saw, so it names a deleted one itself; with Git as the only record, the deleted validators are added here.
   const deletedValidators = validatorPaths(changed.deleted ?? [], manifest, [], inventory.checkTargets);
+  const candidates = [...inventory.paths, ...deletedValidators, ...(snapshot?.validators ?? [])];
+  // A check script named like a Node test, such as test-all.mjs, is a validator; one that holds tests is a test.
+  const tests = await testFiles(root, candidates, { runByCheck: inventory.runByCheck });
+  const former = await formerValidators(
+    root,
+    [...tests],
+    {
+      snapshot: snapshot ? (baseline.scripts ?? null) : null,
+      head: baseline?.head ?? null,
+      runByCheck: inventory.runByCheck,
+    },
+    git,
+  );
   for (const path of editedValidators(
     [...inventory.paths, ...deletedValidators],
     hashes,
     snapshot,
     changedSet && new Set([...changedSet, ...deletedValidators]),
     inventory.protectedInputs,
+    path => tests.has(path) && !former.has(path),
   ))
     findings.push({
       key: findingKey('validator', path),
@@ -312,8 +361,14 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
         (Object.hasOwn(hashes, path) ? 'changed' : 'was deleted') +
         ' during this session',
     });
-  const tests = await weakenedTests(root, { baseline, hashes, changed: changed.paths });
-  for (const item of tests.weakened)
+  const weakened = await weakenedTests(root, {
+    baseline,
+    hashes,
+    changed: changed.paths,
+    runByCheck: inventory.runByCheck,
+    entries: inventory.entries,
+  });
+  for (const item of weakened.weakened)
     findings.push({
       key: findingKey('test', item.file),
       kind: 'test',
@@ -321,11 +376,11 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
       file: item.file,
       title: weakenedTitle(item),
     });
-  if (tests.unread.length)
+  if (weakened.unread.length)
     coverage.push(
       'Chalko could not read the earlier version of ' +
-        tests.unread.slice(0, 3).join(', ') +
-        (tests.unread.length > 3 ? ', …' : '') +
+        weakened.unread.slice(0, 3).join(', ') +
+        (weakened.unread.length > 3 ? ', …' : '') +
         ', so it did not compare what those tests check.',
     );
 
@@ -399,7 +454,7 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
       behavior: manifest.behaviorHashes ?? {},
       validators: inventory.paths,
       security: (security.all ?? []).map(finding => finding.key),
-      tests: await recordTestExpectations(root, manifest),
+      tests: await recordTestExpectations(root, manifest, { runByCheck: inventory.runByCheck }),
       views: reviewed.views,
     },
   };

@@ -156,11 +156,97 @@ export async function killTree(pid, { since = Date.now(), exitedAt = null, platf
   await run('taskkill.exe', [...args, '/T', '/F'], { windowsHide: true, timeout: 15000 }).catch(() => {});
 }
 
+// Past the limit, a check's output keeps its first and last halves and, from the part in between, the lines it was asked to
+// keep, such as a test runner's summary, up to this much. A partial line longer than this is not kept.
+const KEPT_LINE_BYTES = 64 * 1024;
+
+/**
+ * Output collected within a byte limit by keeping its ends. A test run that prints more than the limit is not a failure, and what
+ * decides how it went is at its end: the runner's summary and the last lines of its log.
+ * @param {number} limit
+ * @param {RegExp | null} keep lines of the left-out middle to keep, in order
+ */
+export function boundedOutput(limit, keep = null) {
+  const half = Math.max(1, Math.floor(limit / 2));
+  const head = [];
+  let headSize = 0;
+  let tail = [];
+  let tailSize = 0;
+  let omitted = 0;
+  let pending = '';
+  let started = false;
+  const kept = [];
+  let keptSize = 0;
+  // The middle is read line by line as it leaves the tail. Its first piece continues the last line of the head, so it is not a line.
+  const drop = bytes => {
+    omitted += bytes.length;
+    if (!keep) return;
+    pending += bytes.toString('utf8');
+    const lines = pending.split('\n');
+    pending = lines.pop() ?? '';
+    if (pending.length > KEPT_LINE_BYTES) pending = '';
+    for (const line of lines) {
+      if (!started) {
+        started = true;
+        continue;
+      }
+      if (keep.test(line) && keptSize + line.length < KEPT_LINE_BYTES) {
+        kept.push(line);
+        keptSize += line.length + 1;
+      }
+    }
+  };
+  return {
+    push(data) {
+      if (headSize < half) {
+        const room = half - headSize;
+        head.push(data.subarray(0, room));
+        headSize += Math.min(room, data.length);
+        if (data.length <= room) return;
+        data = data.subarray(room);
+      }
+      tail.push(data);
+      tailSize += data.length;
+      while (tailSize > half) {
+        const extra = tailSize - half;
+        if (tail[0].length <= extra) {
+          drop(tail[0]);
+          tailSize -= tail[0].length;
+          tail = tail.slice(1);
+        } else {
+          drop(tail[0].subarray(0, extra));
+          tail[0] = tail[0].subarray(extra);
+          tailSize -= extra;
+        }
+      }
+    },
+    get omitted() {
+      return omitted;
+    },
+    text() {
+      const start = Buffer.concat(head).toString('utf8');
+      const end = Buffer.concat(tail).toString('utf8');
+      if (!omitted) return start + end;
+      return (
+        start +
+        '\n[Chalko left out ' +
+        omitted +
+        ' bytes of output here]\n' +
+        kept.map(line => line + '\n').join('') +
+        end
+      );
+    },
+  };
+}
+
 /**
  * Runs one command and resolves with its result; it never rejects.
- * @param {{ command: string[], cwd: string, timeoutMs?: number, maxOutputBytes?: number, input?: string,
- *   maxInputBytes?: number, separateErrors?: boolean, env?: Record<string, string>, signal?: AbortSignal }} request
- *   separateErrors keeps standard error out of output, for a program whose output is parsed line by line.
+ * @param {{ command: string[], cwd: string, timeoutMs?: number, maxOutputBytes?: number, keepOutputEnds?: boolean,
+ *   keepLines?: RegExp, input?: string, maxInputBytes?: number, separateErrors?: boolean, env?: Record<string, string>,
+ *   signal?: AbortSignal }} request
+ *   separateErrors keeps standard error out of output, for a program whose output is parsed line by line. Output past
+ *   maxOutputBytes stops the command, unless keepOutputEnds is set: the command then runs to its end and its output keeps the
+ *   ends and the keepLines of the middle (boundedOutput).
  * @returns {Promise<{ command: string[], startedAt: string, finishedAt: string, exitCode: number | null,
  *   status: 'passed' | 'failed' | 'blocked', output: string, errors?: string, reason: string | null }>}
  */
@@ -169,6 +255,8 @@ export async function runCommand({
   cwd,
   timeoutMs = 120000,
   maxOutputBytes = 1024 * 1024,
+  keepOutputEnds = false,
+  keepLines = null,
   input,
   maxInputBytes = 65536,
   separateErrors = false,
@@ -213,8 +301,9 @@ export async function runCommand({
       resolvePromise(result('blocked', { reason: 'Could not start: ' + error.message }));
       return;
     }
-    const chunks = [];
-    const errorChunks = [];
+    const chunks = keepOutputEnds ? boundedOutput(maxOutputBytes, keepLines) : [];
+    const errorChunks = keepOutputEnds ? boundedOutput(maxOutputBytes, keepLines) : [];
+    const textOf = into => (Array.isArray(into) ? Buffer.concat(into).toString('utf8') : into.text());
     let size = 0;
     let reason = null;
     let exitCode = null;
@@ -237,8 +326,8 @@ export async function runCommand({
         resolvePromise(
           result(error ? 'blocked' : exitCode === 0 && !reason ? 'passed' : 'failed', {
             exitCode,
-            output: Buffer.concat(chunks).toString('utf8'),
-            ...(separateErrors ? { errors: Buffer.concat(errorChunks).toString('utf8') } : {}),
+            output: textOf(chunks),
+            ...(separateErrors ? { errors: textOf(errorChunks) } : {}),
             reason: error ? 'Could not start: ' + error.message : reason,
           }),
         ),
@@ -263,7 +352,7 @@ export async function runCommand({
     const collect = into => data => {
       if (stopping) return;
       size += data.length;
-      if (size > maxOutputBytes) return stop('Output exceeded ' + maxOutputBytes + ' bytes');
+      if (size > maxOutputBytes && !keepOutputEnds) return stop('Output exceeded ' + maxOutputBytes + ' bytes');
       into.push(data);
     };
     child.stdout.on('data', collect(chunks));

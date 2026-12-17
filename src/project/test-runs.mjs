@@ -298,8 +298,19 @@ function configSelection(runner, config) {
     return null;
   return { include, exclude };
 }
-/** Known test-runner selections for required checks, with opaque commands reported separately. */
+// What a script that may start tests names: a test runner, a package manager's test script, or a test file. A script whose text,
+// and the text of the local scripts it imports or names, holds none of these, such as a build script, runs no tests.
+const NAMES_TESTS =
+  /\bnode:test\b|--test\b|\b(?:vitest|jest|mocha|ava|uvu|tap|playwright|cypress|pytest|unittest|jasmine|karma)\b|\b(?:npm|pnpm|yarn|bun)\b[^\n]{0,40}\btest\b|\b(?:go|cargo|deno|bun)\s+test\b|\.(?:test|spec)\.[cm]?[jt]sx?\b|['"`](?:\.\/)?(?:test|tests|__tests__|spec)\b/i;
+const LOCAL_IMPORT = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g;
+const SCRIPT_PATH = /['"`]((?:\.{1,2}\/)?[\w@.-]+(?:\/[\w@.-]+)*\.(?:[cm]?[jt]s|sh))['"`]/g;
+const MAX_SCRIPTS = 40;
+
+/** Known test-runner selections for required checks, with opaque commands reported separately. unknownTests says whether an
+ * opaque command may run tests: a test wrapper, make or a package manager may, while node --check and a script that names no
+ * test runner or test file do not. */
 export async function testRuns(root, { entries, tests }) {
+  let unknownTests = false;
   const required = entries.filter(e => e.required !== false),
     specs = [],
     opaque = [],
@@ -327,13 +338,36 @@ export async function testRuns(root, { entries, tests }) {
     }
     return null;
   };
+  // Whether a script may start tests, from its text and the local scripts it imports or names. One Chalko cannot read may.
+  const namesTests = async (file, cwd) => {
+    const seen = new Set([file]),
+      queue = [file];
+    while (queue.length) {
+      if (seen.size > MAX_SCRIPTS) return true;
+      const path = queue.shift(),
+        text = await read(path);
+      if (text === null || NAMES_TESTS.test(text)) return true;
+      const near = [];
+      for (const [, spec] of text.matchAll(LOCAL_IMPORT)) near.push(within(parentDir(path), spec));
+      for (const [, named] of text.matchAll(SCRIPT_PATH)) near.push(within(parentDir(path), named), within(cwd, named));
+      for (const next of near)
+        if (next !== null && !seen.has(next) && (await exists(next, false))) {
+          seen.add(next);
+          queue.push(next);
+        }
+    }
+    return false;
+  };
   for (const entry of required) {
     const id = entry.id ?? 'check',
       add = (match, where) => {
         specs.push(match);
         if (where) locations.push(where + ' (required check `' + id + '`)');
       },
-      unknown = why => opaque.push('`' + id + '`: ' + why);
+      unknown = (why, tests = true) => {
+        opaque.push('`' + id + '`: ' + why);
+        if (tests) unknownTests = true;
+      };
     // One shell command: a known test runner, a script file, an npm delegation (already resolved into entry.scripts) or unknown.
     const segment = async (text, cwd) => {
       let words;
@@ -402,6 +436,8 @@ export async function testRuns(root, { entries, tests }) {
             continue;
           }
           if (/^(?:-e|--eval|-p|--print)$/.test(a)) return unknown('node evaluates inline code');
+          // node --check reads a script's syntax and runs none of it.
+          if (/^(?:-c|--check)$/.test(a) && !args.includes('--test')) return;
           if (a.startsWith('-')) {
             if (NODE_VALUES.has(a)) i++;
             continue;
@@ -436,7 +472,7 @@ export async function testRuns(root, { entries, tests }) {
         const file = within(cwd, positional[0]);
         if (file === null || !(await exists(file, false))) return unknown('cannot find ' + positional[0]);
         if (tests.includes(file)) return add(t => t === file, null);
-        return unknown(file + ' selects its own tests');
+        return unknown(file + ' selects its own tests', await namesTests(file, cwd));
       }
       if (name === 'vitest' || name === 'jest') {
         if (
@@ -813,6 +849,7 @@ export async function testRuns(root, { entries, tests }) {
   return {
     run,
     opaque: [...new Set(opaque)].slice(0, 6),
+    unknownTests,
     locations: [...new Set(locations)].slice(0, 6),
     checks: required.map(e => e.id),
   };

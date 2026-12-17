@@ -3,9 +3,12 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { resolveProgram } from './program.mjs';
+import { isCriteriaFile } from '../project/criteria.mjs';
 
-// Harness settings and Chalko output change during a session without being the agent's work.
+// Harness settings and Chalko output change during a session without being the agent's work. A criteria file in a harness folder,
+// such as .claude/skills/review/SKILL.md, is the person's: it states what the work must do, so a change to it is reported.
 const HARNESS_PRIVATE = /^(?:\.chalko|\.claude|\.codex|\.agents)\//;
+const sessionWork = path => !HARNESS_PRIVATE.test(path) || (!path.startsWith('.chalko/') && isCriteriaFile(path));
 const execute = promisify(execFile);
 
 /** Runs git in root and returns its standard output; rejects when git fails. */
@@ -42,9 +45,7 @@ export async function commitOf(root, ref, run = git) {
 }
 
 const sessionPaths = paths =>
-  [
-    ...new Set(paths.map(path => path.replaceAll('\\', '/')).filter(path => path && !HARNESS_PRIVATE.test(path))),
-  ].sort();
+  [...new Set(paths.map(path => path.replaceAll('\\', '/')).filter(path => path && sessionWork(path)))].sort();
 
 /** Paths added, modified or renamed since base, plus untracked files, sorted. Rejects when Git fails. */
 export async function changedSince(root, base, run = git) {
@@ -63,4 +64,24 @@ export async function deletedSince(root, base, run = git) {
   return sessionPaths(
     (await run(root, ['diff', '--name-only', '--no-renames', '--diff-filter=D', '-z', base, '--'])).split('\0'),
   );
+}
+
+/** Whether ancestor is commit or one of its ancestors. False when either is not a commit. */
+export async function isAncestor(root, ancestor, commit, run = git) {
+  try {
+    await run(root, ['merge-base', '--is-ancestor', '--end-of-options', ancestor, commit]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** How many commits HEAD has that its upstream branch lacks, or null without an upstream. */
+export async function aheadOfUpstream(root, run = git) {
+  try {
+    const count = Number((await run(root, ['rev-list', '--count', '@{upstream}..HEAD', '--'])).trim());
+    return Number.isSafeInteger(count) ? count : null;
+  } catch {
+    return null;
+  }
 }

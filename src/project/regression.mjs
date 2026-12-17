@@ -8,6 +8,7 @@ import { CONFIG_FILE, readConfig } from './config.mjs';
 import { checkEntries, checkTargetFiles } from './protection.mjs';
 import { moduleImports } from './repository.mjs';
 import { pythonModules, testRuns } from './test-runs.mjs';
+import { TEST_FILE, testFiles } from './test-files.mjs';
 
 const clip = (v, n) => {
   const s = String(v ?? '')
@@ -17,8 +18,6 @@ const clip = (v, n) => {
 };
 const HARNESS_PRIVATE = /^(?:\.chalko|\.claude|\.codex|\.agents)\//;
 
-export const TEST_FILE =
-  /(?:^|\/)(?:test|tests|__tests__|spec)\/|\.(?:test|spec)\.[^/]+$|(?:^|\/)(?:test|test-[^/]+)\.[cm]?[jt]s$|[._-]test\.[cm]?[jt]s$|(?:^|\/)(?:test_[^/]+|tests)\.py$|_test\.(?:go|py)$/i;
 const BEHAVIOR_FILE = /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|rb|php|cs|swift|vue|svelte)$/i;
 // TypeScript declaration files (.d.ts, .d.mts, .d.cts) only describe types; they have no runtime behavior a test could exercise.
 const DECLARATION_FILE = /\.d\.[cm]?ts$/i;
@@ -198,9 +197,13 @@ export async function regressionCoverage(
       entries = null;
       discovery = 'check discovery failed (' + clip(error.message, 160) + ')';
     }
-  const tests = paths.filter(p => TEST_FILE.test(p)),
+  // A module named like a Node test, such as test-runs.mjs, is behavior unless its text is a test (test-files.mjs).
+  const testSet = await testFiles(root, paths, {
+    runByCheck: new Set(entries ? entries.flatMap(entry => entry.files) : validators),
+  });
+  const tests = paths.filter(p => testSet.has(p)),
     behavior = paths.filter(
-      p => BEHAVIOR_FILE.test(p) && !DECLARATION_FILE.test(p) && !TEST_FILE.test(p) && !validators.has(p),
+      p => BEHAVIOR_FILE.test(p) && !DECLARATION_FILE.test(p) && !testSet.has(p) && !validators.has(p),
     );
   const exempted = behavior.filter(p => exempt.some(r => r.test(p))),
     required = behavior.filter(p => !exempted.includes(p));

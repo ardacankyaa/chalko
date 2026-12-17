@@ -1,5 +1,81 @@
 # Changelog
 
+## 2.0.3 (2026-12-18)
+
+The same change now gets the same status from every way in, and fewer legitimate changes are sent back.
+
+### Fixed
+
+- What a cycle left open is still open after the next prompt. A cycle that ended short of Verified with findings of its
+  own, such as a weakened test or an edited validator, used to hand the project as it was to the next prompt's snapshot,
+  so the next Stop compared the weakened test with itself and could end Verified. The files that cycle changed are now
+  held at their earlier state, with or without the prompt hook, until the findings are fixed or a person runs
+  `chalko accept --release`.
+- A check that prints more than 1 MiB is no longer stopped and failed. It runs to its end, and the first and last 512 KiB
+  of its output are kept with the test summaries from the part in between, so a long passing run is Verified and a failure
+  the runner reported in the middle still fails it.
+- In a repository of more than 5,000 files, the security scan no longer leaves every run at Needs review. It reads every
+  file the session changed, wherever it is in the list, with credential files and MCP settings; the unchanged files past
+  the limit are not a gap. Without a way to know what changed, they still are.
+- MCP `run_check` counts from the commit the server started at, so an agent that commits its work no longer hides it.
+  A `base` later than that commit is refused. `chalko check` without `--base` warns when nothing is uncommitted and
+  `HEAD` is ahead of its upstream.
+- An assertion that reads a literal constant of its file, as `assert.equal(total, EXPECTED)` with `const EXPECTED = 20`,
+  holds the constant's value: turning it into `4` is reported like an edit to the assertion. A constant no assertion
+  reads, and setup that is not a literal, can change as before.
+- A test file new to the session that skips a test is reported by the Stop hook with a prompt snapshot too. Before, the
+  hook compared only the test files that existed at the prompt, so a new skipped test next to a wrong function ended
+  Verified there while `chalko check` and MCP `run_check` reported it.
+- A check that passes while no test passed, every test skipped or todo or none found, is sent back. Chalko reads the
+  summary of Node's test runner (spec and TAP reporters) and shows the counts in the report, `chalko check` and MCP
+  `run_check`. Output from other runners is judged by its exit code, as before, and never Needs review for that reason.
+- node:test's `t.skip()` and `t.todo()` and the `{ todo: true }` option count as skips.
+- Skills and other criteria files in `.claude/` and `.agents/`, such as `.claude/skills/x/SKILL.md`, are reported when
+  edited or deleted by `chalko check`, `chalko check --base` and MCP `run_check`, not only by a Stop with a prompt
+  snapshot.
+- `{ skip: true }` in test data is no longer a skip; only an option of a test call is.
+- A test file renamed or moved with a skip it already had is no longer reported as newly skipped. The skipped test itself
+  must move, word for word: a test unskipped in one file does not cover a new skip in another, whatever the total number
+  of skips. In the same file a skip is matched to its test by text or by title, so unskipping one test and skipping another
+  there is reported, and reformatting or editing a skipped test is not.
+- A check whose Node test summary counts a failed or cancelled test fails, even when the command exits 0, as a wrapper
+  script that prints the report does. The report shows the counts.
+- An assertion moved into a test file the required checks do not run, as `node --test cart.test.mjs` does not run
+  `total.test.mjs`, counts as removed. A move to a file the checks run, by name or by default discovery, is kept. A lint
+  or build check beside it, such as `node --check scripts/build.mjs` or `node scripts/build.mjs`, runs no tests and does
+  not make the selection unknown; a test wrapper script or `make test` does.
+- A check script a check runs itself, such as `scripts/test-all.mjs` in `node scripts/test-all.mjs`, is a validator even
+  with a name Node's runner treats as a test, so replacing it with `process.exit(0)` is reported. A Node test a check names
+  and runner-default test files no check names stay tests. A validator keeps that role for the session: rewriting the
+  check script as a narrower node:test file is reported too, from the prompt snapshot and from Git.
+- Changing the quotes of an assertion's string in JavaScript, TypeScript or Python is not a change.
+- A layout change alone needs no new test: spacing between tokens, line breaks where the statement goes on, quotes,
+  JavaScript trailing commas (`['a', 'b',]`, `[{ a: 1 },]`, but not an empty slot such as `[a,,]`) and `(x) => x`
+  brackets, and Python line breaks inside brackets. A file Prettier or Black reformatted is no longer sent back for a
+  regression test.
+- A module named like a Node test, such as `test-runs.mjs`, is no longer taken for a test: a file with a name Node's runner
+  uses by default is a test unless it exports something and has no test code. A module is behavior, so it needs a test when
+  it changes, and `assertions.push(…)` in it is not an assertion.
+- An assertion is found only where an assert call is: `assertions.push(…)` and `assertCount += 1` are not assertions.
+
+### Added
+
+- A parity test runs 40 changes, legitimate and not, through `chalko check`, `chalko check --base`, MCP `run_check` and
+  the Claude Code and Codex Stop hooks, and checks each against the status it must get. Seven more run over two prompts in
+  one session, in both hooks and without the prompt hook.
+- `chalko accept --release` lets the next gate cycle start from the project as it is, for a person who reviewed what a
+  cycle left held. Like accepting, it needs an interactive terminal.
+
+### Documentation
+
+- The limits of assertion tracking are stated: control flow around an assertion, constants built from other names, setup
+  functions and fixture files are not compared.
+- The CI example checks out the full history (`fetch-depth: 0`), which `--base origin/main` needs.
+- Playwright is named as the optional dependency for rendered UI checks.
+
+A prompt snapshot or behavior record taken by an earlier version is not compared after the upgrade: the first Stop reads
+earlier test files from Git, and a changed source file counts as changed.
+
 ## 2.0.2 (2026-12-17)
 
 More cases where a test that checks less could still end Verified.

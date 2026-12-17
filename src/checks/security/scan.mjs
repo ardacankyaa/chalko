@@ -7,6 +7,8 @@ import { findingKey } from '../../evaluate/finding-key.mjs';
 import { hiddenCharacterIn, parseJsonc, PEM_HEADER, RULES, shown, tokensIn, unpinnedServers } from './rules.mjs';
 
 const MAX_FILE_BYTES = 512 * 1024;
+// The files past this many are read only when the session changed them: a large repository's unchanged files, scanned when the
+// baseline was taken, are not read again on every stop.
 const MAX_FILES = 5000;
 // Files the repository inventory leaves out because they hold credentials. When Git would commit one, it is scanned.
 const SECRET_PATH =
@@ -50,12 +52,17 @@ async function committedSecretFiles(root, run) {
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 
 /**
- * Scans the project the manifest describes.
+ * Scans the project the manifest describes. Files the session changed, credential files and MCP settings are always read; the
+ * others up to MAX_FILES in all.
+ * @param {Record<string, any>} manifest
+ * @param {{ run?: Function, changed?: Set<string> | null }} [options] changed is the set of files the session changed, when it
+ *   is known. Without it, every file could be the session's, so files past the limit are reported as skipped.
  * @returns {Promise<{ findings: Record<string, any>[], skipped: string[] }>} skipped names files that could not be read whole
  */
-export async function scanSecurity(manifest, { run = git } = {}) {
+export async function scanSecurity(manifest, { run = git, changed = null } = {}) {
   const root = manifest.root;
-  const committed = [...new Set([...(manifest.files ?? []), ...(await committedSecretFiles(root, run))])].sort();
+  const secretFiles = await committedSecretFiles(root, run);
+  const committed = [...new Set([...(manifest.files ?? []), ...secretFiles])].sort();
   const mcpOnly = MCP_FILES.filter(path => !committed.includes(path));
   const findings = [];
   const skipped = [];
@@ -94,8 +101,13 @@ export async function scanSecurity(manifest, { run = git } = {}) {
       );
     }
   };
-  if (committed.length > MAX_FILES) skipped.push(committed.length - MAX_FILES + ' files past the first ' + MAX_FILES);
-  for (const path of committed.slice(0, MAX_FILES)) {
+  const always = new Set([...secretFiles, ...MCP_FILES, ...committed.filter(path => MCP_NAME.test(path))]);
+  if (changed) for (const path of changed) always.add(path);
+  let room = MAX_FILES - committed.filter(path => always.has(path)).length;
+  const read = changed ? committed.filter(path => always.has(path) || room-- > 0) : committed.slice(0, MAX_FILES);
+  const unread = committed.length - read.length;
+  if (unread && !changed) skipped.push(unread + ' files past the first ' + MAX_FILES);
+  for (const path of read) {
     const { bytes, skip } = await readProjectFile(root, path, { maxBytes: MAX_FILE_BYTES });
     if (!bytes) {
       if (skip) skipped.push(path + ' (' + skip + ')');

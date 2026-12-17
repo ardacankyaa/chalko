@@ -14,20 +14,30 @@ A cycle starts with your prompt and ends when the agent is allowed to stop.
 3. **Decision.** If anything the agent must fix is open, the gate sends it back, up to `--max-rounds` times (default 3).
    A round that changed nothing is not repeated. Otherwise the agent stops with a status.
 
-`chalko check` runs the same evaluation once, without rounds, against the uncommitted changes (or `--base REF`).
+A cycle that ends short of Verified with findings of its own does not hand them to the next one as the new starting point.
+The files it changed stay held: the next prompt's snapshot, or the next cycle without one, takes them as they were before
+the session changed them, so a weakened test or an edited validator is still reported after another prompt, in `chalko
+status` and in the MCP `findings` tool, until it is fixed. A person who reviewed those changes, or committed them, lets
+the next cycle start from the project as it is with `chalko accept --release` in an interactive terminal. A new session starts without
+a hold.
+
+`chalko check` runs the same evaluation once, without rounds, against the uncommitted changes (or `--base REF`). With
+nothing uncommitted and `HEAD` ahead of its upstream, it says so: work an agent committed is checked with
+`--base @{upstream}` or the commit the work started from. MCP `run_check` counts from the commit the server started at,
+so an agent's own commits stay in; a `base` it passes must be that commit or an earlier one.
 
 ## What one evaluation runs
 
-| Part              | Fails when                                                                                     |
-| ----------------- | ---------------------------------------------------------------------------------------------- |
-| Config pin        | `chalko.config.json` no longer matches the hash `install-hooks` recorded (Blocked)             |
-| Project checks    | a required check exits non-zero, times out or cannot run                                       |
-| Validators        | the session edited a validator: a check script, criteria file, tool config or dependency file  |
-| Existing tests    | a test from before the session lost an assertion, gained a skip, or was deleted without a move |
-| Regression rule   | a changed behavior file has no added or changed test that references it and a check runs       |
-| Rendered UI       | a measured problem is over its threshold, an assertion or a journey fails                      |
-| Security          | a key, token, hidden character or unpinned MCP server is in what the project would commit      |
-| Review (optional) | your reviewer CLI reports a problem in the changed source or the screenshots                   |
+| Part              | Fails when                                                                                                      |
+| ----------------- | --------------------------------------------------------------------------------------------------------------- |
+| Config pin        | `chalko.config.json` no longer matches the hash `install-hooks` recorded (Blocked)                              |
+| Project checks    | a required check exits non-zero, times out or cannot run, reports a failed test, or passes with no test passing |
+| Validators        | the session edited a validator: a check script, criteria file, tool config or dependency file                   |
+| Existing tests    | a test from before the session lost an assertion, gained a skip, or was deleted without a move                  |
+| Regression rule   | a changed behavior file has no added or changed test that references it and a check runs                        |
+| Rendered UI       | a measured problem is over its threshold, an assertion or a journey fails                                       |
+| Security          | a key, token, hidden character or unpinned MCP server is in what the project would commit                       |
+| Review (optional) | your reviewer CLI reports a problem in the changed source or the screenshots                                    |
 
 Project checks and the rendered UI check run only with `--trust-checks`, since both run project code: the UI check loads
 the page's scripts or starts its dev server. Without it they are listed as not run, and the result is at most Needs
@@ -42,6 +52,16 @@ Discovered without running project code:
 - `python -m pytest`, `go test ./...` and `cargo test --offline` where those projects are found;
 - the checks in `chalko.config.json`, which replace a discovered check with the same `id`.
 
+Where a check runs Node's test runner with its default reporter or TAP, the gate reads the runner's summary and reports
+the counts. A check that passes while no test passed, because every test was skipped or todo or none was found, did not
+verify anything and is sent back. A check whose summary counts a failed or cancelled test failed, even when it exits 0, as
+a wrapper script that prints the report and exits 0 does. Output without a summary Chalko reads, such as another runner's, is judged by the exit
+code alone; it is never Needs review for that reason.
+
+A check's output past 1 MiB does not stop it. It runs to its end, and Chalko keeps the first and last 512 KiB and, from the
+part in between, the lines of Node's test summaries, so a long log neither fails a passing check nor hides a failure the
+runner reported.
+
 A check whose script delegates to another command the gate cannot see through (for example a workspace task through
 `nx`) is reported as unable to run, with the reason. Configure its exact argv instead.
 
@@ -52,15 +72,48 @@ could make failing work pass:
 
 - the files the checks run, also through npm scripts (`npm run test` → `scripts/check.mjs`);
 - criteria files: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `TASK.md`, `REQUIREMENTS.md`, `ACCEPTANCE.md`,
-  `ACCEPTANCE-CRITERIA.md`, `DESIGN.md`, `BRIEF.md` and `SKILL.md` at any depth, and the files in `criteriaFiles`;
+  `ACCEPTANCE-CRITERIA.md`, `DESIGN.md`, `BRIEF.md` and `SKILL.md` at any depth, skills in `.claude/` and `.agents/`
+  included, and the files in `criteriaFiles`;
 - tool configuration: `tsconfig*.json`, ESLint, Prettier, Vitest, Jest, Playwright, pytest and Ruff configs;
 - dependency files of any ecosystem: manifests, lockfiles and package-manager configs. `.npmrc` is never read.
 
 Test files are not validators: the regression rule needs the agent to add and update tests. Instead, the gate compares
 each test file that existed before the session with its earlier version. An assertion is a statement that starts with a
 common assertion call (`assert…`, `expect(…)`, `self.assert…`, `t.is(…)`, `require.X(…)`, `.should` and others), read to
-its closing bracket and compared without whitespace, so reformatting is not a change. Commented-out assertions count as
-removed. New test files, new assertions and assertions moved to another test file are fine.
+its closing bracket and compared without whitespace outside literals, so reformatting is not a change. In JavaScript,
+TypeScript and Python, `'a'` and `"a"` are the same literal. Commented-out assertions count as removed, and so does an
+existing assertion whose expected value changed: the gate cannot tell an update from a loosening, so a person decides. An
+assertion that reads a constant of its file, as `assert.equal(total, EXPECTED)` beside `const EXPECTED = 20`, holds that
+constant's value, so turning it into `4` is a change too. Only a name defined once in the file with a literal value counts:
+a number, string, boolean, null, or a list or object of those. A setup value, such as `const cart = makeCart()`, can
+change without the assertions that read it counting as changed. New
+test files and new tests are fine, and so is an assertion moved to another test file a required check runs. One moved
+into a test file the checks leave out, as `node --test cart.test.mjs` leaves out `total.test.mjs`, no longer runs and
+counts as removed. Where a check may run tests in a way Chalko cannot read, such as a test wrapper script or `make test`,
+any test file counts as run. A check that runs no tests does not count: `node --check`, or a script that, with the local
+scripts it imports or names, names no test runner, package-manager test script or test file, such as a build script.
+
+A skip hides a test: `test.skip`, `it.todo`, `xit`, a `{ skip: true }` or `{ todo: true }` option of a test call, node:test's
+`t.skip()` and `t.todo()`, pytest and unittest skips, Go's `t.Skip()`, JUnit's `@Disabled` and Rust's `#[ignore]`. A new
+skip is reported in an existing test file and in a new one, with or without a prompt snapshot. An object with a `skip` key
+anywhere else is test data.
+
+A skip stays with the test it skips. In its own file a skipped test is the same when its text is, comments and layout
+aside, or when its title or defining line is, as `test.skip('refunds', …)` or `def test_refunds():`, so a skipped test
+reformatted or edited keeps its skip. A skipped test that leaves one test file and appears in another word for word, as in
+a renamed file or a skipped test moved to another file, is not newly skipped either. Nothing else stands in for a skip: a
+test unskipped and another skipped, in the same file or a different one, are two changes, and the new skip is reported
+even though the total number of skips is unchanged. A skipped test whose text changed as it moved is a new skip.
+
+A file is a test by its name: a `test/`, `tests/`, `__tests__/` or `spec/` folder, `*.test.*`, `*.spec.*`, `test_*.py`,
+`*_test.go`. Node's runner also runs `test.mjs`, `test-*.mjs`, `*-test.mjs` and `*_test.mjs` by default; a file with one of
+those names is a test too, unless it is a module: it exports something and neither imports a test framework nor calls
+`test()`, `it()`, `describe()` or `suite()`. A module such as `test-runs.mjs` is behavior like any other source file.
+A JavaScript or TypeScript file a check names in its command or npm script, such as `scripts/test-all.mjs` in
+`node scripts/test-all.mjs`, is a test only when it holds test code; otherwise it is the check itself and a validator,
+whatever its name. A Node test a check names, as in `node --test test-cart.mjs`, stays a test. A validator keeps the role
+it had when the session started: a check script rewritten as a narrower node:test file is an edited validator, with a
+prompt snapshot and with Git.
 
 ### Regression rule
 
@@ -68,6 +121,13 @@ Each behavior file changed in the session needs an added or changed test that re
 A reference is a resolved import, the file's path in the test text, a Python module import, a Go test in the same
 package, or for Java, Kotlin, C#, Swift, Rust, Ruby and PHP the file's name as a whole word. It is evidence the test
 exercises the file, not proof.
+
+A change to layout alone is not behavior and needs no test: comments, blank lines, spacing between tokens, line breaks
+where the language goes on across them, and in JavaScript, TypeScript and Python the choice of quotes. In JavaScript and
+TypeScript a trailing comma (`['a', 'b',]`, `[{ a: 1 },]`, `f(a,)`) and the brackets of `(x) => x` are layout too, while an
+empty slot such as `[a,,]` is not, so a file Prettier reformatted needs no new
+test. A semicolon added or removed is behavior, since it can change where a statement ends. This covers JavaScript and
+TypeScript without JSX, Python, Go and Java; in any other file every change counts.
 
 Turn the rule off with `--allow-untested`, or exempt paths in `regressionTests.exempt`.
 
@@ -106,8 +166,9 @@ measured one (a security finding) is sent back once per cycle, and `--report-pre
 
 ## Accepting a finding
 
-`chalko accept --id KEY --reason TEXT` accepts a review, visual or security finding from an interactive terminal, so an
-agent cannot accept its own. A failing check, an edited validator and a weakened test cannot be accepted. UI limits are
+`chalko accept --id KEY --reason TEXT` accepts a review, visual or security finding from an interactive terminal. An
+agent's shell tool usually has none, so accepting stays a deliberate act at a terminal. The check does not prove who is
+typing: a process that opens a pseudo-terminal of its own gets past it. A failing check, an edited validator and a weakened test cannot be accepted. UI limits are
 changed in `ui.thresholds` instead, where the pin makes the change visible.
 
 ## Files

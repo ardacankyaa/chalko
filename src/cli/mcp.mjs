@@ -3,6 +3,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createHandler, serve } from '../mcp/server.mjs';
+import { sessionHead } from '../platform/git.mjs';
 import { configFingerprint } from '../state/config-pin.mjs';
 import { gateOptionsFrom, GATE_OPTIONS } from '../gate/options.mjs';
 import { pick } from './args.mjs';
@@ -38,6 +39,7 @@ export async function run(argv, { cwd = process.cwd(), env, version, io = {} } =
       trustChecks: values['trust-checks'] === true,
       options: gateOptionsFrom(values),
       startPin: await configFingerprint(root),
+      startHead: await sessionHead(root),
     };
   } else if (Object.keys(values).length)
     throw Error('--trust-checks, --allow-untested and --max-minutes need a project folder');

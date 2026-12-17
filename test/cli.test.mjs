@@ -146,6 +146,13 @@ test('accept lists findings, needs a terminal, and refuses findings the gate cou
   );
   assert.equal((await cli(['accept', root, '--clear'], tty)).code, 0);
   assert.deepEqual((await state.read(ACCEPTED_RECORD)).findings, []);
+  // Releasing what a cycle held is a person's act too.
+  const pipedRelease = await cli(['accept', root, '--release'], { stdin: { isTTY: false }, stdout: { isTTY: false } });
+  assert.match(pipedRelease.err, /interactive terminal/);
+  assert.equal(await state.read('released'), null);
+  assert.match((await cli(['accept', root, '--release', '--clear'], tty)).err, /one of --id, --clear and --release/);
+  assert.equal((await cli(['accept', root, '--release'], tty)).code, 0);
+  assert.ok(Date.parse((await state.read('released')).at) <= Date.now());
 });
 
 test('status shows the installed hooks and whether the config still matches its pin', async t => {
@@ -179,4 +186,30 @@ test('the installed bin runs the gate and fails open on a malformed event', asyn
     (await run(process.execPath, [BIN, '--version'])).stdout.trim(),
     JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version,
   );
+});
+
+test('chalko check warns when nothing is uncommitted and HEAD is ahead of its upstream', async t => {
+  const root = await project(t);
+  const git = (...args) =>
+    run('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd: root,
+    });
+  await writeFile(join(root, '.gitignore'), '.chalko/\n');
+  await writeFile(join(root, 'chalko.config.json'), JSON.stringify({ ui: false, security: false, checks: [] }));
+  await git('init', '-q');
+  await git('add', '-A');
+  await git('commit', '-qm', 'base');
+  await git('branch', 'published');
+  await git('branch', '--set-upstream-to=published');
+  const warned = async () => (await cli(['check', root])).out.includes('HEAD is 1 commit ahead of its upstream');
+  assert.equal(await warned(), false, 'not ahead');
+  await writeFile(join(root, 'cart.mjs'), 'export const total = () => 0;\n');
+  await git('add', '-A');
+  await git('commit', '-qm', 'work');
+  assert.equal(await warned(), true, 'ahead, with nothing uncommitted');
+  const json = JSON.parse((await cli(['check', root, '--json'])).out);
+  assert.match(json.warnings[0], /chalko check --base @\{upstream\}/);
+  assert.equal((await cli(['check', root, '--base', '@{upstream}'])).out.includes('ahead of its upstream'), false);
+  await writeFile(join(root, 'cart.mjs'), 'export const total = () => 1;\n');
+  assert.equal(await warned(), false, 'uncommitted changes are what it checks');
 });
