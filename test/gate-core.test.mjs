@@ -12,7 +12,7 @@ import {
   sessionRecordName,
   stateRoot,
 } from '../src/state/store.mjs';
-import { pinConfig } from '../src/state/config-pin.mjs';
+import { pinConfig } from './support/pin-config.mjs';
 import { evaluate } from '../src/evaluate/evaluate.mjs';
 import { formatDecision, GATE_MARKER, MAX_REASON, normalizeStopEvent } from '../src/gate/protocol.mjs';
 import { expandEncodedArgs, parseGateOptions } from '../src/gate/options.mjs';

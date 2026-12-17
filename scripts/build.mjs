@@ -1,7 +1,8 @@
 // Builds the product site into dist/ for GitHub Pages.
 import { copyFile, lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
-import { isDirectModule } from './lib/cli-entry.mjs';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const REPOSITORY = 'https://github.com/ardacankyaa/chalko/blob/main/';
 
@@ -65,7 +66,15 @@ export async function build(project) {
   await writeFile(resolve(target, '.nojekyll'), '');
 }
 
-if (isDirectModule(import.meta.url)) {
+// Build only when run as a script, not when imported for its build function.
+const direct = (() => {
+  try {
+    return realpathSync.native(process.argv[1]) === realpathSync.native(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+if (direct) {
   await build(await realpath(process.cwd()));
   console.log('Built the product site in dist/.');
 }

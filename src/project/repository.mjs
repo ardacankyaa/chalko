@@ -8,7 +8,6 @@ import { resolveProgram } from '../platform/program.mjs';
 import { behaviorHash } from './behavior.mjs';
 import { isDependencyFile } from './dependency-files.mjs';
 import { inspectValidationChain, scriptTokens } from './script-policy.mjs';
-import { hasComputedModuleImports, linkWebAssets } from './web-dependencies.mjs';
 
 const execute = promisify(execFile);
 const IGNORED_DIRECTORIES = new Set([
@@ -140,7 +139,7 @@ const SPECIFIER = /\b(?:from|import|require)\s*\(?\s*['"]([^'"\n]{1,300})['"]/g;
 /**
  * Inventory files each JS/TS module imports. Relative specifiers resolve exactly (with or without an extension or /index);
  * other specifiers match by trailing path segments after an alias prefix such as "@/" or "~/", so "@/domain/lists" finds
- * src/domain/lists.ts. Direct local HTML/CSS assets add conservative two-way links.
+ * src/domain/lists.ts.
  */
 export function moduleImports(files, read) {
   const modules = files.filter(f => MODULE_SOURCE.test(f)),
@@ -185,7 +184,7 @@ export function moduleImports(files, read) {
     found.delete(file);
     if (found.size) result[file] = [...found].sort();
   }
-  return linkWebAssets(result, files, read);
+  return result;
 }
 const portable = path => path.split(sep).join('/');
 const inside = (root, path) => {
@@ -688,7 +687,7 @@ function rootWorkspaceTasks(check, workspaces) {
 }
 
 /** Deduplicate redundant exact-(cwd, command), package-wrapped, and workspace-covered checks deterministically without losing coverage. */
-export function deduplicateChecks(checks, workspaces = {}, criterionChecks = new Set(), discovered = checks) {
+export function deduplicateChecks(checks, workspaces = {}, discovered = checks) {
   const items = checks.map((c, index) => ({
     check: { ...c, ...(c.dedupedFrom ? { dedupedFrom: undefined } : {}) },
     index,
@@ -696,7 +695,7 @@ export function deduplicateChecks(checks, workspaces = {}, criterionChecks = new
     dedupedFrom: [],
   }));
   const deduplicatedChecks = [];
-  const isIndependent = check => check.source === 'config' || criterionChecks.has(check.id);
+  const isIndependent = check => check.source === 'config';
   const absorb = (keeper, victim, reason) => {
     victim.dropped = true;
     const record = {
@@ -800,7 +799,7 @@ export function deduplicateChecks(checks, workspaces = {}, criterionChecks = new
     }
   }
   for (const [key, child] of nodeMembers) {
-    if (child.check.blockedReason || criterionChecks.has(child.check.id)) continue;
+    if (child.check.blockedReason) continue;
     const keeper = workspaceKeepers.get(key);
     if (keeper) absorb(keeper, child, 'covered_by_workspace_root');
   }
@@ -836,21 +835,6 @@ export function deduplicateChecks(checks, workspaces = {}, criterionChecks = new
     return out;
   });
   return { checks: kept, deduplicatedChecks };
-}
-
-/** Read-only classification of checks affected vs unaffected by a list of changed paths (never skips unverified checks in the gate). */
-export function checksForChangedPaths(checks = [], changedPaths = []) {
-  const paths = [...changedPaths].map(p => String(p).replaceAll('\\', '/').replace(/^\.\//, '')).filter(Boolean);
-  if (!paths.length) return { affected: [], unaffected: [...checks] };
-  const hasRootChange = paths.some(p => !p.includes('/'));
-  const affected = [],
-    unaffected = [];
-  for (const check of checks) {
-    const dir = check?.packageDir ?? '';
-    const hit = !dir || hasRootChange || paths.some(p => p === dir || p.startsWith(dir + '/'));
-    (hit ? affected : unaffected).push(check);
-  }
-  return { affected, unaffected };
 }
 
 function summarize(
@@ -1253,9 +1237,6 @@ export async function inspectRepository(selectedRoot, { deduplicate = true } = {
     .sort(([a], [b]) => a.localeCompare(b, 'en'))
     .map(([id, count]) => ({ id, files: count, reviewRequired: true }));
   const sourceText = path => contents.get(path).toString('utf8');
-  const computedImportFiles = files.filter(
-    path => MODULE_SOURCE.test(path) && hasComputedModuleImports(sourceText(path)),
-  );
   return {
     root,
     revision,
@@ -1271,8 +1252,6 @@ export async function inspectRepository(selectedRoot, { deduplicate = true } = {
         return hash ? [[file, hash]] : [];
       }),
     ),
-    fileImports: moduleImports(files, sourceText),
-    computedImportFiles,
     fileSizes: Object.fromEntries(files.map(file => [file, contents.get(file).length])),
     fileLineCounts: Object.fromEntries(files.map(file => [file, lineCount(contents.get(file))])),
     fileContextBytes: Object.fromEntries(
@@ -1318,66 +1297,6 @@ export async function inspectRepository(selectedRoot, { deduplicate = true } = {
       excludedData,
     ),
   };
-}
-
-/** Root package.json test scripts (test:accounts, test:native, …) that no required check runs. Watch, dev, coverage and update scripts
- * are left out: they do not finish or do not verify. Unconfigured scripts remain an explicit coverage gap unless configured in chalko.config.json. */
-export async function unrunTestScripts(root, required = []) {
-  return (await testScriptCoverage(root, required)).unrun;
-}
-
-/** Splits root test scripts that no required check names into `unrun` and `covered`: a covered script runs the same program with the
- * same flags (plus only extra `--import` preloads) on test-file globs that a script a required check runs already matches, as
- * `test:unit` ("node --test test/*.test.mjs") under `test` ("node --test test/**\/*.test.mjs"). Anything else (env assignments,
- * shell operators, other flags or programs) stays unrun, so the coverage gap is only narrowed where the file set is provably included. */
-export async function testScriptCoverage(root, required = []) {
-  let scripts;
-  try {
-    scripts = JSON.parse((await readFile(join(root, 'package.json'), 'utf8')).replace(/^\uFEFF/, '')).scripts;
-  } catch {
-    return { unrun: [], covered: [] };
-  }
-  if (!scripts || typeof scripts !== 'object') return { unrun: [], covered: [] };
-  const run = new Set(required.flatMap(c => c.command ?? []).map(String));
-  const runners = [...run]
-    .filter(n => typeof scripts[n] === 'string')
-    .map(n => ({ name: n, parsed: parseTestScript(scripts[n]) }))
-    .filter(r => r.parsed);
-  const unrun = [],
-    covered = [];
-  for (const n of Object.keys(scripts).sort()) {
-    if (!/^tests?(?:[:_-].+)?$/i.test(n) || /watch|dev|debug|coverage|update|snap/i.test(n) || run.has(n)) continue;
-    const own = typeof scripts[n] === 'string' ? parseTestScript(scripts[n]) : null;
-    const by = own && runners.find(r => scriptIncludes(r.parsed, own));
-    if (by) covered.push({ script: n, by: by.name });
-    else unrun.push(n);
-  }
-  return { unrun: unrun.slice(0, 20), covered: covered.slice(0, 20) };
-}
-
-function parseTestScript(text) {
-  if (/&&|\|\||[;|<>$`]/.test(text)) return null;
-  const tokens = [...text.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(m => m[1] ?? m[2] ?? m[3]);
-  if (!tokens.length || /^\w+=/.test(tokens[0]) || /^(?:cross-env|env)$/i.test(tokens[0])) return null;
-  const flags = [],
-    patterns = [];
-  for (let i = 1; i < tokens.length; i++) {
-    const t = tokens[i];
-    if (/^(?:--import|--require|-r)$/.test(t) && i + 1 < tokens.length) flags.push('--import=' + tokens[++i]);
-    else if (t.startsWith('-')) flags.push(t.replace(/^--require=/, '--import='));
-    else if (t.includes('*')) patterns.push(t.replace(/\\/g, '/').replace(/^\.\//, ''));
-    else return null; // a bare file, directory or sub-command: not compared
-  }
-  return patterns.length ? { program: tokens[0], flags, patterns } : null;
-}
-
-function scriptIncludes(outer, inner) {
-  if (outer.program !== inner.program) return false;
-  const innerFlags = new Set(inner.flags);
-  if (!outer.flags.every(f => innerFlags.has(f))) return false; // the required run must not narrow the selection
-  if (!inner.flags.every(f => outer.flags.includes(f) || f.startsWith('--import='))) return false;
-  const globs = outer.patterns.map(globRegex);
-  return inner.patterns.every(p => globs.some(g => g.test(p)));
 }
 
 /** Matching a glob's own text against another glob's regex shows inclusion: each wildcard of the inner glob must be matched by a

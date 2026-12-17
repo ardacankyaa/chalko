@@ -118,7 +118,7 @@ export async function discover(root) {
     if (index < 0) checks.push(check);
     else checks[index] = check;
   }
-  const deduplicated = deduplicateChecks(checks, manifest.workspaces, new Set(), manifest.checks);
+  const deduplicated = deduplicateChecks(checks, manifest.workspaces, manifest.checks);
   manifest.checks = deduplicated.checks;
   manifest.deduplicatedChecks = deduplicated.deduplicatedChecks;
   manifest.criteriaFiles = reviewCriteriaFiles(manifest, configuredCriteriaFiles(config.criteriaFiles));

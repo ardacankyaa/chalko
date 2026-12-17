@@ -116,7 +116,7 @@ npm link          # puts `chalko` on your PATH
 chalko --version
 ```
 
-Without `npm link`, run `node <chalko folder>/scripts/chalko.mjs` instead of `chalko`. Installed hooks store the path to `chalko.mjs`; if you move the folder later, run `chalko doctor . --hooks-only` or reinstall the hooks.
+Without `npm link`, run `node <chalko folder>/bin/chalko.mjs` instead of `chalko`. Installed hooks store the path to `chalko.mjs`; if you move the folder later, `chalko doctor` reports it and `chalko install-hooks` writes the new path.
 
 </details>
 

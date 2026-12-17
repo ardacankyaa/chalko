@@ -273,7 +273,7 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
   const snapshot = baseline?.files
     ? { files: baseline.files, behavior: baseline.behavior, validators: baseline.validators, dependencies: 1 }
     : null;
-  for (const path of editedValidators(inventory.paths, hashes, snapshot, changedSet, null, inventory.protectedInputs))
+  for (const path of editedValidators(inventory.paths, hashes, snapshot, changedSet, inventory.protectedInputs))
     findings.push({
       key: findingKey('validator', path),
       kind: 'validator',

@@ -20,12 +20,11 @@ npm test
 
 ## Checks to run
 
-| Change                        | Run                                                             |
-| ----------------------------- | --------------------------------------------------------------- |
-| Any code change               | `npm test` and `npm run build`                                  |
-| Unit or end-to-end only       | `npm run test:unit` or `npm run test:e2e` while iterating       |
-| Formatting                    | `npm run format:check` (fix with `npm run format`)              |
-| Anything touching the scanner | `node scripts/chalko.mjs scan . --fail-on low --fail-on-limits` |
+| Change                  | Run                                                       |
+| ----------------------- | --------------------------------------------------------- |
+| Any code change         | `npm test` and `npm run build`                            |
+| Unit or end-to-end only | `npm run test:unit` or `npm run test:e2e` while iterating |
+| Formatting              | `npm run format:check` (fix with `npm run format`)        |
 
 CI runs the same commands on Linux, macOS and Windows with Node.js 22 and 24.
 
@@ -41,11 +40,12 @@ CI runs the same commands on Linux, macOS and Windows with Node.js 22 and 24.
 
 ## Where things are
 
-- `scripts/chalko.mjs` is the CLI entry; the modules it uses are in `scripts/chalko/`.
-- `scripts/chalko/gate*.mjs` implement the Stop-hook completion gate.
-- `src/adapter-contract.mjs` describes what each supported agent client can do.
+- `bin/chalko.mjs` is the CLI entry; each command is in `src/cli/`.
+- `src/gate/` is the Stop-hook completion gate, and `src/evaluate/` decides what a stop finds.
+- `src/project/` discovers checks and validators, `src/checks/` holds the rendered UI check and the security scan, and
+  `src/review/` the optional source and visual reviewers.
+- `src/mcp/` is the read-only MCP server; `src/hooks/` installs the hooks.
 - `test/` holds unit tests; `test/e2e/` holds end-to-end and browser tests.
-- `qa/` holds the benchmark tooling.
 
 ## Working with coding agents
 

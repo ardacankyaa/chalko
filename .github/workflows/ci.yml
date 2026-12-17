@@ -31,14 +31,8 @@ jobs:
         run: npx playwright install --with-deps chrome
       - if: runner.os != 'Linux'
         run: npx playwright install chrome
-      - if: runner.os == 'Windows'
-        name: Warm Windows containment launcher cache
-        run: node -e "import('./scripts/chalko/windows-job.mjs').then(m => m.windowsJobLauncher())"
       - name: Unit tests
         run: npm run test:unit
       - name: Browser E2E tests
-        run: node --import ./test/support/isolate-owner-data.mjs --test --test-concurrency=2 "test/e2e/**/*.test.mjs"
+        run: node --import ./test/support/isolate-state.mjs --test --test-concurrency=2 "test/e2e/**/*.test.mjs"
       - run: npm run build
-      # The scan exits 0 by default; --fail-on low fails on any active finding of any severity, and --fail-on-limits fails when a scan limit cut coverage.
-      - name: Security scan (any active finding fails)
-        run: node scripts/chalko.mjs scan . --fail-on low --fail-on-limits

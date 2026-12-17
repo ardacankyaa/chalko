@@ -53,12 +53,3 @@ export function isDependencyFile(path) {
     (parts.at(-2) === 'requirements' && /\.txt$/i.test(name) && !parts.slice(0, -2).some(p => /^docs?$/i.test(p)))
   );
 }
-
-/** Content hashes protection compares: reviewable files plus dependency files kept out of review for their size. A manifest written
- * before `dependencyHashes` existed has only fileHashes. */
-export function validationHashes(manifest) {
-  const files = manifest?.fileHashes ?? {};
-  return manifest?.dependencyHashes && typeof manifest.dependencyHashes === 'object'
-    ? { ...manifest.dependencyHashes, ...files }
-    : files;
-}

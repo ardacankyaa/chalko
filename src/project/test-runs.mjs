@@ -8,12 +8,6 @@ import { cargoTestPackages } from './repository.mjs';
 const MAX_BYTES = 1048576;
 const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Glob → RegExp over repository paths: `**\/` any directories, `**` anything, `*` and `?` within a segment, `{a,b}` alternatives. */
-export const ADDED_REGRESSION = /^checks\/added\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,100}\.test\.mjs$/;
-/** What a checks/added test may do: discovery.mjs runs each file alone as node --permission with only --allow-fs-read=<project root>
- * (test/chalko-regression-sandbox.test.mjs checks each claim against that command). real-app-test-20261126: an agent unaware of it wrote
- * a test that creates a SQLite file, which failed inside CHALKO for three repair rounds while passing outside. */
-export const ISOLATED_REGRESSION_LIMITS =
-  'CHALKO runs each checks/added/*.test.mjs file alone with read access to the project only: it cannot write any file (in the project or the OS temp folder), read files outside the project folder, start a child process or a worker thread. Keep such a test in memory, for example the built-in node:sqlite with ":memory:", a loopback server on port 0 (allowed by the current Node versions) and data built in the test. On Node 22.18 or later, imported .ts files load only through Node type stripping: erasable syntax works (annotations, interfaces, type aliases, generics), but type-only imports need `import type`, an import must name the literal .ts file (not .js, not without an extension), and parameter properties, enums, namespaces that contain values, .tsx/JSX files and path aliases such as @/ fail to load, so import only modules that load that way; if a defect can only be tested by writing files, say so instead of adding a test that cannot pass.';
 export function globRegex(glob) {
   let out = '',
     i = 0;
@@ -47,14 +41,10 @@ export function globRegex(glob) {
 }
 // A repository-relative path, or null outside the repository; '' is the root.
 const absolute = p => /^(?:[A-Za-z]:)?[\\/]/.test(String(p));
-// The built-in chalko:ui and chalko:security checks name this CHALKO checkout's own scripts by absolute path. A script of the same
-// name elsewhere, or inside the project, can run anything, so only these exact files are known to run no project tests.
+// The built-in chalko:ui check names this Chalko installation's own script by absolute path. A script of the same name elsewhere,
+// or inside the project, can run anything, so only this exact file is known to run no project tests.
 const canonical = p => (process.platform === 'win32' ? resolve(p).replaceAll('\\', '/').toLowerCase() : resolve(p));
-const OWN_UI_CHECKS = [
-    canonical(fileURLToPath(new URL('../checks/ui/main.mjs', import.meta.url))),
-    canonical(fileURLToPath(new URL('../../scripts/chalko/ui-check.mjs', import.meta.url))),
-  ],
-  OWN_CLI = canonical(fileURLToPath(new URL('../../scripts/chalko.mjs', import.meta.url)));
+const OWN_UI_CHECK = canonical(fileURLToPath(new URL('../checks/ui/main.mjs', import.meta.url)));
 const ownScript = (p, own) => absolute(p) && canonical(p) === own;
 const within = (dir, path) => {
   if (absolute(path)) return null;
@@ -440,12 +430,8 @@ export async function testRuns(root, { entries, tests }) {
           return;
         }
         if (!positional.length) return unknown('node without a script');
-        // CHALKO's own rendered UI check (chalko:ui) and static security scan (chalko:security) run from the CHALKO checkout and execute no project tests.
-        if (
-          OWN_UI_CHECKS.some(own => ownScript(positional[0], own)) ||
-          (id === 'chalko:security' && ownScript(positional[0], OWN_CLI) && positional[1] === 'scan')
-        )
-          return;
+        // Chalko's own rendered UI check (chalko:ui) runs no project tests.
+        if (ownScript(positional[0], OWN_UI_CHECK)) return;
         if (absolute(positional[0])) return unknown('runs ' + positional[0] + ', outside the repository');
         const file = within(cwd, positional[0]);
         if (file === null || !(await exists(file, false))) return unknown('cannot find ' + positional[0]);
@@ -823,14 +809,6 @@ export async function testRuns(root, { entries, tests }) {
     await segment(entry.command ?? [], cwd);
     for (const commands of scripts) for (const command of commands) await segment(command, cwd);
   }
-  // CHALKO itself runs every checks/added/<name>.test.mjs as its own required regression check (harness.mjs), so such a test always runs
-  // and the folder is always a place the agent may add one without editing a protected file.
-  specs.push(t => ADDED_REGRESSION.test(t));
-  locations.push(
-    'checks/added/<name>.test.mjs (CHALKO runs each file there as its own required check. ' +
-      ISOLATED_REGRESSION_LIMITS +
-      ')',
-  );
   const run = new Set(tests.filter(t => specs.some(m => m(t))));
   return {
     run,

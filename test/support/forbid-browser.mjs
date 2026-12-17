@@ -1,4 +1,4 @@
-// Preloaded ONLY by `npm run test:unit` (node --import, after isolate-owner-data.mjs). Any attempt, inside the test process, to start
+// Preloaded ONLY by `npm run test:unit` (node --import, after isolate-state.mjs). Any attempt, inside the test process, to start
 // a Chrome/Chromium/Edge/headless-shell executable through child_process throws, so a browser-launching test cannot hide in the
 // fast unit suite: move it to test/e2e/ instead. Playwright launches the browser in-process through child_process.spawn, which is
 // the path hooked here (spawn, spawnSync, execFile, execFileSync, exec, execSync, fork).

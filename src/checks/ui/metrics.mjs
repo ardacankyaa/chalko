@@ -160,8 +160,6 @@ export const CAPTURE_METRICS = Object.freeze([
       'Visible elements whose aria-labelledby or aria-describedby references at least one nonexistent element ID (up to 5000 elements).',
   },
 ]);
-export const CAPTURE_METRIC_NAMES = Object.freeze(CAPTURE_METRICS.map(m => m.name));
-export const COUNT_METRICS = Object.freeze(CAPTURE_METRICS.filter(m => m.kind === 'count').map(m => m.name));
 /** sRGB rgb()/rgba()/color(srgb) strings as returned by getComputedStyle; anything else is null (reported as skipped, never guessed). */
 export const parseCssColor = c => {
   const n = v => (v === undefined ? 1 : v.endsWith('%') ? parseFloat(v) / 100 : +v);
@@ -170,12 +168,6 @@ export const parseCssColor = c => {
   m = /^color\(srgb\s+([\d.e-]+)\s+([\d.e-]+)\s+([\d.e-]+)(?:\s*\/\s*([\d.e-]+%?))?\s*\)$/.exec(c);
   return m ? [+m[1] * 255, +m[2] * 255, +m[3] * 255, n(m[4])] : null;
 };
-export const relativeLuminance = rgb =>
-  rgb
-    .slice(0, 3)
-    .map(v => v / 255)
-    .map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-    .reduce((n, v, i) => n + v * [0.2126, 0.7152, 0.0722][i], 0);
 export const contrastRatio = (a, b) => {
   const l = rgb =>
       rgb
@@ -859,18 +851,6 @@ export function parseTextSamples(value) {
     ? value.map(t => ({ text: t.text, ratio: t.ratio, need: t.need, ...(t.disabled ? { disabled: true } : {}) }))
     : [];
 }
-/** Measures the live page in place. Presses Tab first so :focus-visible styles apply to programmatic focus, then leaves no focus behind. */
-export async function measureCaptureMetrics(page) {
-  await page.keyboard.press('Tab');
-  try {
-    return buildMetricRecord(await page.evaluate('(' + measureInPage + ')(' + helpersSource() + ')'));
-  } finally {
-    await page.evaluate(() => {
-      document.activeElement?.blur?.();
-      scrollTo(0, 0);
-    });
-  }
-}
 /** Same measurement plus up to 3 short element descriptors per failing metric, as deterministic fix hints, and up to 24 (elements). */
 export async function measureCaptureMetricsWithExamples(page) {
   await page.keyboard.press('Tab');
@@ -900,121 +880,4 @@ export async function measureCaptureMetricsWithExamples(page) {
       scrollTo(0, 0);
     });
   }
-}
-/** Prompt block listing host-measured values. Empty metrics keep the previous prompt byte-identical. */
-export function metricsPrompt(metrics, metricInfo = {}) {
-  const views = Object.entries(metrics ?? {}).filter(([, m]) => m && Object.keys(m).length);
-  if (!views.length)
-    return (
-      '\nOpt-in UI/UX application is enabled. Add verification.check {"metric":"name","op":">=|<=|>|<|==","value":number or boolean} to an opportunity only when one of these host-measured capture metrics decides its criterion: ' +
-      JSON.stringify(metrics) +
-      '; otherwise omit it. Do not propose changes whose criterion these metrics already satisfy. Mark optional taste-only opportunities with "taste":true.'
-    );
-  const def = new Map(CAPTURE_METRICS.map(m => [m.name, m])),
-    seen = new Map();
-  const lines = views.map(
-    ([id, m]) =>
-      id +
-      ':\n' +
-      Object.entries(m)
-        .map(([k, v]) => {
-          const i = metricInfo?.[id]?.[k] ?? {},
-            unit = i.unit ?? def.get(k)?.unit;
-          if (!seen.has(k)) seen.set(k, i.method ?? def.get(k)?.method ?? '');
-          return (
-            ' - ' +
-            k +
-            ' = ' +
-            JSON.stringify(v) +
-            (unit ? ' ' + unit : '') +
-            (i.coverage ? ' [' + i.coverage + ']' : '')
-          );
-        })
-        .join('\n'),
-  );
-  return (
-    '\nOpt-in UI/UX application is enabled. Host-measured capture metrics per view (deterministic, current values):\n' +
-    lines.join('\n') +
-    '\nMetric methods:\n' +
-    [...seen]
-      .filter(([, m]) => m)
-      .map(([k, m]) => ' - ' + k + ': ' + m)
-      .join('\n') +
-    '\nAdd verification.check {"metric":"name","op":">=|<=|>|<|==","value":number or boolean} to an opportunity only with a metric listed above for that opportunity\'s own view, where op and value express the intended pass criterion. Otherwise omit check. If the current value already satisfies the intended criterion, do not propose that opportunity. These metrics are sampled measurements, not design judgment; absent metrics were not measured. Mark optional taste-only opportunities with "taste":true.'
-  );
-}
-/** The layout signals: measured flaws a reviewer would otherwise judge from pixels alone. */
-export const LAYOUT_METRICS = Object.freeze([
-  'layout.emptyBlocks',
-  'layout.rowMisaligned',
-  'layout.columnMisaligned',
-  'text.clipped',
-]);
-/** Up to three short element descriptors per documented metric; anything malformed is dropped rather than trusted. */
-export function parseMetricExamples(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([k, v]) => CAPTURE_METRIC_NAMES.includes(k) && Array.isArray(v))
-      .map(([k, v]) => [
-        k,
-        v
-          .filter(x => typeof x === 'string' && x.trim())
-          .slice(0, 3)
-          .map(x => x.slice(0, 120)),
-      ]),
-  );
-}
-/** Prompt block with the host-measured layout signals and optional neutral DOM structure context per view. Empty when neither is present. */
-export function layoutEvidencePrompt(metrics, examples = {}, structure = {}) {
-  const views = Object.entries(metrics ?? {}).filter(
-    ([, m]) => m && LAYOUT_METRICS.some(k => typeof m[k] === 'number'),
-  );
-  const structEntries = Object.entries(structure ?? {}).filter(([, s]) => s && typeof s === 'object');
-  if (!views.length && !structEntries.length) return '';
-  const def = new Map(CAPTURE_METRICS.map(m => [m.name, m.method]));
-  const parts = [];
-  if (views.length) {
-    const lines = views.map(
-      ([id, m]) =>
-        id +
-        ': ' +
-        LAYOUT_METRICS.filter(k => typeof m[k] === 'number')
-          .map(
-            k =>
-              k +
-              ' = ' +
-              m[k] +
-              (m[k] > 0 && examples?.[id]?.[k]?.length ? ' (' + examples[id][k].join('; ') + ')' : ''),
-          )
-          .join(', '),
-    );
-    parts.push(
-      '\nHost-measured layout signals from the page DOM (deterministic, current capture):\n' +
-        lines.join('\n') +
-        '\nSignal methods:\n' +
-        LAYOUT_METRICS.map(k => ' - ' + k + ': ' + def.get(k)).join('\n') +
-        '\nA count above zero is measured evidence of a visible flaw on that view: report it as a finding unless the image clearly contradicts the measurement. Zero means none was measured; it does not prove the view is clean.',
-    );
-  }
-  if (structEntries.length) {
-    const sLines = structEntries.map(
-      ([id, s]) =>
-        id +
-        ': h1Count=' +
-        s.h1Count +
-        ', headingSkips=' +
-        s.headingSkips +
-        ', fontFamilies=' +
-        s.fontFamilies +
-        (s.h1BodyRatio !== null ? ', h1BodyRatio=' + s.h1BodyRatio : '') +
-        ', repeatedCardGroups=' +
-        s.repeatedCardGroups,
-    );
-    parts.push(
-      '\nNeutral DOM structural & typographic context (judge against the brief and screenshots, not as standalone defects):\n' +
-        sLines.join('\n'),
-    );
-  }
-  return parts.join('');
 }

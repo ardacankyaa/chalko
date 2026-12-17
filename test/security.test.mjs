@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { exactSpec, hiddenCharacterIn, shown, tokensIn, unpinnedServers } from '../src/checks/security/rules.mjs';
 import { scanSecurity } from '../src/checks/security/scan.mjs';
 import { decide } from '../src/gate/decide.mjs';
@@ -232,4 +233,14 @@ test('security: false turns the check off, and anything but a boolean is refused
   assert.deepEqual([result.findings, result.coverage.filter(line => /security/.test(line))], [[], []]);
   await writeFile(join(root, 'chalko.config.json'), JSON.stringify({ security: { packs: ['secrets'] } }));
   await assert.rejects(discover(root), /Invalid security config in chalko\.config\.json: expected true or false/);
+});
+
+test("Chalko's own repository has no security findings and no file the scan could not read", async () => {
+  const repo = fileURLToPath(new URL('..', import.meta.url));
+  const { findings, skipped } = await scanSecurity(await discover(repo));
+  assert.deepEqual(
+    findings.map(finding => finding.rule + ' ' + finding.file + ':' + finding.line),
+    [],
+  );
+  assert.deepEqual(skipped, []);
 });

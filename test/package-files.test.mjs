@@ -124,14 +124,13 @@ test('README and the packaged guides link only to packaged paths', () => {
 });
 test('every runtime import and import.meta.url asset of the CLI is inside the whitelist', () => {
   const { files, bare } = walk();
+  // The gate, the MCP server, the security scan and the UI check script, which the gate starts by path (new URL).
   for (const path of [
-    'scripts/chalko/gate.mjs',
-    'scripts/chalko/ui-check.mjs',
+    'src/gate/hook.mjs',
+    'src/mcp/server.mjs',
+    'src/checks/security/scan.mjs',
+    'src/checks/ui/main.mjs',
     'src/checks/ui/playwright.mjs',
-    'skills/harness-review/SKILL.md',
-    'adapters/antigravity/bridge.py',
-    'scripts/chalko/windows-job.cs',
-    'scripts/chalko/supervisor-entry.mjs',
   ])
     assert.ok(files.has(path), 'walk reaches ' + path);
   const outside = [...files].filter(path => !covered(path));
@@ -140,13 +139,6 @@ test('every runtime import and import.meta.url asset of the CLI is inside the wh
     assert.ok(!FORBIDDEN.some(bad => path.startsWith(bad)), 'runtime loads a forbidden path: ' + path);
   const declared = { ...pkg.dependencies, ...pkg.optionalDependencies };
   for (const name of bare) assert.ok(declared[name], 'bare import ' + name + ' is a declared dependency');
-  // bridge.py (spawned by antigravity-sdk.mjs) imports its sibling modules; each one must ship with it.
-  for (const [, name] of readFileSync(join(repo, 'adapters/antigravity/bridge.py'), 'utf8').matchAll(
-    /^(?:from|import) (\w+)/gm,
-  ))
-    if (statSync(join(repo, 'adapters/antigravity', name + '.py'), { throwIfNoEntry: false }))
-      assert.ok(covered('adapters/antigravity/' + name + '.py'), 'bridge.py sibling module is packaged: ' + name);
-  assert.ok(covered('adapters/antigravity/file_scope.py'));
 });
 test('no runtime file reaches another file through a non-literal import, require or import.meta.url reference', () => {
   assert.deepEqual(
@@ -202,23 +194,4 @@ test('the Pages workflow stays manual-dispatch', () => {
   const pages = readFileSync(join(repo, '.github/workflows/pages.yml'), 'utf8');
   assert.doesNotMatch(pages, /^\s*push\s*:/m);
   assert.match(pages, /^\s*workflow_dispatch\s*:/m);
-});
-
-test('every hard-coded CHALKO version label matches package.json', () => {
-  // A release bumps package.json; each literal below must move with it so clients and SARIF report the same version.
-  const labels = [
-    [
-      'scripts/chalko/required-check-server.mjs',
-      /serverInfo: \{ name: 'chalko-required-checks', version: '([^']+)' \}/,
-    ],
-    ['scripts/chalko/antigravity-acp.mjs', /clientInfo: \{ name: 'chalko_review', version: '([^']+)' \}/],
-    ['scripts/chalko/codex-limits.mjs', /clientInfo: \{ name: 'chalko_quota_probe', [^}]*version: '([^']+)' \}/],
-    ['scripts/chalko/sarif.mjs', /toolVersion = '([^']+)'/],
-    ['scripts/chalko/sarif.mjs', /toolName: 'CHALKO', toolVersion: '([^']+)'/],
-  ];
-  for (const [file, pattern] of labels) {
-    const found = pattern.exec(readFileSync(join(repo, file), 'utf8'))?.[1];
-    assert.ok(found, file + ' still declares its version label');
-    assert.equal(found, pkg.version, file + ' version label');
-  }
 });

@@ -29,29 +29,19 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node --import ./test/support/isolate-owner-data.mjs --test --test-concurrency=4 \"test/**/*.test.mjs\"",
-    "test:unit": "node --import ./test/support/isolate-owner-data.mjs --import ./test/support/forbid-browser.mjs --test --test-concurrency=4 \"test/*.test.mjs\"",
-    "test:e2e": "node --import ./test/support/isolate-owner-data.mjs --test --test-concurrency=4 \"test/e2e/**/*.test.mjs\"",
+    "test": "node --import ./test/support/isolate-state.mjs --test --test-concurrency=4 \"test/**/*.test.mjs\"",
+    "test:unit": "node --import ./test/support/isolate-state.mjs --import ./test/support/forbid-browser.mjs --test --test-concurrency=4 \"test/*.test.mjs\"",
+    "test:e2e": "node --import ./test/support/isolate-state.mjs --test --test-concurrency=4 \"test/e2e/**/*.test.mjs\"",
     "check": "npm run test && npm run build",
     "format": "prettier --write \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json",
-    "format:check": "prettier --check \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json",
-    "chalko": "node scripts/chalko.mjs"
+    "format:check": "prettier --check \"**/*.{js,mjs,css,html}\" README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md \"docs/**/*.md\" package.json"
   },
   "bin": {
     "chalko": "bin/chalko.mjs"
   },
   "files": [
     "bin/",
-    "scripts/chalko.mjs",
-    "scripts/lib/",
-    "scripts/chalko/",
     "src/",
-    "adapters/antigravity/README.md",
-    "adapters/antigravity/bridge.py",
-    "adapters/antigravity/file_scope.py",
-    "adapters/antigravity/requirements.txt",
-    "skills/harness-review/SKILL.md",
-    "skills/design-direction/SKILL.md",
     "docs/COMPLETION-GATE.md",
     "docs/INTEGRATION.md",
     "docs/SECURITY-AND-PROTECTION.md",

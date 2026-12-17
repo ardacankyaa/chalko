@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseUiConfig } from '../../src/checks/ui/config.mjs';
 import { runUiCheck } from '../../src/checks/ui/run.mjs';
-import { pinConfig } from '../../src/state/config-pin.mjs';
+import { pinConfig } from '../support/pin-config.mjs';
 import { parseGateOptions } from '../../src/gate/options.mjs';
 import { runStop } from '../../src/gate/hook.mjs';
 
