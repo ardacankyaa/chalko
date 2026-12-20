@@ -235,6 +235,7 @@ export function trustedCheckLines(checks, root) {
       check =>
         check?.required !== false &&
         !check.blockedReason &&
+        !check.coverageGap &&
         Array.isArray(check.command) &&
         check.command.length > 0 &&
         check.command.length <= 16 &&

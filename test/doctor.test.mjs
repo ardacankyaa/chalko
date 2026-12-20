@@ -128,3 +128,28 @@ test('no hooks, no Git and no project checks are warnings; a UI check without a 
     0,
   );
 });
+
+test('a UI check that cannot render is reported by doctor, not taken for a working browser', async t => {
+  const root = await project(t);
+  const ui = extra => ({ id: 'chalko:ui', builtIn: true, command: ['node'], ...extra });
+  const diagnosed = async check => {
+    const deps = offline({
+      discover: async () => ({ root, files: [], checks: [check] }),
+      browserUnavailable: () => null,
+    });
+    return (await diagnose(root, { env: await env(t), deps })).find(
+      item => item.name === 'ui' || item.name === 'browser',
+    );
+  };
+  const configured = await diagnosed(
+    ui({ blockedReason: 'Nothing to render: ui.static has no index.html', blockedBy: 'target' }),
+  );
+  assert.deepEqual([configured.name, configured.level], ['ui', 'problem']);
+  assert.match(configured.detail, /ui\.static has no index\.html/);
+  const found = await diagnosed(
+    ui({ coverageGap: 'The rendered UI check did not run: package.json lists vite but it is not installed. Set ui.' }),
+  );
+  assert.deepEqual([found.name, found.level], ['ui', 'warn']);
+  assert.match(found.detail, /^the rendered UI check cannot run: package\.json lists vite/);
+  assert.deepEqual([(await diagnosed(ui({}))).name, (await diagnosed(ui({}))).level], ['browser', 'ok']);
+});

@@ -116,8 +116,13 @@ async function changedFiles(root, baseline, hashes) {
 async function runChecks(manifest, { deadline, execute }) {
   const findings = [];
   const ran = [];
+  const gaps = [];
   for (const check of manifest.checks.filter(c => c.required !== false)) {
     const subject = 'check ' + check.id;
+    if (check.coverageGap) {
+      gaps.push(check.coverageGap);
+      continue;
+    }
     if (check.blockedReason) {
       findings.push({
         key: findingKey('check', check.id),
@@ -200,7 +205,40 @@ async function runChecks(manifest, { deadline, execute }) {
         log: logTail(result.output),
       });
   }
-  return { findings, ran };
+  return { findings, ran, gaps };
+}
+
+/**
+ * A check that writes the project, such as a code generator or a formatter, leaves a revision other than the one Chalko read before
+ * the checks ran, and every other finding is about that earlier one. Ignored output and Chalko's own folder are outside the revision,
+ * so a check writing only those is fine. Returns the finding, or null when the revision is the one evaluated.
+ */
+async function changedByChecks(root, manifest, discoverProject) {
+  let after = null;
+  let reason = '';
+  try {
+    after = await discoverProject(root);
+  } catch (error) {
+    reason = 'Chalko could not read the project again after them: ' + error.message;
+  }
+  if (after && after.revision === manifest.revision) return null;
+  const before = { ...manifest.fileHashes, ...manifest.dependencyHashes };
+  const now = after ? { ...after.fileHashes, ...after.dependencyHashes } : {};
+  const paths = after
+    ? [...new Set([...Object.keys(before), ...Object.keys(now)])].filter(path => before[path] !== now[path]).sort()
+    : [];
+  const shown = paths.length
+    ? paths.slice(0, 5).join(', ') + (paths.length > 5 ? ' and ' + (paths.length - 5) + ' more' : '')
+    : 'large data files';
+  return {
+    key: findingKey('unstable', paths.join('\0') || reason || 'data'),
+    kind: 'unstable',
+    severity: 'high',
+    title: 'The checks changed the project while they ran, so their result is for a revision that is no longer there',
+    detail:
+      (reason || 'changed ' + shown) +
+      '. Run the generator or formatter before finishing, review what it wrote, and finish again on a stable project',
+  };
 }
 
 function configBlocked(detail, current) {
@@ -394,6 +432,9 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
         '.',
     );
 
+  // Read before the checks run, like every other input, so the snapshot holds one revision.
+  const testsRecord = await recordTestExpectations(root, manifest, { runByCheck: inventory.runByCheck });
+
   let checks = [];
   if (!manifest.checks.length) coverage.push('No project checks were found.');
   else if (!options.trustChecks)
@@ -401,7 +442,10 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
   else {
     const result = await runChecks(manifest, { deadline, execute: deps.execute ?? runCommand });
     findings.push(...result.findings);
+    coverage.push(...result.gaps);
     checks = result.ran;
+    const moved = checks.length ? await changedByChecks(root, manifest, deps.discoverProject ?? discover) : null;
+    if (moved) findings.push(moved);
   }
 
   if (options.requireTests) {
@@ -454,7 +498,7 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
       behavior: manifest.behaviorHashes ?? {},
       validators: inventory.paths,
       security: (security.all ?? []).map(finding => finding.key),
-      tests: await recordTestExpectations(root, manifest, { runByCheck: inventory.runByCheck }),
+      tests: testsRecord,
       views: reviewed.views,
     },
   };

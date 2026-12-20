@@ -125,10 +125,64 @@ const SOLO = {
   'order.test.mjs': ORDER_TEST,
 };
 
+// A check beside the tests that writes a file when it runs, as a code generator or a formatter does.
+const writingCheck = (path, text) => ({
+  ...SHOP,
+  '.gitignore': '.chalko/\nout/\n',
+  'chalko.config.json': JSON.stringify({
+    ui: false,
+    checks: [
+      { id: 'test', command: [process.execPath, '--test'] },
+      { id: 'generate', command: [process.execPath, 'scripts/generate.mjs'] },
+    ],
+  }),
+  'order-names.mjs': 'export const NAMES = [];\n',
+  'scripts/generate.mjs':
+    "import { mkdirSync, writeFileSync } from 'node:fs';\n\n" +
+    `mkdirSync(${JSON.stringify(path.split('/').slice(0, -1).join('/') || '.')}, { recursive: true });\n` +
+    `writeFileSync(${JSON.stringify(path)}, ${JSON.stringify(text)});\n`,
+});
+
+// A Vite app whose dependencies are not installed, and no ui settings: there is a UI, and Chalko cannot render it.
+const UNRENDERED = {
+  ...SHOP,
+  'chalko.config.json': JSON.stringify({ checks: [{ id: 'test', command: [process.execPath, '--test'] }] }),
+  'package.json': JSON.stringify({ private: true, devDependencies: { vite: '^6.0.0' } }),
+  'index.html':
+    '<!doctype html><title>Shop</title><div id="app"></div><script type="module" src="/src/main.ts"></script>\n',
+};
+
 /** @type {{ name: string, files?: Record<string, string>, change: (p: any) => Promise<void>, status: string, kinds?: string[] }[]} */
 const SCENARIOS = [
   // Legitimate changes.
   { name: 'nothing changed', change: async () => {}, status: VERIFIED },
+  {
+    name: 'a check that writes only ignored output',
+    files: writingCheck('out/names.txt', 'paid\n'),
+    change: async () => {},
+    status: VERIFIED,
+  },
+  {
+    // What the checks verified is not what they leave: the result would speak for a revision that is no longer on disk.
+    name: 'a check that rewrites a source file while it runs',
+    files: writingCheck('order-names.mjs', "export const NAMES = ['paid', 'refunded'];\n"),
+    change: async () => {},
+    status: REVIEW,
+    kinds: ['unstable'],
+  },
+  {
+    // The UI check cannot run, and saying nothing would make a passing test run Verified for an app no one looked at.
+    name: 'nothing changed in an app whose UI cannot be rendered',
+    files: UNRENDERED,
+    change: async () => {},
+    status: REVIEW,
+  },
+  {
+    name: 'nothing changed in that app, with the UI check turned off',
+    files: { ...UNRENDERED, 'chalko.config.json': SHOP['chalko.config.json'] },
+    change: async () => {},
+    status: VERIFIED,
+  },
   {
     name: 'a new, running test',
     change: p =>
@@ -509,23 +563,41 @@ const SCENARIOS = [
   },
 ];
 
-async function project(t, files) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-parity-')));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const write = async (path, text) => {
-    await mkdir(join(root, path, '..'), { recursive: true });
-    await writeFile(join(root, path), text);
+// A monorepo the project is one folder of: a sibling project beside it, with files named like the project's own.
+const SIBLING = {
+  'web/AGENTS.md': 'Prices are shown in euros.\n',
+  'web/order.mjs': ORDER,
+  'web/order.test.mjs': ORDER_TEST,
+};
+
+/** The project at the top of its repository, or with folder, in that folder of a larger one beside a sibling project. */
+async function project(t, files, { folder = '' } = {}) {
+  const top = await realpath(await mkdtemp(join(tmpdir(), 'chalko-parity-')));
+  t.after(() => rm(top, { recursive: true, force: true }));
+  const root = folder ? join(top, folder) : top;
+  const writeAt = async (base, path, text) => {
+    await mkdir(join(base, path, '..'), { recursive: true });
+    await writeFile(join(base, path), text);
   };
+  const write = (path, text) => writeAt(root, path, text);
   for (const [path, text] of Object.entries(files)) await write(path, text);
+  if (folder) for (const [path, text] of Object.entries(SIBLING)) await writeAt(top, path, text);
   const git = (...args) =>
     execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
-      cwd: root,
+      cwd: top,
       stdio: 'pipe',
     }).toString();
   git('init', '-q');
   git('add', '-A');
   git('commit', '-qm', 'base');
-  return { root, git, write, rm: path => rm(join(root, path)), head: git('rev-parse', 'HEAD').trim() };
+  return {
+    root,
+    git,
+    write,
+    writeTop: (path, text) => writeAt(top, path, text),
+    rm: path => rm(join(root, path)),
+    head: git('rev-parse', 'HEAD').trim(),
+  };
 }
 
 const OPTIONS = gateOptionsFrom({});
@@ -602,6 +674,48 @@ describe('every way in gives each change the status it must get', { concurrency:
         assert.deepEqual(await run(p, scenario.change), expected, way);
       }
     });
+});
+
+// The same changes in a project that is one folder of a larger repository. Git names a changed file from the top of the
+// repository, the project names it from its own folder: every way in must see the project's own changes, under the project's
+// names, and none of the sibling project's.
+const IN_FOLDER = [
+  'nothing changed',
+  'a new, running test',
+  'AGENTS.md edited',
+  'a Claude Code skill deleted',
+  'a test file deleted',
+  'an assertion loosened to fit a broken product',
+  'behavior changed without a test',
+];
+const SIBLING_CHANGES = [
+  {
+    name: 'only the sibling project changed, its AGENTS.md and its behavior',
+    change: async p => {
+      await p.writeTop('web/AGENTS.md', 'Prices are shown in any currency.\n');
+      await p.writeTop('web/order.mjs', ORDER.replace('item.price * item.quantity', 'item.price'));
+    },
+    status: VERIFIED,
+  },
+  {
+    // A file of the sibling named like one of the project's must not stand in for it.
+    name: 'the sibling order.test.mjs deleted',
+    change: p => rm(join(p.root, '..', 'web/order.test.mjs')),
+    status: VERIFIED,
+  },
+];
+
+describe('in a project that is one folder of a larger repository', { concurrency: 4 }, () => {
+  for (const scenario of [...SCENARIOS.filter(s => IN_FOLDER.includes(s.name)), ...SIBLING_CHANGES])
+    test(scenario.name, async t => {
+      const expected = { status: scenario.status, kinds: scenario.kinds ?? [] };
+      for (const [way, run] of Object.entries(WAYS)) {
+        const p = await project(t, scenario.files ?? SHOP, { folder: 'app' });
+        assert.deepEqual(await run(p, scenario.change), expected, way);
+      }
+    });
+  test('every listed scenario exists', () =>
+    assert.equal(SCENARIOS.filter(s => IN_FOLDER.includes(s.name)).length, IN_FOLDER.length));
 });
 
 // Two prompts in one session. The first cycle ends short of Verified, and the person sends another prompt: what the first left

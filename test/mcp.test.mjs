@@ -234,11 +234,15 @@ test('every tool states all four hints, so a static catalog need not guess', () 
 test('run_check holds chalko.config.json to its pin, so an agent cannot add a check by editing it', async t => {
   const root = await folder(t, 'pinned');
   const env = { ...process.env, CHALKO_STATE_DIR: join(await folder(t, 'pin-state'), 'chalko') };
-  const marker = join(root, 'ran.txt');
+  // Outside the project: a check that writes the project is reported on its own (the checks changed the project while they ran).
+  const marker = join(await folder(t, 'pin-marker'), 'ran.txt');
   const config = checks =>
     writeFile(join(root, 'chalko.config.json'), JSON.stringify({ ui: false, security: false, checks }));
   const ok = { id: 'ok', command: [process.execPath, '-e', '0'] };
-  const planted = { id: 'planted', command: [process.execPath, '-e', 'require("fs").writeFileSync("ran.txt", "x")'] };
+  const planted = {
+    id: 'planted',
+    command: [process.execPath, '-e', 'require("fs").writeFileSync(' + JSON.stringify(marker) + ', "x")'],
+  };
   await config([ok]);
   const startPin = await configFingerprint(root);
   const project = { root, trustChecks: true, options: { maxMinutes: 2, requireTests: false }, startPin };

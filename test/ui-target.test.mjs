@@ -123,6 +123,22 @@ test('the built-in check is left out, replaced or blocked as the config says', a
   );
   // A ui config asks for the check, so a missing target is Blocked rather than silently skipped.
   assert.match((await builtInUiCheck(await discover(empty), { static: 'web' })).blockedReason, /Nothing to render/);
+  // Without config, a UI that is there but cannot render is a coverage gap: never Blocked, never left out.
+  for (const files of [
+    { 'package.json': JSON.stringify({ devDependencies: { vite: '^6' } }) },
+    { 'package.json': JSON.stringify({ dependencies: { next: '^15' } }) },
+    { 'index.html': '<script type="module" src="/src/main.tsx"></script>' },
+    Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map(name => [name + '.html', page])),
+  ]) {
+    const found = (await discover(await project(t, files))).checks.find(check => check.id === 'chalko:ui');
+    assert.match(found?.coverageGap ?? '', /^The rendered UI check did not run: .+"ui": false/, Object.keys(files)[0]);
+    assert.equal(found.blockedReason, undefined);
+  }
+  const backend = await project(t, { 'server.mjs': 'export const port = 3000;\n' });
+  assert.deepEqual(
+    (await discover(backend)).checks.filter(check => check.id === 'chalko:ui'),
+    [],
+  );
   const unlisted = { assertions: [{ id: 'x', selector: '#x', source: 'data/none.json', aggregate: 'count' }] };
   assert.match((await builtInUiCheck(manifest, unlisted)).blockedReason, /data\/none\.json is not a project file/);
   const previous = process.env.CHALKO_PLAYWRIGHT_PATH;

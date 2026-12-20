@@ -132,7 +132,22 @@ export async function diagnose(root, { env = process.env, deps = {} } = {}) {
         'no project checks were found',
         'Add a test script to package.json or checks to chalko.config.json.',
       );
-    if (checks.some(check => check.id === UI_CHECK_ID)) {
+    const ui = checks.find(check => check.id === UI_CHECK_ID);
+    if (ui?.coverageGap)
+      add(
+        'ui',
+        'warn',
+        ui.coverageGap.replace(/^The rendered UI check did not run: /, 'the rendered UI check cannot run: '),
+        'Until then a result is Needs review, not Verified.',
+      );
+    else if (ui?.blockedReason && ui.blockedBy !== 'browser')
+      add(
+        'ui',
+        'problem',
+        ui.blockedReason,
+        'Fix ui in chalko.config.json; the rendered UI check is Blocked until then.',
+      );
+    else if (ui) {
       const missing = (deps.browserUnavailable ?? browserUnavailable)({ env });
       if (missing) add('browser', 'problem', missing, 'The rendered UI check is Blocked until this is fixed.');
       else add('browser', 'ok', 'the rendered UI check can start Chrome');

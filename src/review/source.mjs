@@ -3,7 +3,7 @@
 // across rounds.
 import { shown } from '../checks/security/rules.mjs';
 import { findingKey } from '../evaluate/finding-key.mjs';
-import { git } from '../platform/git.mjs';
+import { blobAt, git } from '../platform/git.mjs';
 import { askReviewer } from './agent.mjs';
 import { readProjectFile } from '../platform/files.mjs';
 import { block, dataNotice, newTag, readCriteria } from './project-text.mjs';
@@ -102,7 +102,7 @@ export function sourcePrompt({ sent, criteria, tag = newTag() }) {
 async function baseLines(root, base, path, run) {
   if (!base) return null;
   try {
-    return (await run(root, ['cat-file', 'blob', base + ':' + path])).split(/\r?\n/);
+    return (await run(root, ['cat-file', 'blob', blobAt(base, path)])).split(/\r?\n/);
   } catch {
     return null;
   }

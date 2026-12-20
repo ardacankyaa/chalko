@@ -306,27 +306,40 @@ export function formatReport(result) {
 /**
  * The built-in check for the project, or null. A configured chalko:ui check replaces it, and ui: false turns it off. Without a ui
  * config it runs only when there is something to render. Assertion sources are validator inputs: editing one is reported.
+ * A UI found without config that cannot be rendered, such as a Vite app whose dependencies are not installed, still gets the check,
+ * with coverageGap: nobody asked for the check, so it is not Blocked, but the result must not read as if the UI had been checked.
+ * blockedBy says what stops a blocked check: the target, an assertion source or the browser.
  */
 export async function builtInUiCheck(manifest, raw) {
   const config = parseUiConfig(raw);
   if (config === false || manifest.checks.some(check => check.id === UI_CHECK_ID)) return null;
   const target = await discoverUiTarget(manifest.root, config);
-  if (target.kind === 'none' && !config) return null;
-  const sources = [...new Set((config?.assertions ?? []).map(assertion => assertion.source))];
-  const missing = sources.find(source => !manifest.files.includes(source));
-  const blocked =
-    target.kind === 'none'
-      ? 'Nothing to render: ' + target.reason
-      : missing
-        ? 'The assertion source ' + missing + ' is not a project file'
-        : browserUnavailable();
-  return {
+  if (target.kind === 'none' && !config && !target.unavailable) return null;
+  const check = {
     id: UI_CHECK_ID,
     command: ['node', UI_CHECK_SCRIPT, '--root', '.'],
     cwd: manifest.root,
     required: true,
     builtIn: true,
-    ...(sources.length ? { protectedInputs: sources } : {}),
-    ...(blocked ? { blockedReason: blocked } : {}),
   };
+  if (target.kind === 'none' && !config)
+    return {
+      ...check,
+      coverageGap:
+        'The rendered UI check did not run: ' +
+        target.reason +
+        '. Make the UI renderable, configure ui in chalko.config.json, or set "ui": false if there is no UI to check.',
+    };
+  const sources = [...new Set((config?.assertions ?? []).map(assertion => assertion.source))];
+  const missing = sources.find(source => !manifest.files.includes(source));
+  const browser = target.kind === 'none' || missing ? null : browserUnavailable();
+  const blocked =
+    target.kind === 'none'
+      ? { blockedReason: 'Nothing to render: ' + target.reason, blockedBy: 'target' }
+      : missing
+        ? { blockedReason: 'The assertion source ' + missing + ' is not a project file', blockedBy: 'assertion' }
+        : browser
+          ? { blockedReason: browser, blockedBy: 'browser' }
+          : {};
+  return { ...check, ...(sources.length ? { protectedInputs: sources } : {}), ...blocked };
 }

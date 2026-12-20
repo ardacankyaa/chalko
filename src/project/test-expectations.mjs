@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import { closingQuote, doubleQuoted, rawPrefix } from './behavior.mjs';
 import { readProjectFile } from '../platform/files.mjs';
-import { deletedSince, git } from '../platform/git.mjs';
+import { blobAt, deletedSince, git } from '../platform/git.mjs';
 import { isTestFile, TEST_FILE } from './test-files.mjs';
 import { testRuns } from './test-runs.mjs';
 
@@ -513,7 +513,7 @@ export async function weakenedTests(
     if (record?.[path]) before.set(path, record[path]);
     else if (head) {
       // Not in the record (or no record): the version at the session's commit, if the file was there.
-      const text = await run(root, ['show', head + ':' + path]).catch(() => null);
+      const text = await run(root, ['show', blobAt(head, path)]).catch(() => null);
       if (text !== null) before.set(path, recorded(text, path, runByCheck));
       else if (record && baseline?.tests?.unrecorded) unread.push(path);
     } else unread.push(path);
