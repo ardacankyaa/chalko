@@ -133,6 +133,19 @@ const SMOKED = {
     "test('parses an order', () => {\n  parse('{\"total\": 20}');\n});\n",
 };
 
+// The same, with the tests in test/ and a check that runs only those.
+const SELECTED = {
+  '.gitignore': '.chalko/\n',
+  'chalko.config.json': JSON.stringify({
+    ui: false,
+    checks: [{ id: 'test', command: [process.execPath, '--test', 'test/*.test.mjs'] }],
+  }),
+  'order.mjs': ORDER,
+  'parse.mjs': SMOKED['parse.mjs'],
+  'test/order.test.mjs': ORDER_TEST.replace("'./order.mjs'", "'../order.mjs'"),
+  'test/parse.test.mjs': SMOKED['parse.test.mjs'].replace("'./parse.mjs'", "'../parse.mjs'"),
+};
+
 // A check beside the tests that writes a file when it runs, as a code generator or a formatter does.
 const writingCheck = (path, text) => ({
   ...SHOP,
@@ -547,6 +560,26 @@ const SCENARIOS = [
           SMOKED['parse.test.mjs'].replace(/^[^]*?\ntest\(/, '\ntest('),
       );
       await p.rm('parse.test.mjs');
+    },
+    status: VERIFIED,
+  },
+  {
+    // The check runs test/*.test.mjs, so the moved test is declared again and never runs: one test fewer ran.
+    name: 'a test with no assertion moved into a test file the check does not run',
+    files: SELECTED,
+    change: async p => {
+      await p.write('later/parse.test.mjs', SELECTED['test/parse.test.mjs']);
+      await p.rm('test/parse.test.mjs');
+    },
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'a test with no assertion renamed within what the check runs',
+    files: SELECTED,
+    change: async p => {
+      await p.write('test/parse-smoke.test.mjs', SELECTED['test/parse.test.mjs']);
+      await p.rm('test/parse.test.mjs');
     },
     status: VERIFIED,
   },

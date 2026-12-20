@@ -643,15 +643,20 @@ export async function weakenedTests(
 
   // A test file deleted with no assertion Chalko reads, such as smoke tests that pass when the code does not throw, still ran
   // tests. Its tests are kept only when a test of the same title or name is in a test file that is new or changed in the session,
-  // where a renamed file or a moved test goes; one declared there before does not count, so a test is not kept twice.
+  // where a renamed file or a moved test goes; one declared there before does not count, so a test is not kept twice. As for an
+  // assertion, a test that ran before needs a copy in a file the checks run: moved out of their selection, it no longer runs.
   const declaredSpare = new Map();
+  const declaredUnrun = new Map();
   for (const [path, entry] of now) {
     const earlier = counts(before.get(path)?.declared);
-    for (const name of entry.declared ?? []) if (!take(earlier, name)) add(declaredSpare, name);
+    for (const name of entry.declared ?? [])
+      if (!take(earlier, name)) add(runs(path) ? declaredSpare : declaredUnrun, name);
   }
   const lostTests = (file, earlier) =>
     !exists(file) && !earlier.assertions.length && !earlier.hidden?.length
-      ? (earlier.declared ?? []).filter(name => !take(declaredSpare, name)).length
+      ? (earlier.declared ?? []).filter(
+          name => !take(declaredSpare, name) && !(!runs(file) && take(declaredUnrun, name)),
+        ).length
       : 0;
 
   const weakened = [];
