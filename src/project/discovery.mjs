@@ -5,15 +5,15 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import { parseSecurityConfig } from '../checks/security/scan.mjs';
 import { builtInUiCheck } from '../checks/ui/run.mjs';
 import { readConfig } from './config.mjs';
-import { reviewCriteriaFiles } from './criteria.mjs';
+import { MAX_CRITERIA_FILES, reviewCriteriaFiles } from './criteria.mjs';
 import { deduplicateChecks, inspectRepository } from './repository.mjs';
 
 export const MAX_CHECKS = 30;
+export { MAX_CRITERIA_FILES };
 // Every key the file may hold. An unknown key is refused rather than ignored, so a typo or a key from Chalko 1.x does not look
 // like a setting that took effect.
 export const CONFIG_KEYS = Object.freeze(['$schema', 'checks', 'criteriaFiles', 'ui', 'security', 'regressionTests']);
 export const CHECK_KEYS = Object.freeze(['id', 'command', 'cwd']);
-export const MAX_CRITERIA_FILES = 20;
 const CHECK_ID = /^[a-zA-Z0-9:_./-]{1,120}$/;
 
 export function validCheckId(id) {
@@ -71,7 +71,7 @@ export async function resolveSafeCheckCwd(root, relCwd) {
 }
 
 /** The checks in chalko.config.json, validated and resolved. A configured check is always required. */
-async function configuredChecks(root, list) {
+export async function configuredChecks(root, list) {
   if (list === undefined) return [];
   if (!Array.isArray(list) || list.length > MAX_CHECKS)
     throw Error('checks in chalko.config.json must be an array of at most ' + MAX_CHECKS + ' checks');

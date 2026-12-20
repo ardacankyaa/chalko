@@ -9,10 +9,14 @@ import { ensureRealFolder } from '../platform/folder.mjs';
 
 /** The project's latest open findings, written by the gate and read by `chalko status` and `chalko accept`. */
 export const FINDINGS_RECORD = 'findings';
+/** The last time the gate could not run at all, so an older result is not read as the latest. */
+export const ERROR_RECORD = 'last-error';
 /** Findings a person accepted from a terminal. */
 export const ACCEPTED_RECORD = 'accepted';
 
-const MAX_RECORD_BYTES = 4 * 1024 * 1024;
+// A session record can hold two snapshots of the project (the cycle's baseline and the last cycle's end). At the inventory's limit of
+// 20,000 files a snapshot is about 6 MB, so this leaves room for both; the gate trims a record that still does not fit (hook.mjs).
+export const MAX_RECORD_BYTES = 32 * 1024 * 1024;
 const NAME = /^[a-z0-9][a-z0-9.-]{0,120}$/;
 
 const sha256 = text => createHash('sha256').update(text).digest('hex');

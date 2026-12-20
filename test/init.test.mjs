@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { run } from '../src/cli/init.mjs';
+import { initPlan, run } from '../src/cli/init.mjs';
 import { help as installHelp } from '../src/cli/install-hooks.mjs';
 import { help as mcpHelp } from '../src/cli/mcp.mjs';
 import { discover } from '../src/project/discovery.mjs';
@@ -122,4 +122,27 @@ test('the help for --trust-checks says it also gates the rendered UI check', () 
   for (const help of [installHelp, mcpHelp])
     assert.match(help.replace(/\s+/g, ' '), /--trust-checks .*the rendered UI check/);
   assert.doesNotMatch(mcpHelp, /only Chalko's own/);
+});
+
+test('init --write saves only a config the gate can read back, at the check limit and in folders with spaces', async t => {
+  const packages = count =>
+    Object.fromEntries([
+      ['package.json', JSON.stringify({ private: true, workspaces: ['packages/*'] })],
+      ...Array.from({ length: count }, (_, i) => [
+        'packages/' + (i === 0 ? 'my app' : 'p' + i) + '/package.json',
+        JSON.stringify({ name: 'p' + i, scripts: { test: 'node --test' } }),
+      ]),
+    ]);
+  const fits = await project(t, packages(29));
+  const found = (await initPlan(fits)).checks.length;
+  assert.ok(found <= 30, String(found));
+  await run([fits, '--write'], { print: () => {} });
+  const back = (await discover(fits)).checks.filter(check => !check.builtIn);
+  assert.equal(back.length, found);
+  assert.ok(back.some(check => check.packageDir === 'packages/my app'));
+
+  const over = await project(t, packages(40));
+  assert.ok((await initPlan(over)).checks.length > 30);
+  await assert.rejects(run([over, '--write'], { print: () => {} }), /at most 30 checks/);
+  await assert.rejects(readFile(join(over, 'chalko.config.json')), { code: 'ENOENT' });
 });

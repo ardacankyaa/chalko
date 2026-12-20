@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, writeFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { inspectRepository, fingerprint } from '../src/project/repository.mjs';
+import { discover } from '../src/project/discovery.mjs';
+import { installHashes } from '../src/project/validators.mjs';
 
 async function fixture(fn) {
   const root = await mkdtemp(join(tmpdir(), 'chalko-repository-'));
@@ -124,3 +126,21 @@ test('symlinked sources cannot escape the selected root', () =>
       await rm(external, { recursive: true, force: true });
     }
   }));
+
+test('a data file too large to review still counts as a change', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-data-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const big = n => JSON.stringify(Array.from({ length: 30000 }, (_, i) => i * n));
+  await writeFile(join(root, 'catalog.json'), big(1));
+  await writeFile(join(root, 'index.mjs'), 'export const a = 1;\n');
+  const before = installHashes(await discover(root));
+  assert.ok(Object.hasOwn(before, 'catalog.json'));
+  await writeFile(join(root, 'catalog.json'), big(2));
+  const after = installHashes(await discover(root));
+  assert.notEqual(after['catalog.json'], before['catalog.json']);
+  // The same text with CRLF line endings is the same file, as it is for source.
+  await writeFile(join(root, 'catalog.json'), big(2).replace(/,/g, ',\n'));
+  const lf = installHashes(await discover(root))['catalog.json'];
+  await writeFile(join(root, 'catalog.json'), big(2).replace(/,/g, ',\r\n'));
+  assert.equal(installHashes(await discover(root))['catalog.json'], lf);
+});

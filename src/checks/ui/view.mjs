@@ -14,8 +14,21 @@ const MEDIA_WAIT_MS = 10000;
 const MAX_SHOT_SIDE = 8000;
 const MAX_SHOT_PIXELS = 16777216;
 
+// A readable part, cut to a length a file name can carry, and a digest of the exact route and viewport: routes that read alike, such
+// as /reports/summary.html and /reports-summary.html, or that differ only in case or query, keep their own screenshot.
 export const viewId = (route, viewport) =>
-  (route.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'root') + '-' + viewport.join('x');
+  (route
+    .replace(/[^a-z0-9]+/gi, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 60)
+    .replace(/-$/, '') || 'root') +
+  '-' +
+  viewport.join('x') +
+  '-' +
+  createHash('sha256')
+    .update(route + '\0' + viewport.join('x'))
+    .digest('hex')
+    .slice(0, 8);
 export const sideOf = viewport => (viewport[0] < MOBILE_MAX_WIDTH ? 'mobile' : 'desktop');
 const clip = (value, max) => {
   const text = String(value).replace(/\s+/g, ' ').trim();
@@ -166,10 +179,30 @@ export async function inspectView(
     );
     if (originOf(page.url()) !== origin) view.notes.push('ended on another origin: ' + clip(page.url(), 120));
     // A client-rendered app can still be mounting after network idle: wait a bounded time for content, then judge once.
-    const visible = () =>
-      !!document.body &&
-      (!!document.body.innerText.trim() ||
-        !!document.querySelector('img,svg,canvas,video,iframe,input,button,select,textarea,object,embed'));
+    // Content is text a person can read or an element the browser paints: a hidden input, a display:none button, a transparent
+    // drawing or a control moved off the page is in the DOM and shows nothing.
+    // Text counts the same way, by its own boxes: text under opacity 0, moved off the page or in a transparent color is in
+    // innerText and shows nothing. At most 5,000 text nodes are looked at; a page with that many shows something long before.
+    const visible = () => {
+      if (!document.body) return false;
+      const onPage = box => box.width >= 2 && box.height >= 2 && box.right > 0 && box.bottom > 0;
+      const shown = element =>
+        element.checkVisibility ? element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : true;
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let node = walker.nextNode(), seen = 0; node && seen < 5000; node = walker.nextNode(), seen++) {
+        const parent = node.parentElement;
+        if (!parent || !node.nodeValue?.trim() || !shown(parent)) continue;
+        const color = getComputedStyle(parent).color;
+        if (color === 'transparent' || /^rgba\(.*,\s*0(?:\.0+)?\)$/.test(color)) continue;
+        range.selectNodeContents(node);
+        if ([...range.getClientRects()].some(onPage)) return true;
+      }
+      const painted = element => onPage(element.getBoundingClientRect()) && shown(element);
+      return [
+        ...document.querySelectorAll('img,svg,canvas,video,iframe,input,button,select,textarea,object,embed'),
+      ].some(painted);
+    };
     if (
       !(await page.waitForFunction(visible, null, { timeout: BLANK_WAIT_MS, polling: 100 }).then(
         () => true,

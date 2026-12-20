@@ -8,6 +8,7 @@
 // code. Otherwise it is the check: a validator whatever its name, so replacing it with process.exit(0) is an edited validator,
 // not a changed test.
 import { readProjectFile } from '../platform/files.mjs';
+import { blobAt } from '../platform/git.mjs';
 
 const MAX_BYTES = 1024 * 1024;
 
@@ -77,7 +78,7 @@ export async function formerValidators(root, paths, { snapshot = null, head = nu
   const found = new Set();
   if (!head) return found;
   for (const path of paths) {
-    const text = await run(root, ['show', head + ':' + path]).catch(() => null);
+    const text = await run(root, ['show', blobAt(head, path)]).catch(() => null);
     if (text !== null && !isTestFile(path, text, { runByCheck: runByCheck.has(path) })) found.add(path);
   }
   return found;

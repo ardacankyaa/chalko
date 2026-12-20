@@ -17,15 +17,41 @@ export async function readText(root, path, maxBytes) {
   return bytes ? bytes.toString('utf8') : null;
 }
 
-/** The criteria files that fit in maxChars together, in order. */
+/**
+ * The criteria files that fit in maxChars together, in order, and the ones left out. A criteria file states what the work must do, so
+ * a review without one is incomplete and says so.
+ * @returns {Promise<{ files: { path: string, content: string }[], omitted: string[] }>}
+ */
 export async function readCriteria(root, paths, maxChars) {
-  const out = [];
+  const files = [];
+  const omitted = [];
   let total = 0;
   for (const path of paths) {
     const content = await readText(root, path, maxChars);
-    if (content === null || total + content.length > maxChars) continue;
+    if (content === null || total + content.length > maxChars) {
+      omitted.push(path);
+      continue;
+    }
     total += content.length;
-    out.push({ path, content });
+    files.push({ path, content });
   }
-  return out;
+  return { files, omitted };
 }
+
+/**
+ * The coverage line for criteria files a review did not get, or none.
+ * @param {string} label
+ * @param {string[]} omitted
+ * @param {(path: string) => string} [shown] how a path is printed
+ */
+export const omittedCriteria = (label, omitted, shown = path => path) =>
+  omitted.length
+    ? [
+        label +
+          ' did not get the criteria ' +
+          (omitted.length === 1 ? 'file ' : 'files ') +
+          omitted.slice(0, 5).map(shown).join(', ') +
+          (omitted.length > 5 ? ' and ' + (omitted.length - 5) + ' more' : '') +
+          ': over its size limit.',
+      ]
+    : [];

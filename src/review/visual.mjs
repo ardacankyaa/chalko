@@ -7,8 +7,8 @@ import { shown } from '../checks/security/rules.mjs';
 import { EVIDENCE_DIR } from '../checks/ui/run.mjs';
 import { findingKey } from '../evaluate/finding-key.mjs';
 import { readProjectFile } from '../platform/files.mjs';
-import { askReviewer } from './agent.mjs';
-import { block, dataNotice, newTag, readCriteria } from './project-text.mjs';
+import { answerProblem, askReviewer } from './agent.mjs';
+import { block, dataNotice, newTag, omittedCriteria, readCriteria } from './project-text.mjs';
 
 const MAX_VIEWS = 8;
 // Claude rejects an image over 5 MB or 8000 px a side; the whole request stays well under its 32 MB.
@@ -136,18 +136,34 @@ const squash = value => String(value).toLowerCase().replace(/\s+/g, ' ').trim();
  * view that looks the same as then was already there.
  * @returns {Promise<{ findings: Record<string, any>[], coverage: string[] }>}
  */
-export async function reviewVisual({ root, views, criteria, reviewer, earlier = {} }, { ask = askReviewer } = {}) {
+export async function reviewVisual(
+  { root, views, criteria, reviewer, earlier = {}, timeoutMs },
+  { ask = askReviewer } = {},
+) {
+  const given = await readCriteria(root, criteria, MAX_CRITERIA_CHARS);
+  const coverage = omittedCriteria('Visual review', given.omitted);
   const reply = await ask(reviewer, {
     root,
-    prompt: visualPrompt(views, await readCriteria(root, criteria, MAX_CRITERIA_CHARS)),
+    prompt: visualPrompt(views, given.files),
     schema: VISUAL_SCHEMA,
     images: views.map(view => view.image),
+    ...(timeoutMs ? { timeoutMs } : {}),
   });
-  if (!reply.answer) return { findings: [], coverage: ['Visual review did not run: ' + reply.reason + '.'] };
+  if (!reply.answer)
+    return { findings: [], coverage: [...coverage, 'Visual review did not run: ' + reply.reason + '.'] };
+  const problem = answerProblem(reply.answer, 'reviewedViews');
+  if (problem)
+    return {
+      findings: [],
+      coverage: [
+        ...coverage,
+        'Visual review gave an answer in another shape than asked for (' + problem + '), so it counts as not run.',
+      ],
+    };
   const byId = new Map(views.map(view => [view.id, view]));
   const findings = [];
   let unplaced = 0;
-  for (const item of (Array.isArray(reply.answer.findings) ? reply.answer.findings : []).slice(0, MAX_FINDINGS)) {
+  for (const item of reply.answer.findings.slice(0, MAX_FINDINGS)) {
     const view = byId.get(item?.view);
     if (!view || !SEVERITIES.includes(item.severity) || typeof item.title !== 'string') {
       unplaced++;
@@ -165,10 +181,9 @@ export async function reviewVisual({ root, views, criteria, reviewer, earlier = 
       ...(earlier[view.id] === view.hash ? { preexisting: true } : {}),
     });
   }
-  const coverage = [];
   if (unplaced)
     coverage.push(unplaced + ' visual review finding(s) did not name a view they were given and were left out.');
-  const seen = new Set(Array.isArray(reply.answer.reviewedViews) ? reply.answer.reviewedViews : []);
+  const seen = new Set(reply.answer.reviewedViews);
   const unseen = views.filter(view => !seen.has(view.id)).map(view => view.id);
   if (unseen.length) coverage.push('The visual reviewer did not confirm looking at ' + unseen.join(', ') + '.');
   return { findings, coverage };

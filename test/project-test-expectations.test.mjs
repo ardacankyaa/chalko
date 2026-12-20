@@ -9,7 +9,12 @@ import { decide } from '../src/gate/decide.mjs';
 import { parseGateOptions } from '../src/gate/options.mjs';
 import { discover } from '../src/project/discovery.mjs';
 import { installHashes } from '../src/project/validators.mjs';
-import { expectationsOf, recordTestExpectations, weakenedTests } from '../src/project/test-expectations.mjs';
+import {
+  declarationsOf,
+  expectationsOf,
+  recordTestExpectations,
+  weakenedTests,
+} from '../src/project/test-expectations.mjs';
 
 const CART =
   'export function total(items) {\n  return items.reduce((sum, item) => sum + item.price * item.quantity, 0);\n}\n';
@@ -474,7 +479,7 @@ test('a record in an earlier format is not compared; Git gives the earlier versi
     weakened: [],
     unread: [],
   });
-  assert.equal((await recordTestExpectations(p.root, now)).format, 5);
+  assert.equal((await recordTestExpectations(p.root, now)).format, 6);
   // A 2.0.2 record (format 2) kept quotes as written, so it is not compared either.
   const older = {
     ...baseline,
@@ -792,4 +797,21 @@ test('an assertion holds the literal constants of its file it reads; other const
     of('const want = 20\n\nfunc TestTotal(t *testing.T) {\n\tassert.Equal(t, want, total())\n}\n', 'cart_test.go'),
     of('const want = 4\n\nfunc TestTotal(t *testing.T) {\n\tassert.Equal(t, want, total())\n}\n', 'cart_test.go'),
   );
+});
+
+test('test declarations are read by title or name in each language, and not from comments', () => {
+  assert.deepEqual(
+    declarationsOf(
+      "test('parses', () => {});\nit(\"keeps `ticks`\", () => {});\n// test('commented out', () => {});\n" +
+        "describe('suite', () => {\n  test.only('focused', () => {});\n});\nassertions.push(x);\n",
+      'a.test.mjs',
+    ),
+    ['parses', 'keeps `ticks`', 'focused'],
+  );
+  assert.deepEqual(declarationsOf('def helper():\n    pass\n\ndef test_parse():\n    parse("{}")\n', 'test_a.py'), [
+    'test_parse',
+  ]);
+  assert.deepEqual(declarationsOf('func TestParse(t *testing.T) {\n\tParse("{}")\n}\n', 'a_test.go'), ['TestParse']);
+  assert.deepEqual(declarationsOf('#[test]\nfn parses() {\n    parse("{}");\n}\n', 'tests/a.rs'), ['parses']);
+  assert.deepEqual(declarationsOf('@Test\npublic void parses() {\n  parse("{}");\n}\n', 'ATest.java'), ['parses']);
 });

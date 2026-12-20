@@ -105,6 +105,7 @@ function staticTarget(dir, pages, routes) {
     if (build.length)
       return {
         kind: 'none',
+        unavailable: true,
         reason: name + ' loads build-time sources (' + build.slice(0, 3).join(', ') + '); set ui.url and ui.start',
       };
   }
@@ -114,6 +115,8 @@ function staticTarget(dir, pages, routes) {
 /**
  * The render target: { kind: 'server', ... }, { kind: 'static', dir, routes } or { kind: 'none', reason }. Reads files only.
  * Without config, a root index.html (or up to MAX_ROOT_PAGES root-level pages) or a Next or Vite dependency is the target.
+ * A none target with unavailable set is a UI Chalko found and cannot render as things stand, such as a Vite app whose
+ * dependencies are not installed; without it there is no UI, or ui is false.
  */
 export async function discoverUiTarget(root, config) {
   if (config === false) return { kind: 'none', reason: 'ui is false in chalko.config.json' };
@@ -131,7 +134,7 @@ export async function discoverUiTarget(root, config) {
   }
   if (!ui.static) {
     const framework = await detectFramework(root);
-    if (framework?.missing) return { kind: 'none', reason: framework.missing };
+    if (framework?.missing) return { kind: 'none', unavailable: true, reason: framework.missing };
     if (framework)
       return {
         kind: 'server',
@@ -144,12 +147,12 @@ export async function discoverUiTarget(root, config) {
       };
   }
   const dir = resolve(root, ui.static ?? '.');
-  if (!inside(root, dir)) return { kind: 'none', reason: 'ui.static is outside the project' };
+  if (!inside(root, dir)) return { kind: 'none', unavailable: true, reason: 'ui.static is outside the project' };
   const index = await readPage(dir, 'index.html');
   if (index !== null) return staticTarget(dir, [{ name: 'index.html', html: index }], ui.routes ?? ['/']);
   // Configured routes name the pages, so a missing index.html does not matter; a missing page fails the check itself.
   if (ui.routes) return { kind: 'static', dir, routes: ui.routes };
-  if (ui.static) return { kind: 'none', reason: 'ui.static has no index.html; set ui.routes' };
+  if (ui.static) return { kind: 'none', unavailable: true, reason: 'ui.static has no index.html; set ui.routes' };
   const pages = (await readdir(dir, { withFileTypes: true }))
     .filter(
       entry =>
@@ -161,6 +164,7 @@ export async function discoverUiTarget(root, config) {
   if (pages.length > MAX_ROOT_PAGES)
     return {
       kind: 'none',
+      unavailable: true,
       reason:
         pages.length + ' root HTML files and no index.html (' + pages.slice(0, 3).join(', ') + ', …); set ui.routes',
     };

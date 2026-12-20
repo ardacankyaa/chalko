@@ -6,7 +6,13 @@ import { randomUUID } from 'node:crypto';
 import { atomicWrite } from '../platform/atomic-write.mjs';
 import { outputFolder } from '../platform/folder.mjs';
 import { readConfigPin } from '../state/config-pin.mjs';
-import { ACCEPTED_RECORD, FINDINGS_RECORD, openProjectState, sessionRecordName } from '../state/store.mjs';
+import {
+  ACCEPTED_RECORD,
+  ERROR_RECORD,
+  FINDINGS_RECORD,
+  openProjectState,
+  sessionRecordName,
+} from '../state/store.mjs';
 import { captureBaseline, evaluate } from '../evaluate/evaluate.mjs';
 import { sessionHead } from '../platform/git.mjs';
 import { decide, STATUS } from './decide.mjs';
@@ -26,6 +32,32 @@ const SCHEMA = 1;
 
 /** Antigravity reports these for an ordinary finish; errors and step limits are not a model stop and are not gated. */
 const ANTIGRAVITY_FINISH = new Set(['model_stop', 'no_tool_call']);
+
+/**
+ * Writes a session record. One too large to keep has its snapshots cut down to the commit they started from: the next stop then counts
+ * changes from that commit, and says so (evaluate.mjs), rather than the gate failing.
+ */
+async function writeSession(state, name, record) {
+  try {
+    await state.write(name, record);
+  } catch (error) {
+    if (!/too large/.test(error?.message ?? '')) throw error;
+    const trim = snapshot =>
+      snapshot && {
+        head: snapshot.head ?? null,
+        files: null,
+        validators: [],
+        source: snapshot.source,
+        trimmed: true,
+        ...(snapshot.hold ? { hold: snapshot.hold } : {}),
+      };
+    await state.write(name, {
+      ...record,
+      carry: trim(record.carry),
+      ...(record.cycle ? { cycle: { ...record.cycle, baseline: trim(record.cycle.baseline), review: null } } : {}),
+    });
+  }
+}
 
 function newCycle(baseline, turnId = null) {
   return { id: randomUUID(), turnId, baseline, rounds: 0, lastFingerprint: null };
@@ -53,7 +85,7 @@ export async function runPrompt({ harness, input, root, deps = {}, env = process
     return { recorded: false, reason: 'same-turn' };
   const baseline = await (deps.captureBaseline ?? captureBaseline)(target);
   const hold = activeHold(record?.hold ?? null, await state.read(RELEASED_RECORD));
-  await state.write(name, {
+  await writeSession(state, name, {
     schema: SCHEMA,
     harness,
     sessionId: event.sessionId,
@@ -161,7 +193,8 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
   });
   // A final allow ends the cycle. The next stop without a new prompt starts a fresh one with its own rounds, from the project as
   // this cycle left it.
-  await state.write(
+  await writeSession(
+    state,
     name,
     verdict.decision === 'continue'
       ? {
@@ -199,6 +232,20 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
 }
 
 /**
+ * Records that the gate could not run, where the project's state can be opened, so `chalko status` does not show the result before
+ * it as the latest. The findings and holds of earlier stops are left as they are. Never rejects.
+ */
+async function recordFailure({ root, harness, message, env, deps }) {
+  try {
+    if (!root) return;
+    const state = await (deps.openState ?? openProjectState)(await realpath(root), { env });
+    await state.write(ERROR_RECORD, { schema: SCHEMA, at: new Date().toISOString(), harness, error: message });
+  } catch {
+    // The allow object is still printed: a broken gate must never trap a session.
+  }
+}
+
+/**
  * `chalko gate` entry point. Reads one hook event from stdin and prints exactly one JSON object. Every failure prints an allow
  * object with the reason, so the agent can always stop.
  */
@@ -207,10 +254,13 @@ export async function gateMain(
   { stdin = process.stdin, write = text => process.stdout.write(text), env = process.env, deps = {} } = {},
 ) {
   let harness = null;
+  let root = null;
   try {
     const parsed = parseGateOptions(expandEncodedArgs(argv));
     harness = parsed.harness;
+    root = parsed.root;
     const input = await readBoundedJson(stdin);
+    root ??= typeof input?.cwd === 'string' ? input.cwd : null;
     if (parsed.promptSnapshot) {
       await runPrompt({ harness, input, root: parsed.root, deps, env });
       write('{}\n');
@@ -223,6 +273,7 @@ export async function gateMain(
     const message =
       'Chalko could not run the gate, so the work was not verified: ' + clip(error?.message ?? error, 300);
     const output = harness ? formatDecision(harness, { decision: 'allow', message }) : { systemMessage: message };
+    await recordFailure({ root, harness, message, env, deps });
     write(JSON.stringify(output) + '\n');
     return 0;
   }

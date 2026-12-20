@@ -66,8 +66,9 @@ A check with the `id` of a discovered one replaces it.
 | `assertions`          | up to 16 rendered values bound to project data                                        |
 | `journeys`            | up to 8 interactions and their expected results                                       |
 
-A viewport under 768 px wide is mobile. Every threshold above its default is printed in the report, so a loosened check
-is never silent.
+A viewport under 768 px wide is mobile. Every threshold above its default is listed under the UI check in the gate and
+check reports, `chalko check --json` and MCP `run_check`, even when the check passes, so a loosened check is never
+silent. Coverage limits, such as a page longer than its screenshot, are listed the same way.
 
 ### Thresholds
 

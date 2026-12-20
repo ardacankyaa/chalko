@@ -2,7 +2,7 @@
 // person exempted it. A reference is evidence that the test exercises the file, not proof.
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
-import { changedSince, git } from '../platform/git.mjs';
+import { blobAt, changedSince, git } from '../platform/git.mjs';
 import { behaviorHash } from './behavior.mjs';
 import { CONFIG_FILE, readConfig } from './config.mjs';
 import { checkEntries, checkTargetFiles } from './protection.mjs';
@@ -246,7 +246,7 @@ async function layoutOnlyChanges(root, paths, { manifest, snapshot, base, run })
     let before = null;
     if (snapshot) before = snapshot.behavior?.[path] ?? null;
     else if (base && reads++ < MAX_BASE_READS)
-      before = await run(root, ['cat-file', 'blob', base + ':' + path]).then(
+      before = await run(root, ['cat-file', 'blob', blobAt(base, path)]).then(
         text => behaviorHash(text, path),
         () => null,
       );

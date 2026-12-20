@@ -19,6 +19,7 @@ import { expandEncodedArgs, parseGateOptions } from '../src/gate/options.mjs';
 import { decide } from '../src/gate/decide.mjs';
 import { continuationReason } from '../src/gate/report.mjs';
 import { gateMain, runPrompt, runStop } from '../src/gate/hook.mjs';
+import { run as statusCommand, status } from '../src/cli/status.mjs';
 
 const { options: OPTIONS } = parseGateOptions(['--harness', 'claude']);
 
@@ -592,4 +593,83 @@ test('the review state goes from one stop to the next in the cycle, and a new pr
   await runPrompt({ harness: 'claude', input: prompt(root), root: null, options: OPTIONS, deps });
   await runStop({ harness: 'claude', input: stop(root), root: null, options: OPTIONS, deps });
   assert.equal(deps.calls[2].review, null);
+});
+
+test('a check whose program is missing is Blocked; a project check that exits 2 failed', async t => {
+  const root = await project(t);
+  const run = async command => {
+    await writeFile(join(root, 'chalko.config.json'), JSON.stringify({ ui: false, checks: [{ id: 'test', command }] }));
+    const result = await evaluate({ root, baseline: null, options: { ...OPTIONS, trustChecks: true } });
+    return { kinds: result.findings.map(item => item.kind), result };
+  };
+  const missing = await run(['chalko-no-such-program-for-this-test']);
+  assert.deepEqual(missing.kinds, ['blocked']);
+  assert.match(missing.result.findings[0].title, /check test could not run/);
+  assert.match(missing.result.findings[0].detail, /\S/);
+  assert.equal(decide(missing.result, { rounds: 0 }, OPTIONS).status, 'Blocked');
+  // Exit 2 from the project's own command is a failure like any other; only Chalko's own checks use it for could not run.
+  const two = await run([process.execPath, '-e', 'process.exit(2)']);
+  assert.deepEqual(two.kinds, ['check']);
+});
+
+test('a stop the gate could not evaluate is shown beside the result before it, which it does not replace', async t => {
+  const root = await project(t);
+  const env = { ...process.env };
+  const gate = async evaluated => {
+    const stdin = new PassThrough();
+    stdin.end(JSON.stringify(stop(root)));
+    let output = '';
+    await gateMain(['--harness', 'claude', '--trust-checks'], {
+      stdin,
+      write: text => (output += text),
+      env,
+      deps: { evaluate: evaluated },
+    });
+    return JSON.parse(output);
+  };
+  await gate(async () => ({ findings: [], coverage: [], fingerprint: 'f', snapshot: null, checks: [] }));
+  const verified = await status(root, { env });
+  assert.equal(verified.last.status, 'Verified');
+  assert.equal(verified.failedSince, undefined);
+  const failed = await gate(async () => {
+    throw Error('Configured criteria must be inventoried repository paths');
+  });
+  assert.match(failed.systemMessage, /could not run the gate/);
+  const after = await status(root, { env });
+  assert.equal(after.last.status, 'Verified', 'the earlier result and its findings are kept');
+  assert.match(after.failedSince.error, /Configured criteria must be inventoried/);
+  const lines = [];
+  await statusCommand([root], { print: line => lines.push(line), env });
+  assert.match(lines.join('\n'), /Since then: {2}the gate could not run \(.+\): Chalko could not run the gate/);
+});
+
+test('a snapshot of a project at the inventory limit is kept, and one too large still lets the gate run', async t => {
+  const root = await project(t);
+  const env = { ...process.env, CHALKO_STATE_DIR: join(await project(t), 'state') };
+  const path = i => 'packages/app-' + (i % 40) + '/src/components/feature-' + i + '/component-file-' + i + '.tsx';
+  const map = Object.fromEntries(Array.from({ length: 20000 }, (_, i) => [path(i), 'a'.repeat(64)]));
+  const snapshot = { head: null, files: map, behavior: map, validators: [], source: 'prompt' };
+  const state = await openProjectState(root, { env });
+  await state.write('session-big', { cycle: { baseline: snapshot }, carry: snapshot });
+  assert.equal(Object.keys((await state.read('session-big')).carry.files).length, 20000);
+
+  // A store that refuses big records: the prompt baseline is cut to its commit, and the stop says what that costs.
+  const small = {
+    ...state,
+    write: async (name, data) => {
+      if (JSON.stringify(data).length > 100000) throw Error('State record is too large: ' + name);
+      return state.write(name, data);
+    },
+  };
+  const deps = {
+    openState: async () => small,
+    captureBaseline: async () => ({ ...snapshot, head: 'abc' }),
+  };
+  assert.deepEqual(await runPrompt({ harness: 'claude', input: prompt(root), root: null, deps, env }), {
+    recorded: true,
+  });
+  const kept = (await state.read(sessionRecordName('claude', 's1'))).cycle.baseline;
+  assert.deepEqual(kept, { head: 'abc', files: null, validators: [], source: 'prompt', trimmed: true });
+  const result = await evaluate({ root, baseline: kept, options: { ...OPTIONS, trustChecks: false } });
+  assert.match(result.coverage.join('\n'), /too large to keep, so changes count from the last commit/);
 });

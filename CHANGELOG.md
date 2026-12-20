@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+Verified now means every check that applies ran on the revision the result names. Cases an independent review found where
+that did not hold are fixed.
+
+### Fixed
+
+- In a project that is one folder of a larger repository, the Git comparison named files from the top of the repository
+  while the project named them from its own folder. An edited validator there went unseen, and a change in a sibling
+  folder was blamed on the project. Paths are now the project's own throughout.
+- A check that writes the project while it runs, such as a generator or formatter, is reported: the result would speak for
+  a revision that is no longer on disk. Writing ignored output is fine.
+- A UI Chalko finds but cannot render without `ui` settings, such as a Vite or Next app whose dependencies are not
+  installed, is a coverage gap instead of a silent pass. `chalko doctor` reports it, and a configured UI target that
+  cannot render.
+- A deleted test file with no assertion Chalko reads, such as a smoke test that passes when the code does not throw, is
+  reported, unless its tests are declared in another changed test file. Git-based results list deleted files as changes.
+- An MCP server started before the first commit counts from the project as it was then, not from the first commit made
+  later.
+- A page that paints nothing is blank even when its DOM holds hidden elements, such as a hidden input.
+- Data files over 256 KiB count as changes, and the security scan reads the ones the session changed.
+- A criteria file left out of a review prompt, and a reviewer answer that is not in the shape asked for, are coverage gaps
+  instead of a clean review.
+- A check whose program cannot start is Blocked, not a failure the agent is sent back for.
+- Any number of criteria files found by name is accepted; the limit of 20 applies to the ones `chalko.config.json` adds.
+  When the gate cannot run at all, `chalko status` and MCP `gate_status` show that beside the earlier result.
+- `chalko init --write` writes only a config that discovery reads back, and a package folder with a space gets a valid
+  check id.
+- Routes that read alike, such as `/reports/summary.html` and `/reports-summary.html`, keep their own screenshots.
+- A passing UI check keeps its loosened thresholds and coverage limits in the reports, `chalko check` and MCP.
+- Reviews get only what is left of the time budget, so they end within the Stop hook's timeout.
+- An unchanged project no longer reads every test's earlier version from Git on each stop, and the snapshot of a project
+  near the 20,000-file limit is kept.
+- The product site passes Chalko's own UI check at 390 and 320 px.
+
 ## 2.0.3 (2026-12-18)
 
 The same change now gets the same status from every way in, and fewer legitimate changes are sent back.

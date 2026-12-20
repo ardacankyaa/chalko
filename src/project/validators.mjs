@@ -45,9 +45,11 @@ export async function validatorInventory(manifest) {
   };
 }
 
-/** The hashes an install pin records: line-ending-normalized review hashes, plus raw hashes of dependency files too large to review. */
+/** The hashes change accounting compares: line-ending-normalized hashes of the source files and of the data files too large to
+ * review (dependency files among them), so a changed catalog counts as a change even though no reviewer reads it. */
 export function installHashes(manifest) {
   return {
+    ...(manifest.dataHashes ?? {}),
     ...(manifest.dependencyReviewHashes ?? manifest.dependencyHashes ?? {}),
     ...(manifest.fileReviewHashes ?? manifest.fileHashes),
   };

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { askReviewer, readAnswer, reviewCommand } from '../src/review/agent.mjs';
 import { reviewSource, sourcePrompt } from '../src/review/source.mjs';
-import { renderedViews } from '../src/review/visual.mjs';
+import { renderedViews, reviewVisual } from '../src/review/visual.mjs';
 import { evaluate } from '../src/evaluate/evaluate.mjs';
 import { decide } from '../src/gate/decide.mjs';
 import { parseGateOptions } from '../src/gate/options.mjs';
@@ -313,4 +313,92 @@ test('a changed file over the size limit is named as not reviewed, however large
   );
   assert.deepEqual(result.coverage, ['Source review did not read src/big.js, src/huge.js: over its size limit.']);
   assert.doesNotMatch(calls[0].prompt, /xxxxxxxx/);
+});
+
+test('a criteria file left out of the prompt is named, and a malformed answer clears nothing', async t => {
+  // Non-ASCII text near the limit: the limit counts what the reviewer reads.
+  const root = await project(t, {
+    'src/cart.js': CART,
+    'CRITERIA.md': 'Totals include quantity.\n',
+    'docs/STYLE.md': 'Ünïcödé çritéria. '.repeat(1800),
+  });
+  const read = { findings: [], reviewedFiles: ['src/cart.js'], summary: '' };
+  const source = answer =>
+    reviewSource(
+      {
+        root,
+        paths: ['src/cart.js'],
+        criteria: ['CRITERIA.md', 'docs/STYLE.md'],
+        base: null,
+        reviewer: { agent: 'claude' },
+      },
+      { ask: answering({ answer }).ask },
+    );
+  const sent = await source(read);
+  assert.deepEqual(sent.findings, []);
+  assert.deepEqual(sent.coverage, ['Source review did not get the criteria file docs/STYLE.md: over its size limit.']);
+
+  for (const answer of [
+    { ...read, findings: 'none found' },
+    { ...read, findings: [finding(), 'and one more'] },
+    { ...read, reviewedFiles: 'src/cart.js' },
+    { findings: [], summary: '' },
+  ]) {
+    const result = await source(answer);
+    assert.deepEqual(result.findings, [], JSON.stringify(answer));
+    assert.ok(
+      result.coverage.some(line => /^Source review gave an answer in another shape than asked for/.test(line)),
+      JSON.stringify(result.coverage),
+    );
+  }
+
+  const view = { id: 'home-1280x800', route: '/', viewport: [1280, 800], image: join(root, 'x.png'), hash: 'h' };
+  const visual = answer =>
+    reviewVisual(
+      { root, views: [view], criteria: ['docs/STYLE.md'], reviewer: { agent: 'claude' } },
+      { ask: answering({ answer }).ask },
+    );
+  assert.deepEqual((await visual({ findings: [], reviewedViews: [view.id], summary: '' })).coverage, [
+    'Visual review did not get the criteria file docs/STYLE.md: over its size limit.',
+  ]);
+  const malformed = await visual({ findings: { view: view.id }, reviewedViews: [view.id], summary: '' });
+  assert.ok(
+    malformed.coverage.some(line => /^Visual review gave an answer in another shape than asked for/.test(line)),
+  );
+});
+
+test('a review gets only the time left of the gate budget, and is skipped when too little is left', async t => {
+  const root = await project(t, { 'src/cart.js': CART });
+  const base = commit(root);
+  await writeFile(join(root, 'src/cart.js'), CART.replace('item.price', 'item.price * item.qty'));
+  const baseline = { head: base, files: null, validators: [] };
+  const run = async checkMs => {
+    let clock = 1_000_000;
+    const { ask, calls } = answering({ answer: { findings: [], reviewedFiles: ['src/cart.js'], summary: '' } });
+    const result = await evaluate(
+      { root, baseline, options: { ...OPTIONS, maxMinutes: 1 } },
+      {
+        ask,
+        now: () => clock,
+        discoverProject: async () => ({
+          root,
+          files: ['src/cart.js'],
+          checks: [{ id: 'test', command: ['npm', 'test'] }],
+        }),
+        // A slow check: the clock moves on while it runs.
+        execute: async () => {
+          clock += checkMs;
+          return { status: 'passed', exitCode: 0, output: '' };
+        },
+      },
+    );
+    return { result, calls };
+  };
+  // With --max-minutes 1 the hook allows 180 s. The review must end within it, with time left to write the report.
+  const quick = await run(10_000);
+  assert.equal(quick.calls.length, 1);
+  assert.ok(quick.calls[0].timeoutMs <= 110_000, String(quick.calls[0].timeoutMs));
+  const slow = await run(100_000);
+  assert.equal(slow.calls.length, 0);
+  assert.match(slow.result.coverage.join('\n'), /too little of the time budget was left for source review/);
 });

@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import { closingQuote, doubleQuoted, rawPrefix } from './behavior.mjs';
 import { readProjectFile } from '../platform/files.mjs';
-import { deletedSince, git } from '../platform/git.mjs';
+import { blobAt, deletedSince, git } from '../platform/git.mjs';
 import { isTestFile, TEST_FILE } from './test-files.mjs';
 import { testRuns } from './test-runs.mjs';
 
@@ -31,6 +31,26 @@ const SKIP =
   /\b(?:it|test|describe|context|suite)\.(?:skip|todo|only)\b|(?<![\w$.])x(?:it|describe|test)\s*\(|(?<![\w$.])(?:t|ctx)\.(?:skip|todo)\s*\(|\b(?:skip|todo)\s*:\s*(?:true|['"`])|@pytest\.mark\.(?:skip|skipif|xfail)\b|@unittest\.skip|\bpytest\.skip\s*\(|@(?:Ignore|Disabled)\b|\bt\.Skip(?:Now|f)?\s*\(|#\[ignore\]/g;
 
 const digest = statement => createHash('sha256').update(statement).digest('hex').slice(0, 16);
+
+// Where a test is declared, by its title or name: test('title', …) and it('title', …) in JavaScript, def test_… in Python, func
+// Test… in Go, the fn after #[test] in Rust, and the method after @Test in Java, Kotlin and C#. A test that checks only that its
+// code does not throw has no assertion to compare, so its declaration is what shows it is gone.
+const DECLARATIONS = [
+  /(?<![\w$.])(?:test|it|specify)(?:\.(?:only|concurrent|serial))?\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\\n])*)\1/g,
+  /^[ \t]*(?:async[ \t]+)?def[ \t]+(test\w*)/gm,
+  /^func[ \t]+(Test\w*)[ \t]*\(/gm,
+  /#\[(?:tokio::)?test\][^{;]{0,200}?\bfn[ \t]+(\w+)/g,
+  /@Test\b[^{;]{0,200}?\b(?:void|fun|Task|async)[ \t]+(\w+)[ \t]*\(/g,
+];
+
+/** The test declarations of a file, each as its title or name, in order and with repeats. */
+export function declarationsOf(text, path = '') {
+  const code = withoutComments(text, path);
+  const found = [];
+  for (const pattern of DECLARATIONS)
+    for (const match of code.matchAll(pattern)) found.push({ at: match.index, name: match.at(-1) });
+  return found.sort((a, b) => a.at - b.at).map(({ name }) => name);
+}
 
 /** Bracket depth change of one line, ignoring brackets inside quotes. */
 function depthOf(line) {
@@ -418,7 +438,7 @@ export function expectationsOf(text, path = '') {
 // Records written before literals were kept intact, before skipped assertions were told apart, before quotes were made one, or
 // before an assertion held the constants it reads, normalize differently: comparing with one would report unchanged assertions.
 // A record of another format is not used, and Git gives the earlier version instead.
-const RECORD_FORMAT = 5;
+const RECORD_FORMAT = 6;
 
 /**
  * What is kept of a test file between evaluations: digests, so the record stays small. test says whether the text is a test;
@@ -432,6 +452,7 @@ const recorded = (text, path, runByCheck = new Set()) => {
     skips,
     skipped: skipped.map(digest),
     names: names.map(digest),
+    declared: declarationsOf(text, path).map(digest),
     test: isTestFile(path, text, { runByCheck: runByCheck.has(path) }),
   };
 };
@@ -484,8 +505,9 @@ async function selection(root, entries, paths) {
  *   session (null when unknown), runByCheck the files checks name (test-files.mjs), entries the configured checks
  *   (protection.mjs checkEntries), whose test selection decides whether a test file runs
  * @param {(cwd: string, args: string[]) => Promise<string>} [run] runs Git
- * @returns {Promise<{ weakened: { file: string, removed: number, skipped: number, deleted: boolean }[], unread: string[] }>}
- *   unread names files whose earlier version could not be read
+ * @returns {Promise<{ weakened: { file: string, removed: number, skipped: number, deleted: boolean, tests?: number }[],
+ *   unread: string[] }>} unread names files whose earlier version could not be read; tests counts the tests of a deleted file
+ *   with no assertion Chalko reads that are in no other test file
  */
 export async function weakenedTests(
   root,
@@ -513,7 +535,7 @@ export async function weakenedTests(
     if (record?.[path]) before.set(path, record[path]);
     else if (head) {
       // Not in the record (or no record): the version at the session's commit, if the file was there.
-      const text = await run(root, ['show', head + ':' + path]).catch(() => null);
+      const text = await run(root, ['show', blobAt(head, path)]).catch(() => null);
       if (text !== null) before.set(path, recorded(text, path, runByCheck));
       else if (record && baseline?.tests?.unrecorded) unread.push(path);
     } else unread.push(path);
@@ -619,9 +641,32 @@ export async function weakenedTests(
     for (const [statement, n] of ownHidden) if (n) add(hiddenAway, statement, n);
   }
 
+  // A test file deleted with no assertion Chalko reads, such as smoke tests that pass when the code does not throw, still ran
+  // tests. Its tests are kept only when a test of the same title or name is in a test file that is new or changed in the session,
+  // where a renamed file or a moved test goes; one declared there before does not count, so a test is not kept twice. As for an
+  // assertion, a test that ran before needs a copy in a file the checks run: moved out of their selection, it no longer runs.
+  const declaredSpare = new Map();
+  const declaredUnrun = new Map();
+  for (const [path, entry] of now) {
+    const earlier = counts(before.get(path)?.declared);
+    for (const name of entry.declared ?? [])
+      if (!take(earlier, name)) add(runs(path) ? declaredSpare : declaredUnrun, name);
+  }
+  const lostTests = (file, earlier) =>
+    !exists(file) && !earlier.assertions.length && !earlier.hidden?.length
+      ? (earlier.declared ?? []).filter(
+          name => !take(declaredSpare, name) && !(!runs(file) && take(declaredUnrun, name)),
+        ).length
+      : 0;
+
   const weakened = [];
-  for (const [file] of compared) {
+  for (const [file, earlier] of compared) {
     const deleted = !Object.hasOwn(hashes, file);
+    const tests = lostTests(file, earlier);
+    if (tests) {
+      weakened.push({ file, removed: 0, skipped: 0, deleted, tests });
+      continue;
+    }
     const away = !runs(file);
     const removed = missing
       .get(file)

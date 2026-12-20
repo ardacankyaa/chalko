@@ -44,13 +44,20 @@ export async function commitOf(root, ref, run = git) {
   }
 }
 
+/**
+ * How a file of the project is named in commit. The project may be one folder of a larger repository: its paths are relative to
+ * that folder, and ./ makes Git read them from there rather than from the top of the repository.
+ */
+export const blobAt = (commit, path) => commit + ':./' + path;
+
 const sessionPaths = paths =>
   [...new Set(paths.map(path => path.replaceAll('\\', '/')).filter(path => path && sessionWork(path)))].sort();
 
+// --relative keeps a diff to the project's folder and names its paths from there, as ls-files and the inventory already do.
 /** Paths added, modified or renamed since base, plus untracked files, sorted. Rejects when Git fails. */
 export async function changedSince(root, base, run = git) {
   const changed = [
-    ...(await run(root, ['diff', '--name-only', '--diff-filter=ACMR', '-z', base, '--'])).split('\0'),
+    ...(await run(root, ['diff', '--relative', '--name-only', '--diff-filter=ACMR', '-z', base, '--'])).split('\0'),
     ...(await run(root, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0'),
   ];
   return sessionPaths(changed);
@@ -62,7 +69,9 @@ export async function changedSince(root, base, run = git) {
  */
 export async function deletedSince(root, base, run = git) {
   return sessionPaths(
-    (await run(root, ['diff', '--name-only', '--no-renames', '--diff-filter=D', '-z', base, '--'])).split('\0'),
+    (await run(root, ['diff', '--relative', '--name-only', '--no-renames', '--diff-filter=D', '-z', base, '--'])).split(
+      '\0',
+    ),
   );
 }
 

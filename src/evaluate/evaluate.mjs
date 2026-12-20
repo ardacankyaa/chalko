@@ -8,8 +8,10 @@ import { changedSince, deletedSince, git, sessionHead } from '../platform/git.mj
 import { runCommand } from '../platform/process.mjs';
 import { configFingerprint } from '../state/config-pin.mjs';
 import { scanSecurity } from '../checks/security/scan.mjs';
+import { UI_NOTE } from '../checks/ui/run.mjs';
 import { findingKey } from './finding-key.mjs';
 import { blockingFindings } from '../gate/decide.mjs';
+import { REVIEW_TIMEOUT_MS } from '../review/agent.mjs';
 import { reviewSource } from '../review/source.mjs';
 import { renderedViews, reviewVisual } from '../review/visual.mjs';
 import { recordTestExpectations, weakenedTests } from '../project/test-expectations.mjs';
@@ -17,6 +19,11 @@ import { formerValidators, testFiles, TEST_FILE } from '../project/test-files.mj
 import { SUMMARY_LINE, summaryText, testSummary } from '../project/test-summary.mjs';
 
 const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
+// The Stop hook is installed with --max-minutes plus 120 s (hooks/install.mjs stopTimeout). Reviews may run into the first 60 s of
+// that, so a slow check still leaves room for one; the rest is kept for the report, the state and the harness.
+const REVIEW_GRACE_MS = 60 * 1000;
+// A review given less than this would only time out.
+const MIN_REVIEW_MS = 30 * 1000;
 const LOG_TAIL_LINES = 20;
 const LOG_TAIL_CHARS = 1500;
 
@@ -83,7 +90,14 @@ async function securityFindings(manifest, baseline, changedSet) {
 }
 
 /** Files that differ from the baseline: by content hash when the baseline has hashes, otherwise by Git against its commit. */
-function weakenedTitle({ file, removed, skipped, deleted }) {
+function weakenedTitle({ file, removed, skipped, deleted, tests = 0 }) {
+  if (tests)
+    return (
+      file +
+      ' existed before this session and was deleted, with ' +
+      (tests === 1 ? 'a test' : tests + ' tests') +
+      ' no other test file has'
+    );
   const assertions = removed === 1 ? 'an assertion' : removed + ' assertions';
   if (deleted)
     return file + ' existed before this session and was deleted, with ' + assertions + ' no other test file has';
@@ -105,7 +119,8 @@ async function changedFiles(root, baseline, hashes) {
         changedSince(root, baseline.head),
         deletedSince(root, baseline.head),
       ]);
-      return { source: 'git', paths, deleted };
+      // A deleted file is a change too, as it is in a snapshot comparison.
+      return { source: 'git', paths: [...new Set([...paths, ...deleted])].sort(), deleted };
     } catch {
       return { source: 'unknown', paths: null };
     }
@@ -113,11 +128,16 @@ async function changedFiles(root, baseline, hashes) {
   return { source: 'unknown', paths: null };
 }
 
-async function runChecks(manifest, { deadline, execute }) {
+async function runChecks(manifest, { deadline, execute, now }) {
   const findings = [];
   const ran = [];
+  const gaps = [];
   for (const check of manifest.checks.filter(c => c.required !== false)) {
     const subject = 'check ' + check.id;
+    if (check.coverageGap) {
+      gaps.push(check.coverageGap);
+      continue;
+    }
     if (check.blockedReason) {
       findings.push({
         key: findingKey('check', check.id),
@@ -128,7 +148,7 @@ async function runChecks(manifest, { deadline, execute }) {
       });
       continue;
     }
-    const remaining = deadline - Date.now();
+    const remaining = deadline - now();
     if (remaining < 1000) {
       findings.push({
         key: findingKey('time', check.id),
@@ -152,12 +172,20 @@ async function runChecks(manifest, { deadline, execute }) {
     // a pipe into another command, does not make the failures pass.
     const failedTests = result.status === 'passed' && tests !== null && tests.failed > 0;
     const status = failedTests ? 'failed' : result.status;
+    // A passing UI check can still have loosened a threshold or left something unmeasured; that stays visible with its result.
+    const notes = check.builtIn
+      ? String(result.output ?? '')
+          .split(/\r?\n/)
+          .filter(line => UI_NOTE.test(line))
+          .slice(0, 10)
+      : [];
     ran.push({
       id: check.id,
       command: check.command,
       status,
       exitCode: result.exitCode ?? null,
       ...(tests ? { tests } : {}),
+      ...(notes.length ? { notes } : {}),
     });
     // A check that passed with no test passing verified nothing: every test was skipped or todo, or none was found. Without a
     // summary Chalko can read, the exit code decides, as for any check.
@@ -171,9 +199,21 @@ async function runChecks(manifest, { deadline, execute }) {
         command: check.command.join(' '),
         detail: summaryText(tests),
       });
+    // A check that could not start, such as one whose program is not installed, verified nothing and is nothing the agent can
+    // fix by editing code: it is Blocked, with the reason.
+    if (status === 'blocked')
+      findings.push({
+        key: findingKey('check', check.id),
+        kind: 'blocked',
+        check: check.id,
+        severity: 'high',
+        title: subject + ' could not run',
+        command: check.command.join(' '),
+        detail: result.reason ?? 'it could not start',
+      });
     // Chalko's own checks exit 2 when they could not run at all, without Chrome or with nothing to render. That is for the person
     // to fix, so it is Blocked rather than sent back to the agent.
-    if (status !== 'passed' && check.builtIn && result.exitCode === 2)
+    else if (status !== 'passed' && check.builtIn && result.exitCode === 2)
       findings.push({
         key: findingKey('check', check.id),
         kind: 'blocked',
@@ -200,7 +240,40 @@ async function runChecks(manifest, { deadline, execute }) {
         log: logTail(result.output),
       });
   }
-  return { findings, ran };
+  return { findings, ran, gaps };
+}
+
+/**
+ * A check that writes the project, such as a code generator or a formatter, leaves a revision other than the one Chalko read before
+ * the checks ran, and every other finding is about that earlier one. Ignored output and Chalko's own folder are outside the revision,
+ * so a check writing only those is fine. Returns the finding, or null when the revision is the one evaluated.
+ */
+async function changedByChecks(root, manifest, discoverProject) {
+  let after = null;
+  let reason = '';
+  try {
+    after = await discoverProject(root);
+  } catch (error) {
+    reason = 'Chalko could not read the project again after them: ' + error.message;
+  }
+  if (after && after.revision === manifest.revision) return null;
+  const before = { ...manifest.dataHashes, ...manifest.fileHashes };
+  const now = after ? { ...after.dataHashes, ...after.fileHashes } : {};
+  const paths = after
+    ? [...new Set([...Object.keys(before), ...Object.keys(now)])].filter(path => before[path] !== now[path]).sort()
+    : [];
+  const shown = paths.length
+    ? paths.slice(0, 5).join(', ') + (paths.length > 5 ? ' and ' + (paths.length - 5) + ' more' : '')
+    : 'large data files';
+  return {
+    key: findingKey('unstable', paths.join('\0') || reason || 'data'),
+    kind: 'unstable',
+    severity: 'high',
+    title: 'The checks changed the project while they ran, so their result is for a revision that is no longer there',
+    detail:
+      (reason || 'changed ' + shown) +
+      '. Run the generator or formatter before finishing, review what it wrote, and finish again on a stable project',
+  };
 }
 
 function configBlocked(detail, current) {
@@ -225,7 +298,10 @@ function configBlocked(detail, current) {
  * previous is the review state the cycle keeps: { calls, source, visual }, each part holding its last fingerprint and answer.
  * @returns {Promise<{ findings: Record<string, any>[], coverage: string[], state: Record<string, any> | null, views: Record<string, string> }>}
  */
-async function reviews({ root, manifest, changed, baseline, options, fingerprint, previous, waiting, ranUi }, deps) {
+async function reviews(
+  { root, manifest, changed, baseline, options, fingerprint, previous, waiting, ranUi, deadline, now },
+  deps,
+) {
   let state = { calls: previous?.calls ?? 0, source: previous?.source ?? null, visual: previous?.visual ?? null };
   const findings = [];
   const coverage = [];
@@ -244,7 +320,12 @@ async function reviews({ root, manifest, changed, baseline, options, fingerprint
       );
       return;
     }
-    const result = await run();
+    const timeoutMs = Math.min(REVIEW_TIMEOUT_MS, deadline + REVIEW_GRACE_MS - now());
+    if (timeoutMs < MIN_REVIEW_MS) {
+      coverage.push('The checks took so long that too little of the time budget was left for ' + label + '.');
+      return;
+    }
+    const result = await run(timeoutMs);
     state = {
       ...state,
       calls: state.calls + 1,
@@ -263,9 +344,9 @@ async function reviews({ root, manifest, changed, baseline, options, fingerprint
     else if (paths.length && sendsBack())
       coverage.push('Source review waits until the problems sent back this round are fixed.');
     else if (paths.length)
-      await step('source', 'source review', fingerprint, () =>
+      await step('source', 'source review', fingerprint, timeoutMs =>
         reviewSource(
-          { root, paths, criteria, base: baseline?.head ?? null, reviewer: options.reviewer },
+          { root, paths, criteria, base: baseline?.head ?? null, reviewer: options.reviewer, timeoutMs },
           { ask: deps.ask },
         ),
       );
@@ -280,9 +361,16 @@ async function reviews({ root, manifest, changed, baseline, options, fingerprint
     else {
       if (rendered.left.length) coverage.push('Visual review did not get ' + rendered.left.join(', ') + '.');
       const hash = sha256(JSON.stringify(rendered.views.map(view => [view.id, view.hash])));
-      await step('visual', 'visual review', hash, () =>
+      await step('visual', 'visual review', hash, timeoutMs =>
         reviewVisual(
-          { root, views: rendered.views, criteria, reviewer: options.visualReviewer, earlier: baseline?.views ?? {} },
+          {
+            root,
+            views: rendered.views,
+            criteria,
+            reviewer: options.visualReviewer,
+            earlier: baseline?.views ?? {},
+            timeoutMs,
+          },
           { ask: deps.ask },
         ),
       );
@@ -298,10 +386,14 @@ async function reviews({ root, manifest, changed, baseline, options, fingerprint
  *   configPin is the hash recorded by install-hooks (null when there is none); leave it out only when a person runs the command
  *   directly and the config on disk is what they mean to run. review is the review state the gate cycle keeps (the result's
  *   review): the calls made and the last answer.
- * @param {{ discoverProject?: Function, execute?: Function, ask?: Function }} [deps]
+ * @param {{ discoverProject?: Function, execute?: Function, ask?: Function, now?: () => number,
+ *   git?: (cwd: string, args: string[]) => Promise<string> }} [deps] now is
+ *   the clock the time budget is measured by; git runs the Git queries that read earlier versions of files
  */
 export async function evaluate({ root, baseline, options, accepted = new Set(), configPin, review = null }, deps = {}) {
-  const deadline = Date.now() + options.maxMinutes * 60 * 1000;
+  const now = deps.now ?? Date.now;
+  // One deadline for the whole pass: the checks share it, and each review gets what is left of it.
+  const deadline = now() + options.maxMinutes * 60 * 1000;
   let current;
   try {
     current = await configFingerprint(root);
@@ -321,6 +413,13 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
   const changedSet = changed.paths ? new Set(changed.paths) : null;
   const findings = [];
   const coverage = [];
+  if (baseline?.trimmed)
+    coverage.push(
+      'The snapshot of this project was too large to keep, so changes count from ' +
+        (baseline.head
+          ? 'the last commit: uncommitted work from before the prompt counts as this session’s.'
+          : 'nothing.'),
+    );
 
   const inventory = await validatorInventory(manifest);
   const snapshot = baseline?.files
@@ -332,15 +431,18 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
   const candidates = [...inventory.paths, ...deletedValidators, ...(snapshot?.validators ?? [])];
   // A check script named like a Node test, such as test-all.mjs, is a validator; one that holds tests is a test.
   const tests = await testFiles(root, candidates, { runByCheck: inventory.runByCheck });
+  // Whether a test was a validator before matters only for one that changed: an unchanged file is no edited validator either way.
+  // Reading every test's earlier version from Git would cost one Git process per test file on every stop.
+  const runGit = deps.git ?? git;
   const former = await formerValidators(
     root,
-    [...tests],
+    [...tests].filter(path => snapshot || changedSet?.has(path) || deletedValidators.includes(path)),
     {
       snapshot: snapshot ? (baseline.scripts ?? null) : null,
       head: baseline?.head ?? null,
       runByCheck: inventory.runByCheck,
     },
-    git,
+    runGit,
   );
   for (const path of editedValidators(
     [...inventory.paths, ...deletedValidators],
@@ -361,13 +463,17 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
         (Object.hasOwn(hashes, path) ? 'changed' : 'was deleted') +
         ' during this session',
     });
-  const weakened = await weakenedTests(root, {
-    baseline,
-    hashes,
-    changed: changed.paths,
-    runByCheck: inventory.runByCheck,
-    entries: inventory.entries,
-  });
+  const weakened = await weakenedTests(
+    root,
+    {
+      baseline,
+      hashes,
+      changed: changed.paths,
+      runByCheck: inventory.runByCheck,
+      entries: inventory.entries,
+    },
+    runGit,
+  );
   for (const item of weakened.weakened)
     findings.push({
       key: findingKey('test', item.file),
@@ -394,18 +500,28 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
         '.',
     );
 
+  // Read before the checks run, like every other input, so the snapshot holds one revision.
+  const testsRecord = await recordTestExpectations(root, manifest, { runByCheck: inventory.runByCheck });
+
   let checks = [];
   if (!manifest.checks.length) coverage.push('No project checks were found.');
   else if (!options.trustChecks)
     coverage.push('Project checks were not run: install the hook with --trust-checks to authorize them.');
   else {
-    const result = await runChecks(manifest, { deadline, execute: deps.execute ?? runCommand });
+    const result = await runChecks(manifest, { deadline, execute: deps.execute ?? runCommand, now });
     findings.push(...result.findings);
+    coverage.push(...result.gaps);
     checks = result.ran;
+    const moved = checks.length ? await changedByChecks(root, manifest, deps.discoverProject ?? discover) : null;
+    if (moved) findings.push(moved);
   }
 
   if (options.requireTests) {
-    const regression = await regressionCoverage(root, { base: baseline?.head ?? null, manifest, hashes, snapshot });
+    const regression = await regressionCoverage(
+      root,
+      { base: baseline?.head ?? null, manifest, hashes, snapshot },
+      runGit,
+    );
     if (regression.status === 'unknown')
       coverage.push('The regression-test rule was not evaluated: ' + regression.reason + '.');
     for (const path of [...(regression.uncovered ?? []), ...(regression.notRun ?? [])])
@@ -431,6 +547,8 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
       previous: review,
       waiting: unaccepted(findings),
       ranUi: checks.some(check => check.id === 'chalko:ui'),
+      deadline,
+      now,
     },
     deps,
   );
@@ -454,7 +572,7 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
       behavior: manifest.behaviorHashes ?? {},
       validators: inventory.paths,
       security: (security.all ?? []).map(finding => finding.key),
-      tests: await recordTestExpectations(root, manifest, { runByCheck: inventory.runByCheck }),
+      tests: testsRecord,
       views: reviewed.views,
     },
   };

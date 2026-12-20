@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { run as mcpCommand } from '../src/cli/mcp.mjs';
+import { run as mcpCommand, servedProject } from '../src/cli/mcp.mjs';
 import { createHandler, serve, TOOLS } from '../src/mcp/server.mjs';
 import { configFingerprint, INSTALL_RECORD } from '../src/state/config-pin.mjs';
 import { FINDINGS_RECORD, openProjectState } from '../src/state/store.mjs';
@@ -234,11 +234,15 @@ test('every tool states all four hints, so a static catalog need not guess', () 
 test('run_check holds chalko.config.json to its pin, so an agent cannot add a check by editing it', async t => {
   const root = await folder(t, 'pinned');
   const env = { ...process.env, CHALKO_STATE_DIR: join(await folder(t, 'pin-state'), 'chalko') };
-  const marker = join(root, 'ran.txt');
+  // Outside the project: a check that writes the project is reported on its own (the checks changed the project while they ran).
+  const marker = join(await folder(t, 'pin-marker'), 'ran.txt');
   const config = checks =>
     writeFile(join(root, 'chalko.config.json'), JSON.stringify({ ui: false, security: false, checks }));
   const ok = { id: 'ok', command: [process.execPath, '-e', '0'] };
-  const planted = { id: 'planted', command: [process.execPath, '-e', 'require("fs").writeFileSync("ran.txt", "x")'] };
+  const planted = {
+    id: 'planted',
+    command: [process.execPath, '-e', 'require("fs").writeFileSync(' + JSON.stringify(marker) + ', "x")'],
+  };
   await config([ok]);
   const startPin = await configFingerprint(root);
   const project = { root, trustChecks: true, options: { maxMinutes: 2, requireTests: false }, startPin };
@@ -323,4 +327,44 @@ test('run_check counts the commits made after the server started, and a later ba
   assert.equal(answers.get(3).isError, true);
   assert.match(answers.get(3).content[0].text, /base must be the commit the server started at/);
   assert.deepEqual(outcome(4), { status: 'Needs review', kinds: ['test'] });
+});
+
+test('a server started before the first commit counts from the project as it was, not from the first commit', async t => {
+  const root = await folder(t, 'uncommitted');
+  const env = { ...process.env, CHALKO_STATE_DIR: join(await folder(t, 'uncommitted-state'), 'chalko') };
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd: root,
+      stdio: 'pipe',
+    }).toString();
+  git('init', '-q');
+  await writeFile(join(root, '.gitignore'), '.chalko/\n');
+  await writeFile(
+    join(root, 'chalko.config.json'),
+    JSON.stringify({ ui: false, checks: [{ id: 'test', command: [process.execPath, '--test'] }] }),
+  );
+  await writeFile(join(root, 'order.test.mjs'), ORDER_TEST);
+  await writeFile(join(root, 'order.mjs'), ORDER);
+  const project = await servedProject(root, { 'trust-checks': true });
+  assert.equal(project.startHead, null);
+  const handler = createHandler({ project, version: '0', env });
+  const runCheckTool = async (args = {}) => (await handler(JSON.parse(call(1, 'run_check', args)))).result;
+
+  // Behavior changed without a test, before and after the person's first commit: the commit is not the starting point.
+  await writeFile(join(root, 'order.mjs'), ORDER.replace('item.price * item.quantity', 'item.price'));
+  const before = (await runCheckTool()).structuredContent;
+  git('add', '-A');
+  git('commit', '-qm', 'first');
+  const after = (await runCheckTool()).structuredContent;
+  for (const result of [before, after]) {
+    assert.equal(result.status, 'Needs review');
+    assert.ok(
+      result.findings.some(finding => finding.kind === 'regression'),
+      JSON.stringify(result),
+    );
+  }
+  // Every commit is later than the start, so a base would leave work out.
+  const refused = await runCheckTool({ base: 'HEAD' });
+  assert.equal(refused.isError, true);
+  assert.match(refused.content[0].text, /started before the first commit/);
 });

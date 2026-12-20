@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { regressionCoverage } from '../src/project/regression.mjs';
-import { sessionHead } from '../src/platform/git.mjs';
+import { git as realGit, sessionHead } from '../src/platform/git.mjs';
+import { evaluate } from '../src/evaluate/evaluate.mjs';
 import { checkEntries, checkTargetFiles } from '../src/project/protection.mjs';
 import { testRuns } from '../src/project/test-runs.mjs';
 import { discover } from '../src/project/discovery.mjs';
@@ -280,4 +281,51 @@ test('Python relative imports cover only the package selected by the test', asyn
   const r = await regressionCoverage(w.root, { base: w.base, manifest });
   assert.deepEqual(r.covered, ['pkg_a/models.py']);
   assert.deepEqual(r.uncovered, ['pkg_b/models.py']);
+});
+
+test('an unchanged project reads no earlier version of its tests from Git', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-git-reads-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const testFile = i =>
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\n" +
+    `test('case ${i}', () => {\n  assert.equal(${i} + 1, ${i + 1});\n});\n`;
+  await mkdir(join(root, 'test'));
+  for (let i = 0; i < 80; i++) await writeFile(join(root, 'test', 'case-' + i + '.test.mjs'), testFile(i));
+  await writeFile(
+    join(root, 'chalko.config.json'),
+    JSON.stringify({ ui: false, checks: [{ id: 'ok', command: [process.execPath, '-e', '0'] }] }),
+  );
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd: root,
+      stdio: 'pipe',
+    }).toString();
+  git('init', '-q');
+  git('add', '-A');
+  git('commit', '-qm', 'base');
+  const head = git('rev-parse', 'HEAD').trim();
+  const reads = [];
+  const counting = async (cwd, args) => {
+    if (args[0] === 'show' || args[0] === 'cat-file') reads.push(args.join(' '));
+    return realGit(cwd, args);
+  };
+  const run = () =>
+    evaluate(
+      {
+        root,
+        baseline: { head, files: null, validators: [] },
+        options: { trustChecks: true, requireTests: true, maxMinutes: 2 },
+      },
+      { git: counting },
+    );
+  assert.deepEqual((await run()).findings, []);
+  assert.deepEqual(reads, []);
+  await writeFile(join(root, 'test', 'case-3.test.mjs'), testFile(3).replace("'case 3'", "'case three'"));
+  await run();
+  // Only the test that changed is read, however many tests the project has.
+  assert.ok(reads.length >= 1 && reads.length <= 3, reads.join('\n'));
+  assert.ok(
+    reads.every(read => read.includes('case-3.test.mjs')),
+    reads.join('\n'),
+  );
 });

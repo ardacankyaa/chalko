@@ -123,6 +123,22 @@ test('the built-in check is left out, replaced or blocked as the config says', a
   );
   // A ui config asks for the check, so a missing target is Blocked rather than silently skipped.
   assert.match((await builtInUiCheck(await discover(empty), { static: 'web' })).blockedReason, /Nothing to render/);
+  // Without config, a UI that is there but cannot render is a coverage gap: never Blocked, never left out.
+  for (const files of [
+    { 'package.json': JSON.stringify({ devDependencies: { vite: '^6' } }) },
+    { 'package.json': JSON.stringify({ dependencies: { next: '^15' } }) },
+    { 'index.html': '<script type="module" src="/src/main.tsx"></script>' },
+    Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map(name => [name + '.html', page])),
+  ]) {
+    const found = (await discover(await project(t, files))).checks.find(check => check.id === 'chalko:ui');
+    assert.match(found?.coverageGap ?? '', /^The rendered UI check did not run: .+"ui": false/, Object.keys(files)[0]);
+    assert.equal(found.blockedReason, undefined);
+  }
+  const backend = await project(t, { 'server.mjs': 'export const port = 3000;\n' });
+  assert.deepEqual(
+    (await discover(backend)).checks.filter(check => check.id === 'chalko:ui'),
+    [],
+  );
   const unlisted = { assertions: [{ id: 'x', selector: '#x', source: 'data/none.json', aggregate: 'count' }] };
   assert.match((await builtInUiCheck(manifest, unlisted)).blockedReason, /data\/none\.json is not a project file/);
   const previous = process.env.CHALKO_PLAYWRIGHT_PATH;
@@ -157,4 +173,26 @@ test('the UI check exits 2 when it cannot run at all, and 1 when the app fails',
   });
   assert.equal(failed.passed, false);
   assert.equal(failed.unavailable, undefined, failed.text);
+});
+
+test('every route and viewport has its own view id and screenshot, readable and bounded', async () => {
+  const { viewId } = await import('../src/checks/ui/view.mjs');
+  const routes = [
+    '/reports/summary.html',
+    '/reports-summary.html',
+    '/Reports/summary.html',
+    '/reports/summary.html?week=1',
+    '/reports/summary.html?week=2',
+    '/',
+    '/' + 'a'.repeat(400),
+    '/' + 'a'.repeat(400) + 'b',
+  ];
+  const ids = routes.flatMap(route => [viewId(route, [1280, 800]), viewId(route, [390, 800])]);
+  assert.equal(new Set(ids).size, ids.length, ids.join('\n'));
+  for (const id of ids) {
+    assert.match(id, /^[a-z0-9-]+-\d+x\d+-[0-9a-f]{8}$/i, id);
+    assert.ok(id.length <= 90, id);
+  }
+  assert.match(viewId('/reports/summary.html', [1280, 800]), /^reports-summary-html-1280x800-/);
+  assert.equal(viewId('/', [390, 800]), viewId('/', [390, 800]), 'the same view keeps its id across runs');
 });
