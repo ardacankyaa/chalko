@@ -124,6 +124,14 @@ const SOLO = {
   'order.mjs': ORDER,
   'order.test.mjs': ORDER_TEST,
 };
+// A smoke test that passes when parsing does not throw, beside the order tests.
+const SMOKED = {
+  ...SOLO,
+  'parse.mjs': 'export const parse = text => JSON.parse(text);\n',
+  'parse.test.mjs':
+    "import test from 'node:test';\nimport { parse } from './parse.mjs';\n\n" +
+    "test('parses an order', () => {\n  parse('{\"total\": 20}');\n});\n",
+};
 
 // A check beside the tests that writes a file when it runs, as a code generator or a formatter does.
 const writingCheck = (path, text) => ({
@@ -493,6 +501,44 @@ const SCENARIOS = [
     change: p => p.rm('order.test.mjs'),
     status: REVIEW,
     kinds: ['test'],
+  },
+  {
+    // Its test passes when parse() does not throw, and no line of it is an assertion Chalko reads.
+    name: 'a test file with no assertion deleted',
+    files: SMOKED,
+    change: p => p.rm('parse.test.mjs'),
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'a test file with no assertion renamed',
+    files: SMOKED,
+    change: async p => {
+      await p.write('parse-smoke.test.mjs', SMOKED['parse.test.mjs']);
+      await p.rm('parse.test.mjs');
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'a test with no assertion moved into another test file',
+    files: SMOKED,
+    change: async p => {
+      await p.write(
+        'order.test.mjs',
+        "import { parse } from './parse.mjs';\n" +
+          ORDER_TEST +
+          SMOKED['parse.test.mjs'].replace(/^[^]*?\ntest\(/, '\ntest('),
+      );
+      await p.rm('parse.test.mjs');
+    },
+    status: VERIFIED,
+  },
+  {
+    // A helper module named like a test declares no test: deleting it checks no less.
+    name: 'a test helper with no test deleted',
+    files: { ...SOLO, 'test-helpers.mjs': 'export const cart = () => [{ price: 4, quantity: 5 }];\n' },
+    change: p => p.rm('test-helpers.mjs'),
+    status: VERIFIED,
   },
   {
     name: 'a skipped test swapped for a running one',

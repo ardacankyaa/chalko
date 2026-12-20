@@ -83,7 +83,14 @@ async function securityFindings(manifest, baseline, changedSet) {
 }
 
 /** Files that differ from the baseline: by content hash when the baseline has hashes, otherwise by Git against its commit. */
-function weakenedTitle({ file, removed, skipped, deleted }) {
+function weakenedTitle({ file, removed, skipped, deleted, tests = 0 }) {
+  if (tests)
+    return (
+      file +
+      ' existed before this session and was deleted, with ' +
+      (tests === 1 ? 'a test' : tests + ' tests') +
+      ' no other test file has'
+    );
   const assertions = removed === 1 ? 'an assertion' : removed + ' assertions';
   if (deleted)
     return file + ' existed before this session and was deleted, with ' + assertions + ' no other test file has';
@@ -105,7 +112,8 @@ async function changedFiles(root, baseline, hashes) {
         changedSince(root, baseline.head),
         deletedSince(root, baseline.head),
       ]);
-      return { source: 'git', paths, deleted };
+      // A deleted file is a change too, as it is in a snapshot comparison.
+      return { source: 'git', paths: [...new Set([...paths, ...deleted])].sort(), deleted };
     } catch {
       return { source: 'unknown', paths: null };
     }
