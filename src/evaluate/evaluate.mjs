@@ -11,6 +11,7 @@ import { scanSecurity } from '../checks/security/scan.mjs';
 import { UI_NOTE } from '../checks/ui/run.mjs';
 import { findingKey } from './finding-key.mjs';
 import { blockingFindings } from '../gate/decide.mjs';
+import { REVIEW_TIMEOUT_MS } from '../review/agent.mjs';
 import { reviewSource } from '../review/source.mjs';
 import { renderedViews, reviewVisual } from '../review/visual.mjs';
 import { recordTestExpectations, weakenedTests } from '../project/test-expectations.mjs';
@@ -18,6 +19,11 @@ import { formerValidators, testFiles, TEST_FILE } from '../project/test-files.mj
 import { SUMMARY_LINE, summaryText, testSummary } from '../project/test-summary.mjs';
 
 const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
+// The Stop hook is installed with --max-minutes plus 120 s (hooks/install.mjs stopTimeout). Reviews may run into the first 60 s of
+// that, so a slow check still leaves room for one; the rest is kept for the report, the state and the harness.
+const REVIEW_GRACE_MS = 60 * 1000;
+// A review given less than this would only time out.
+const MIN_REVIEW_MS = 30 * 1000;
 const LOG_TAIL_LINES = 20;
 const LOG_TAIL_CHARS = 1500;
 
@@ -122,7 +128,7 @@ async function changedFiles(root, baseline, hashes) {
   return { source: 'unknown', paths: null };
 }
 
-async function runChecks(manifest, { deadline, execute }) {
+async function runChecks(manifest, { deadline, execute, now }) {
   const findings = [];
   const ran = [];
   const gaps = [];
@@ -142,7 +148,7 @@ async function runChecks(manifest, { deadline, execute }) {
       });
       continue;
     }
-    const remaining = deadline - Date.now();
+    const remaining = deadline - now();
     if (remaining < 1000) {
       findings.push({
         key: findingKey('time', check.id),
@@ -292,7 +298,10 @@ function configBlocked(detail, current) {
  * previous is the review state the cycle keeps: { calls, source, visual }, each part holding its last fingerprint and answer.
  * @returns {Promise<{ findings: Record<string, any>[], coverage: string[], state: Record<string, any> | null, views: Record<string, string> }>}
  */
-async function reviews({ root, manifest, changed, baseline, options, fingerprint, previous, waiting, ranUi }, deps) {
+async function reviews(
+  { root, manifest, changed, baseline, options, fingerprint, previous, waiting, ranUi, deadline, now },
+  deps,
+) {
   let state = { calls: previous?.calls ?? 0, source: previous?.source ?? null, visual: previous?.visual ?? null };
   const findings = [];
   const coverage = [];
@@ -311,7 +320,12 @@ async function reviews({ root, manifest, changed, baseline, options, fingerprint
       );
       return;
     }
-    const result = await run();
+    const timeoutMs = Math.min(REVIEW_TIMEOUT_MS, deadline + REVIEW_GRACE_MS - now());
+    if (timeoutMs < MIN_REVIEW_MS) {
+      coverage.push('The checks took so long that too little of the time budget was left for ' + label + '.');
+      return;
+    }
+    const result = await run(timeoutMs);
     state = {
       ...state,
       calls: state.calls + 1,
@@ -330,9 +344,9 @@ async function reviews({ root, manifest, changed, baseline, options, fingerprint
     else if (paths.length && sendsBack())
       coverage.push('Source review waits until the problems sent back this round are fixed.');
     else if (paths.length)
-      await step('source', 'source review', fingerprint, () =>
+      await step('source', 'source review', fingerprint, timeoutMs =>
         reviewSource(
-          { root, paths, criteria, base: baseline?.head ?? null, reviewer: options.reviewer },
+          { root, paths, criteria, base: baseline?.head ?? null, reviewer: options.reviewer, timeoutMs },
           { ask: deps.ask },
         ),
       );
@@ -347,9 +361,16 @@ async function reviews({ root, manifest, changed, baseline, options, fingerprint
     else {
       if (rendered.left.length) coverage.push('Visual review did not get ' + rendered.left.join(', ') + '.');
       const hash = sha256(JSON.stringify(rendered.views.map(view => [view.id, view.hash])));
-      await step('visual', 'visual review', hash, () =>
+      await step('visual', 'visual review', hash, timeoutMs =>
         reviewVisual(
-          { root, views: rendered.views, criteria, reviewer: options.visualReviewer, earlier: baseline?.views ?? {} },
+          {
+            root,
+            views: rendered.views,
+            criteria,
+            reviewer: options.visualReviewer,
+            earlier: baseline?.views ?? {},
+            timeoutMs,
+          },
           { ask: deps.ask },
         ),
       );
@@ -365,10 +386,13 @@ async function reviews({ root, manifest, changed, baseline, options, fingerprint
  *   configPin is the hash recorded by install-hooks (null when there is none); leave it out only when a person runs the command
  *   directly and the config on disk is what they mean to run. review is the review state the gate cycle keeps (the result's
  *   review): the calls made and the last answer.
- * @param {{ discoverProject?: Function, execute?: Function, ask?: Function }} [deps]
+ * @param {{ discoverProject?: Function, execute?: Function, ask?: Function, now?: () => number }} [deps] now is the clock the
+ *   time budget is measured by
  */
 export async function evaluate({ root, baseline, options, accepted = new Set(), configPin, review = null }, deps = {}) {
-  const deadline = Date.now() + options.maxMinutes * 60 * 1000;
+  const now = deps.now ?? Date.now;
+  // One deadline for the whole pass: the checks share it, and each review gets what is left of it.
+  const deadline = now() + options.maxMinutes * 60 * 1000;
   let current;
   try {
     current = await configFingerprint(root);
@@ -469,7 +493,7 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
   else if (!options.trustChecks)
     coverage.push('Project checks were not run: install the hook with --trust-checks to authorize them.');
   else {
-    const result = await runChecks(manifest, { deadline, execute: deps.execute ?? runCommand });
+    const result = await runChecks(manifest, { deadline, execute: deps.execute ?? runCommand, now });
     findings.push(...result.findings);
     coverage.push(...result.gaps);
     checks = result.ran;
@@ -504,6 +528,8 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
       previous: review,
       waiting: unaccepted(findings),
       ranUi: checks.some(check => check.id === 'chalko:ui'),
+      deadline,
+      now,
     },
     deps,
   );

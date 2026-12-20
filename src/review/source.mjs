@@ -110,11 +110,15 @@ async function baseLines(root, base, path, run) {
 
 /**
  * Reviews the changed files once.
- * @param {{ root: string, paths: string[], criteria: string[], base: string | null, reviewer: Record<string, any> }} request paths are the
- *   changed project files; base is the commit the session started from, to tell an older defect from a new one
+ * @param {{ root: string, paths: string[], criteria: string[], base: string | null, reviewer: Record<string, any>, timeoutMs?: number }}
+ *   request paths are the changed project files; base is the commit the session started from, to tell an older defect from a new
+ *   one; timeoutMs how long the reviewer may take
  * @returns {Promise<{ findings: Record<string, any>[], coverage: string[] }>}
  */
-export async function reviewSource({ root, paths, criteria, base, reviewer }, { ask = askReviewer, run = git } = {}) {
+export async function reviewSource(
+  { root, paths, criteria, base, reviewer, timeoutMs },
+  { ask = askReviewer, run = git } = {},
+) {
   const coverage = [];
   const { sent, left } = await readChanged(root, paths);
   if (left.length)
@@ -134,6 +138,7 @@ export async function reviewSource({ root, paths, criteria, base, reviewer }, { 
     root,
     prompt: sourcePrompt({ sent, criteria: given.files }),
     schema: SOURCE_SCHEMA,
+    ...(timeoutMs ? { timeoutMs } : {}),
   });
   if (!reply.answer)
     return { findings: [], coverage: [...coverage, 'Source review did not run: ' + reply.reason + '.'] };

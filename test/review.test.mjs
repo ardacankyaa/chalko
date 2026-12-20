@@ -366,3 +366,39 @@ test('a criteria file left out of the prompt is named, and a malformed answer cl
     malformed.coverage.some(line => /^Visual review gave an answer in another shape than asked for/.test(line)),
   );
 });
+
+test('a review gets only the time left of the gate budget, and is skipped when too little is left', async t => {
+  const root = await project(t, { 'src/cart.js': CART });
+  const base = commit(root);
+  await writeFile(join(root, 'src/cart.js'), CART.replace('item.price', 'item.price * item.qty'));
+  const baseline = { head: base, files: null, validators: [] };
+  const run = async checkMs => {
+    let clock = 1_000_000;
+    const { ask, calls } = answering({ answer: { findings: [], reviewedFiles: ['src/cart.js'], summary: '' } });
+    const result = await evaluate(
+      { root, baseline, options: { ...OPTIONS, maxMinutes: 1 } },
+      {
+        ask,
+        now: () => clock,
+        discoverProject: async () => ({
+          root,
+          files: ['src/cart.js'],
+          checks: [{ id: 'test', command: ['npm', 'test'] }],
+        }),
+        // A slow check: the clock moves on while it runs.
+        execute: async () => {
+          clock += checkMs;
+          return { status: 'passed', exitCode: 0, output: '' };
+        },
+      },
+    );
+    return { result, calls };
+  };
+  // With --max-minutes 1 the hook allows 180 s. The review must end within it, with time left to write the report.
+  const quick = await run(10_000);
+  assert.equal(quick.calls.length, 1);
+  assert.ok(quick.calls[0].timeoutMs <= 110_000, String(quick.calls[0].timeoutMs));
+  const slow = await run(100_000);
+  assert.equal(slow.calls.length, 0);
+  assert.match(slow.result.coverage.join('\n'), /too little of the time budget was left for source review/);
+});

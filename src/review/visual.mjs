@@ -136,7 +136,10 @@ const squash = value => String(value).toLowerCase().replace(/\s+/g, ' ').trim();
  * view that looks the same as then was already there.
  * @returns {Promise<{ findings: Record<string, any>[], coverage: string[] }>}
  */
-export async function reviewVisual({ root, views, criteria, reviewer, earlier = {} }, { ask = askReviewer } = {}) {
+export async function reviewVisual(
+  { root, views, criteria, reviewer, earlier = {}, timeoutMs },
+  { ask = askReviewer } = {},
+) {
   const given = await readCriteria(root, criteria, MAX_CRITERIA_CHARS);
   const coverage = omittedCriteria('Visual review', given.omitted);
   const reply = await ask(reviewer, {
@@ -144,6 +147,7 @@ export async function reviewVisual({ root, views, criteria, reviewer, earlier = 
     prompt: visualPrompt(views, given.files),
     schema: VISUAL_SCHEMA,
     images: views.map(view => view.image),
+    ...(timeoutMs ? { timeoutMs } : {}),
   });
   if (!reply.answer)
     return { findings: [], coverage: [...coverage, 'Visual review did not run: ' + reply.reason + '.'] };
