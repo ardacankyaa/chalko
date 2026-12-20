@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { summaryText, testSummary } from '../src/project/test-summary.mjs';
+import { boundedOutput } from '../src/platform/process.mjs';
+import { SUMMARY_LINE, summaryText, testSummary } from '../src/project/test-summary.mjs';
 
 // Node's test runner summaries, as it prints them with the spec reporter (ℹ) and with TAP (#).
 const summary = (prefix, { tests, pass, fail = 0, skipped = 0, todo = 0 }) =>
@@ -33,6 +34,17 @@ test("Node's test runner summary is read in both reporters, with colors and with
   const twice = summary('ℹ', { tests: 1, pass: 0, skipped: 1 }) + '\r\n> e2e\n' + summary('ℹ', { tests: 2, pass: 2 });
   assert.deepEqual(testSummary(twice), { runner: 'node', tests: 3, passed: 2, failed: 0, skipped: 1, todo: 0 });
   assert.equal(testSummary(summary('ℹ', { tests: 0, pass: 0 }))?.tests, 0);
+});
+
+test('a later passing run cannot hide a TAP failure split across chunks in the omitted output', () => {
+  const output = boundedOutput(256, SUMMARY_LINE);
+  const failed = summary('#', { tests: 1, pass: 0, fail: 1 }).replaceAll('\n', '\r\n');
+  const passed = summary('#', { tests: 2, pass: 2 });
+  // Keep the passing report in the tail and force every line of the failure through the middle.
+  output.push(Buffer.from('x'.repeat(200) + '\n'));
+  for (const char of failed + '\r\n') output.push(Buffer.from(char));
+  output.push(Buffer.from('y'.repeat(200) + '\n' + passed));
+  assert.deepEqual(testSummary(output.text()), { runner: 'node', tests: 3, passed: 2, failed: 1, skipped: 0, todo: 0 });
 });
 
 test('output without a summary Chalko reads says nothing about the tests', () => {
