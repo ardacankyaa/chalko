@@ -184,9 +184,21 @@ async function runChecks(manifest, { deadline, execute }) {
         command: check.command.join(' '),
         detail: summaryText(tests),
       });
+    // A check that could not start, such as one whose program is not installed, verified nothing and is nothing the agent can
+    // fix by editing code: it is Blocked, with the reason.
+    if (status === 'blocked')
+      findings.push({
+        key: findingKey('check', check.id),
+        kind: 'blocked',
+        check: check.id,
+        severity: 'high',
+        title: subject + ' could not run',
+        command: check.command.join(' '),
+        detail: result.reason ?? 'it could not start',
+      });
     // Chalko's own checks exit 2 when they could not run at all, without Chrome or with nothing to render. That is for the person
     // to fix, so it is Blocked rather than sent back to the agent.
-    if (status !== 'passed' && check.builtIn && result.exitCode === 2)
+    else if (status !== 'passed' && check.builtIn && result.exitCode === 2)
       findings.push({
         key: findingKey('check', check.id),
         kind: 'blocked',

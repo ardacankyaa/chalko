@@ -593,3 +593,20 @@ test('the review state goes from one stop to the next in the cycle, and a new pr
   await runStop({ harness: 'claude', input: stop(root), root: null, options: OPTIONS, deps });
   assert.equal(deps.calls[2].review, null);
 });
+
+test('a check whose program is missing is Blocked; a project check that exits 2 failed', async t => {
+  const root = await project(t);
+  const run = async command => {
+    await writeFile(join(root, 'chalko.config.json'), JSON.stringify({ ui: false, checks: [{ id: 'test', command }] }));
+    const result = await evaluate({ root, baseline: null, options: { ...OPTIONS, trustChecks: true } });
+    return { kinds: result.findings.map(item => item.kind), result };
+  };
+  const missing = await run(['chalko-no-such-program-for-this-test']);
+  assert.deepEqual(missing.kinds, ['blocked']);
+  assert.match(missing.result.findings[0].title, /check test could not run/);
+  assert.match(missing.result.findings[0].detail, /\S/);
+  assert.equal(decide(missing.result, { rounds: 0 }, OPTIONS).status, 'Blocked');
+  // Exit 2 from the project's own command is a failure like any other; only Chalko's own checks use it for could not run.
+  const two = await run([process.execPath, '-e', 'process.exit(2)']);
+  assert.deepEqual(two.kinds, ['check']);
+});
