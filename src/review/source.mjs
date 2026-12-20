@@ -4,9 +4,9 @@
 import { shown } from '../checks/security/rules.mjs';
 import { findingKey } from '../evaluate/finding-key.mjs';
 import { blobAt, git } from '../platform/git.mjs';
-import { askReviewer } from './agent.mjs';
+import { answerProblem, askReviewer } from './agent.mjs';
 import { readProjectFile } from '../platform/files.mjs';
-import { block, dataNotice, newTag, readCriteria } from './project-text.mjs';
+import { block, dataNotice, newTag, omittedCriteria, readCriteria } from './project-text.mjs';
 
 const MAX_FILE_CHARS = 40000;
 const MAX_FILES_CHARS = 200000;
@@ -128,17 +128,28 @@ export async function reviewSource({ root, paths, criteria, base, reviewer }, { 
         ': over its size limit.',
     );
   if (!sent.length) return { findings: [], coverage };
+  const given = await readCriteria(root, criteria, MAX_CRITERIA_CHARS);
+  coverage.push(...omittedCriteria('Source review', given.omitted, path => shown(path)));
   const reply = await ask(reviewer, {
     root,
-    prompt: sourcePrompt({ sent, criteria: await readCriteria(root, criteria, MAX_CRITERIA_CHARS) }),
+    prompt: sourcePrompt({ sent, criteria: given.files }),
     schema: SOURCE_SCHEMA,
   });
   if (!reply.answer)
     return { findings: [], coverage: [...coverage, 'Source review did not run: ' + reply.reason + '.'] };
+  const problem = answerProblem(reply.answer, 'reviewedFiles');
+  if (problem)
+    return {
+      findings: [],
+      coverage: [
+        ...coverage,
+        'Source review gave an answer in another shape than asked for (' + problem + '), so it counts as not run.',
+      ],
+    };
   const files = new Map(sent.map(file => [file.path, file.lines]));
   const findings = [];
   let unplaced = 0;
-  for (const item of (Array.isArray(reply.answer.findings) ? reply.answer.findings : []).slice(0, MAX_FINDINGS)) {
+  for (const item of reply.answer.findings.slice(0, MAX_FINDINGS)) {
     const lines = files.get(item?.path);
     const line = lines && typeof item.anchor === 'string' ? anchorLine(lines, item.anchor) : 0;
     if (!line || !SEVERITIES.includes(item.severity) || typeof item.title !== 'string') {
@@ -161,7 +172,7 @@ export async function reviewSource({ root, paths, criteria, base, reviewer }, { 
   }
   if (unplaced)
     coverage.push(unplaced + ' source review finding(s) did not quote a line of a file they name and were left out.');
-  const read = new Set(Array.isArray(reply.answer.reviewedFiles) ? reply.answer.reviewedFiles : []);
+  const read = new Set(reply.answer.reviewedFiles);
   const unread = sent.filter(file => !read.has(file.path)).map(file => shown(file.path));
   if (unread.length)
     coverage.push(

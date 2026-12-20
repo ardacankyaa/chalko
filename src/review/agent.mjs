@@ -129,6 +129,21 @@ export function jsonObject(text) {
   }
 }
 
+/**
+ * Why an answer is not in the shape its schema asks for, or null. An answer is used only whole: a findings field that is not a list
+ * would otherwise read as no findings, and a review that found nothing.
+ * @param {Record<string, any>} answer
+ * @param {string} seenKey the list of what the reviewer says it looked at: reviewedFiles or reviewedViews
+ */
+export function answerProblem(answer, seenKey) {
+  if (!Array.isArray(answer.findings)) return 'findings is not a list';
+  if (answer.findings.some(item => !item || typeof item !== 'object' || Array.isArray(item)))
+    return 'a finding is not an object';
+  if (!Array.isArray(answer[seenKey]) || answer[seenKey].some(name => typeof name !== 'string'))
+    return seenKey + ' is not a list of names';
+  return null;
+}
+
 /** The answer in a reviewer's JSON event stream: { answer } when it finished with one, else { reason }. */
 export function readAnswer(agent, output) {
   let answer = null;

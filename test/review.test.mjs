@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { askReviewer, readAnswer, reviewCommand } from '../src/review/agent.mjs';
 import { reviewSource, sourcePrompt } from '../src/review/source.mjs';
-import { renderedViews } from '../src/review/visual.mjs';
+import { renderedViews, reviewVisual } from '../src/review/visual.mjs';
 import { evaluate } from '../src/evaluate/evaluate.mjs';
 import { decide } from '../src/gate/decide.mjs';
 import { parseGateOptions } from '../src/gate/options.mjs';
@@ -313,4 +313,56 @@ test('a changed file over the size limit is named as not reviewed, however large
   );
   assert.deepEqual(result.coverage, ['Source review did not read src/big.js, src/huge.js: over its size limit.']);
   assert.doesNotMatch(calls[0].prompt, /xxxxxxxx/);
+});
+
+test('a criteria file left out of the prompt is named, and a malformed answer clears nothing', async t => {
+  // Non-ASCII text near the limit: the limit counts what the reviewer reads.
+  const root = await project(t, {
+    'src/cart.js': CART,
+    'CRITERIA.md': 'Totals include quantity.\n',
+    'docs/STYLE.md': 'Ünïcödé çritéria. '.repeat(1800),
+  });
+  const read = { findings: [], reviewedFiles: ['src/cart.js'], summary: '' };
+  const source = answer =>
+    reviewSource(
+      {
+        root,
+        paths: ['src/cart.js'],
+        criteria: ['CRITERIA.md', 'docs/STYLE.md'],
+        base: null,
+        reviewer: { agent: 'claude' },
+      },
+      { ask: answering({ answer }).ask },
+    );
+  const sent = await source(read);
+  assert.deepEqual(sent.findings, []);
+  assert.deepEqual(sent.coverage, ['Source review did not get the criteria file docs/STYLE.md: over its size limit.']);
+
+  for (const answer of [
+    { ...read, findings: 'none found' },
+    { ...read, findings: [finding(), 'and one more'] },
+    { ...read, reviewedFiles: 'src/cart.js' },
+    { findings: [], summary: '' },
+  ]) {
+    const result = await source(answer);
+    assert.deepEqual(result.findings, [], JSON.stringify(answer));
+    assert.ok(
+      result.coverage.some(line => /^Source review gave an answer in another shape than asked for/.test(line)),
+      JSON.stringify(result.coverage),
+    );
+  }
+
+  const view = { id: 'home-1280x800', route: '/', viewport: [1280, 800], image: join(root, 'x.png'), hash: 'h' };
+  const visual = answer =>
+    reviewVisual(
+      { root, views: [view], criteria: ['docs/STYLE.md'], reviewer: { agent: 'claude' } },
+      { ask: answering({ answer }).ask },
+    );
+  assert.deepEqual((await visual({ findings: [], reviewedViews: [view.id], summary: '' })).coverage, [
+    'Visual review did not get the criteria file docs/STYLE.md: over its size limit.',
+  ]);
+  const malformed = await visual({ findings: { view: view.id }, reviewedViews: [view.id], summary: '' });
+  assert.ok(
+    malformed.coverage.some(line => /^Visual review gave an answer in another shape than asked for/.test(line)),
+  );
 });
