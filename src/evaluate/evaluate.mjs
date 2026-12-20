@@ -230,8 +230,8 @@ async function changedByChecks(root, manifest, discoverProject) {
     reason = 'Chalko could not read the project again after them: ' + error.message;
   }
   if (after && after.revision === manifest.revision) return null;
-  const before = { ...manifest.fileHashes, ...manifest.dependencyHashes };
-  const now = after ? { ...after.fileHashes, ...after.dependencyHashes } : {};
+  const before = { ...manifest.dataHashes, ...manifest.fileHashes };
+  const now = after ? { ...after.dataHashes, ...after.fileHashes } : {};
   const paths = after
     ? [...new Set([...Object.keys(before), ...Object.keys(now)])].filter(path => before[path] !== now[path]).sort()
     : [];

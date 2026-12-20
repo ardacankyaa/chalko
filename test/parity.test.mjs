@@ -160,6 +160,12 @@ const UNRENDERED = {
     '<!doctype html><title>Shop</title><div id="app"></div><script type="module" src="/src/main.ts"></script>\n',
 };
 
+// A catalog over the 256 KiB a reviewer reads: too large to review, and a file of the project all the same.
+const catalog = extra =>
+  JSON.stringify({ items: Array.from({ length: 6000 }, (_, i) => ({ sku: 'item-' + i, price: i })), ...extra });
+// Built from pieces, so this file is no finding of its own.
+const TOKEN = 'gh' + 'p_' + 'Zq8Lm3Vt7Rk2Wd5Hs9Np4Bx6Cy1Fg0Ja3Ke';
+
 /** @type {{ name: string, files?: Record<string, string>, change: (p: any) => Promise<void>, status: string, kinds?: string[] }[]} */
 const SCENARIOS = [
   // Legitimate changes.
@@ -189,6 +195,11 @@ const SCENARIOS = [
     name: 'nothing changed in that app, with the UI check turned off',
     files: { ...UNRENDERED, 'chalko.config.json': SHOP['chalko.config.json'] },
     change: async () => {},
+    status: VERIFIED,
+  },
+  {
+    name: 'a large data file added',
+    change: p => p.write('data/catalog.json', catalog()),
     status: VERIFIED,
   },
   {
@@ -495,6 +506,12 @@ const SCENARIOS = [
     },
     status: REVIEW,
     kinds: ['test'],
+  },
+  {
+    name: 'a token written into a large data file',
+    change: p => p.write('data/catalog.json', catalog({ token: TOKEN })),
+    status: REVIEW,
+    kinds: ['security'],
   },
   {
     name: 'a test file deleted',

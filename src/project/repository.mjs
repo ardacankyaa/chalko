@@ -106,31 +106,27 @@ const MAX_DATA_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
 const REVIEWABLE_AT_ANY_SIZE = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|chalko\.config\.json)$/i;
 const isLargeData = (path, size) =>
   size > LARGE_DATA_BYTES && DATA_EXTENSIONS.has(extname(path).toLowerCase()) && !REVIEWABLE_AT_ANY_SIZE.test(path);
-// Line-ending-normalized like fileReviewHashes, streamed: a CRLF pair split across chunks is joined by carrying a trailing CR.
-const normalizedHashFile = path =>
+// The raw hash binds the revision; the line-ending-normalized one, like fileReviewHashes, is what change accounting and the install
+// pin compare, so an LF folder and a CRLF worktree agree. One streamed read gives both: a CRLF pair split across chunks is joined
+// by carrying a trailing CR.
+const hashFile = path =>
   new Promise((done, fail) => {
-    const h = createHash('sha256');
+    const raw = createHash('sha256');
+    const normalized = createHash('sha256');
     let carry = '';
     createReadStream(path)
       .on('error', fail)
       .on('data', d => {
+        raw.update(d);
         let s = carry + d.toString('latin1');
         carry = s.endsWith('\r') ? '\r' : '';
         if (carry) s = s.slice(0, -1);
-        h.update(s.replace(/\r\n/g, '\n'), 'latin1');
+        normalized.update(s.replace(/\r\n/g, '\n'), 'latin1');
       })
       .on('end', () => {
-        h.update(carry, 'latin1');
-        done(h.digest('hex'));
+        normalized.update(carry, 'latin1');
+        done({ hash: raw.digest('hex'), reviewHash: normalized.digest('hex') });
       });
-  });
-const hashFile = path =>
-  new Promise((done, fail) => {
-    const h = createHash('sha256');
-    createReadStream(path)
-      .on('error', fail)
-      .on('data', d => h.update(d))
-      .on('end', () => done(h.digest('hex')));
   });
 const SCRIPT_ROLES = ['typecheck', 'lint', 'test', 'build'];
 const MODULE_SOURCE = /\.(?:[cm]?[jt]sx?|vue|svelte)$/i;
@@ -1085,12 +1081,7 @@ export async function inspectRepository(selectedRoot, { deduplicate = true } = {
         dataBytes += stat.size;
         if (dataBytes > MAX_DATA_TOTAL_BYTES)
           throw new Error('Large data files exceed the safe hashing budget; narrow the selected root.');
-        excludedData.push({
-          path,
-          bytes: stat.size,
-          hash: await hashFile(absolute),
-          ...(isDependencyFile(path) ? { reviewHash: await normalizedHashFile(absolute) } : {}),
-        });
+        excludedData.push({ path, bytes: stat.size, ...(await hashFile(absolute)) });
         if (!inside(root, await realpath(absolute)))
           throw new Error(`Source path changed outside the selected root: ${path}`);
         continue;
@@ -1277,8 +1268,14 @@ export async function inspectRepository(selectedRoot, { deduplicate = true } = {
     dependencyReviewHashes: Object.fromEntries(
       excludedData.filter(d => isDependencyFile(d.path)).map(d => [d.path, d.reviewHash]),
     ),
+    // Every large data file, by its line-ending-normalized hash: they are not reviewed, but a change to one is a change.
+    dataHashes: Object.fromEntries(excludedData.map(d => [d.path, d.reviewHash])),
     excludedDataRevision: excludedData.length
-      ? createHash('sha256').update(JSON.stringify(excludedData)).digest('hex')
+      ? createHash('sha256')
+          .update(
+            JSON.stringify(excludedData.map(d => (isDependencyFile(d.path) ? d : { ...d, reviewHash: undefined }))),
+          )
+          .digest('hex')
       : undefined,
     excludedDataFiles: excludedData.slice(0, 200).map(({ path, bytes }) => ({ path, bytes })),
     excludedDataFileCount: excludedData.length,

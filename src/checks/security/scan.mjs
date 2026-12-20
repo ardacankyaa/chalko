@@ -62,7 +62,10 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
 export async function scanSecurity(manifest, { run = git, changed = null } = {}) {
   const root = manifest.root;
   const secretFiles = await committedSecretFiles(root, run);
-  const committed = [...new Set([...(manifest.files ?? []), ...secretFiles])].sort();
+  // Data files too large to review are still read when the session changed them, or when what it changed is not known: a token
+  // in a fixture is in the repository all the same. One past the size limit is named as not read.
+  const data = Object.keys(manifest.dataHashes ?? {}).filter(path => !changed || changed.has(path));
+  const committed = [...new Set([...(manifest.files ?? []), ...secretFiles, ...data])].sort();
   const mcpOnly = MCP_FILES.filter(path => !committed.includes(path));
   const findings = [];
   const skipped = [];
