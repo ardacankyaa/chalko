@@ -59,8 +59,8 @@ new version.
 ## In CI
 
 `chalko check` runs the same evaluation once, with the checks as they are on disk, and exits 0, 2 or 3. It needs no
-`--trust-checks`: it always runs the project's checks and the rendered UI check, which run project code. Run it only on
-a project you trust; on a pull request, it runs the pull request's code as any test job does:
+`--trust-checks`: by default it runs the project's checks and the rendered UI check that apply, and both run project
+code. Run it only on a project you trust; on a pull request, it runs the pull request's code as any test job does:
 
 ```yaml
 - uses: actions/checkout@v6

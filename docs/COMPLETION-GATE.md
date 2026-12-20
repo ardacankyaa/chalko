@@ -42,9 +42,9 @@ so an agent's own commits stay in; a `base` it passes must be that commit or an 
 Project checks and the rendered UI check run project code: the UI check loads the page's scripts or starts its dev
 server. Whether they run depends on the way in:
 
-- `chalko check` runs them every time. A person or CI starts it, so it runs the checks in `chalko.config.json` and
-  `package.json` as they are on disk, and the config pin does not apply. It takes no `--trust-checks` option. Run it
-  only on a project you trust, as you would its tests.
+- `chalko check` runs the ones that apply by default, without `--trust-checks`, which it does not take. A person or CI
+  starts it, so it runs the checks in `chalko.config.json` and `package.json` as they are on disk, and the config pin
+  does not apply. Run it only on a project you trust, as you would its tests.
 - The Stop hook runs them only when `chalko install-hooks` was given `--trust-checks`.
 - MCP `run_check` runs them only when `chalko mcp` was started with `--trust-checks`.
 
