@@ -47,7 +47,7 @@ async function baseCommit(root, ref) {
 function text(status, result, reportPath, warnings) {
   const lines = ['Chalko check: ' + status];
   for (const warning of warnings) lines.push('Warning: ' + warning);
-  for (const check of result.checks)
+  for (const check of result.checks) {
     lines.push(
       '  ' +
         (check.status === 'passed' ? 'pass' : 'FAIL') +
@@ -55,6 +55,8 @@ function text(status, result, reportPath, warnings) {
         check.command.join(' ') +
         (check.tests ? '  (' + summaryText(check.tests) + ')' : ''),
     );
+    for (const note of check.notes ?? []) lines.push('        ' + note);
+  }
   if (result.findings.length) {
     lines.push('', 'Problems:');
     for (const [index, finding] of result.findings.entries())

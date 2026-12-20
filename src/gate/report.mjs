@@ -109,7 +109,7 @@ export function reportMarkdown({ harness, verdict, result, round, maxRounds, at 
   ];
   if (result.checks.length) {
     lines.push('## Checks', '');
-    for (const check of result.checks)
+    for (const check of result.checks) {
       lines.push(
         '- `' +
           check.command.join(' ') +
@@ -117,6 +117,8 @@ export function reportMarkdown({ harness, verdict, result, round, maxRounds, at 
           check.status +
           (check.tests ? ' (' + summaryText(check.tests) + ')' : ''),
       );
+      for (const note of check.notes ?? []) lines.push('  - ' + note);
+    }
     lines.push('');
   }
   if (result.findings.length) {

@@ -231,6 +231,12 @@ function journeyLine(journey) {
   return 'journey ' + journey.id + ' failed: ' + why;
 }
 
+/**
+ * The lines of a passing check's report that a person should still see: thresholds the config loosened, what was measured but not
+ * pictured or not loaded, and messages that did not fail a journey. The gate keeps them with the check's result.
+ */
+export const UI_NOTE = /^(?:Loosened by ui\.thresholds|Coverage limit:|Journeys saw messages)/;
+
 /** One line per problem kind with the views and up to two examples, then journeys, then the summary. */
 export function formatReport(result) {
   const lines = [];

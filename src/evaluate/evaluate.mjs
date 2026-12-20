@@ -8,6 +8,7 @@ import { changedSince, deletedSince, git, sessionHead } from '../platform/git.mj
 import { runCommand } from '../platform/process.mjs';
 import { configFingerprint } from '../state/config-pin.mjs';
 import { scanSecurity } from '../checks/security/scan.mjs';
+import { UI_NOTE } from '../checks/ui/run.mjs';
 import { findingKey } from './finding-key.mjs';
 import { blockingFindings } from '../gate/decide.mjs';
 import { reviewSource } from '../review/source.mjs';
@@ -165,12 +166,20 @@ async function runChecks(manifest, { deadline, execute }) {
     // a pipe into another command, does not make the failures pass.
     const failedTests = result.status === 'passed' && tests !== null && tests.failed > 0;
     const status = failedTests ? 'failed' : result.status;
+    // A passing UI check can still have loosened a threshold or left something unmeasured; that stays visible with its result.
+    const notes = check.builtIn
+      ? String(result.output ?? '')
+          .split(/\r?\n/)
+          .filter(line => UI_NOTE.test(line))
+          .slice(0, 10)
+      : [];
     ran.push({
       id: check.id,
       command: check.command,
       status,
       exitCode: result.exitCode ?? null,
       ...(tests ? { tests } : {}),
+      ...(notes.length ? { notes } : {}),
     });
     // A check that passed with no test passing verified nothing: every test was skipped or todo, or none was found. Without a
     // summary Chalko can read, the exit code decides, as for any check.

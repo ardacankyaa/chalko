@@ -130,6 +130,7 @@ export function createHandler({ project, version, env, deps = {} }) {
           id: check.id,
           status: check.status,
           ...(check.tests ? { tests: check.tests } : {}),
+          ...(check.notes ? { notes: check.notes } : {}),
         })),
         findings: result.findings.map(listed),
         coverage: result.coverage,
