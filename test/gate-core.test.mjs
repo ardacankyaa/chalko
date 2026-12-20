@@ -642,3 +642,34 @@ test('a stop the gate could not evaluate is shown beside the result before it, w
   await statusCommand([root], { print: line => lines.push(line), env });
   assert.match(lines.join('\n'), /Since then: {2}the gate could not run \(.+\): Chalko could not run the gate/);
 });
+
+test('a snapshot of a project at the inventory limit is kept, and one too large still lets the gate run', async t => {
+  const root = await project(t);
+  const env = { ...process.env, CHALKO_STATE_DIR: join(await project(t), 'state') };
+  const path = i => 'packages/app-' + (i % 40) + '/src/components/feature-' + i + '/component-file-' + i + '.tsx';
+  const map = Object.fromEntries(Array.from({ length: 20000 }, (_, i) => [path(i), 'a'.repeat(64)]));
+  const snapshot = { head: null, files: map, behavior: map, validators: [], source: 'prompt' };
+  const state = await openProjectState(root, { env });
+  await state.write('session-big', { cycle: { baseline: snapshot }, carry: snapshot });
+  assert.equal(Object.keys((await state.read('session-big')).carry.files).length, 20000);
+
+  // A store that refuses big records: the prompt baseline is cut to its commit, and the stop says what that costs.
+  const small = {
+    ...state,
+    write: async (name, data) => {
+      if (JSON.stringify(data).length > 100000) throw Error('State record is too large: ' + name);
+      return state.write(name, data);
+    },
+  };
+  const deps = {
+    openState: async () => small,
+    captureBaseline: async () => ({ ...snapshot, head: 'abc' }),
+  };
+  assert.deepEqual(await runPrompt({ harness: 'claude', input: prompt(root), root: null, deps, env }), {
+    recorded: true,
+  });
+  const kept = (await state.read(sessionRecordName('claude', 's1'))).cycle.baseline;
+  assert.deepEqual(kept, { head: 'abc', files: null, validators: [], source: 'prompt', trimmed: true });
+  const result = await evaluate({ root, baseline: kept, options: { ...OPTIONS, trustChecks: false } });
+  assert.match(result.coverage.join('\n'), /too large to keep, so changes count from the last commit/);
+});

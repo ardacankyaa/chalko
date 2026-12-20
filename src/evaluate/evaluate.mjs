@@ -386,8 +386,9 @@ async function reviews(
  *   configPin is the hash recorded by install-hooks (null when there is none); leave it out only when a person runs the command
  *   directly and the config on disk is what they mean to run. review is the review state the gate cycle keeps (the result's
  *   review): the calls made and the last answer.
- * @param {{ discoverProject?: Function, execute?: Function, ask?: Function, now?: () => number }} [deps] now is the clock the
- *   time budget is measured by
+ * @param {{ discoverProject?: Function, execute?: Function, ask?: Function, now?: () => number,
+ *   git?: (cwd: string, args: string[]) => Promise<string> }} [deps] now is
+ *   the clock the time budget is measured by; git runs the Git queries that read earlier versions of files
  */
 export async function evaluate({ root, baseline, options, accepted = new Set(), configPin, review = null }, deps = {}) {
   const now = deps.now ?? Date.now;
@@ -412,6 +413,13 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
   const changedSet = changed.paths ? new Set(changed.paths) : null;
   const findings = [];
   const coverage = [];
+  if (baseline?.trimmed)
+    coverage.push(
+      'The snapshot of this project was too large to keep, so changes count from ' +
+        (baseline.head
+          ? 'the last commit: uncommitted work from before the prompt counts as this session’s.'
+          : 'nothing.'),
+    );
 
   const inventory = await validatorInventory(manifest);
   const snapshot = baseline?.files
@@ -423,15 +431,18 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
   const candidates = [...inventory.paths, ...deletedValidators, ...(snapshot?.validators ?? [])];
   // A check script named like a Node test, such as test-all.mjs, is a validator; one that holds tests is a test.
   const tests = await testFiles(root, candidates, { runByCheck: inventory.runByCheck });
+  // Whether a test was a validator before matters only for one that changed: an unchanged file is no edited validator either way.
+  // Reading every test's earlier version from Git would cost one Git process per test file on every stop.
+  const runGit = deps.git ?? git;
   const former = await formerValidators(
     root,
-    [...tests],
+    [...tests].filter(path => snapshot || changedSet?.has(path) || deletedValidators.includes(path)),
     {
       snapshot: snapshot ? (baseline.scripts ?? null) : null,
       head: baseline?.head ?? null,
       runByCheck: inventory.runByCheck,
     },
-    git,
+    runGit,
   );
   for (const path of editedValidators(
     [...inventory.paths, ...deletedValidators],
@@ -452,13 +463,17 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
         (Object.hasOwn(hashes, path) ? 'changed' : 'was deleted') +
         ' during this session',
     });
-  const weakened = await weakenedTests(root, {
-    baseline,
-    hashes,
-    changed: changed.paths,
-    runByCheck: inventory.runByCheck,
-    entries: inventory.entries,
-  });
+  const weakened = await weakenedTests(
+    root,
+    {
+      baseline,
+      hashes,
+      changed: changed.paths,
+      runByCheck: inventory.runByCheck,
+      entries: inventory.entries,
+    },
+    runGit,
+  );
   for (const item of weakened.weakened)
     findings.push({
       key: findingKey('test', item.file),
@@ -502,7 +517,11 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
   }
 
   if (options.requireTests) {
-    const regression = await regressionCoverage(root, { base: baseline?.head ?? null, manifest, hashes, snapshot });
+    const regression = await regressionCoverage(
+      root,
+      { base: baseline?.head ?? null, manifest, hashes, snapshot },
+      runGit,
+    );
     if (regression.status === 'unknown')
       coverage.push('The regression-test rule was not evaluated: ' + regression.reason + '.');
     for (const path of [...(regression.uncovered ?? []), ...(regression.notRun ?? [])])

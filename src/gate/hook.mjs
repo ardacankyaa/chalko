@@ -33,6 +33,32 @@ const SCHEMA = 1;
 /** Antigravity reports these for an ordinary finish; errors and step limits are not a model stop and are not gated. */
 const ANTIGRAVITY_FINISH = new Set(['model_stop', 'no_tool_call']);
 
+/**
+ * Writes a session record. One too large to keep has its snapshots cut down to the commit they started from: the next stop then counts
+ * changes from that commit, and says so (evaluate.mjs), rather than the gate failing.
+ */
+async function writeSession(state, name, record) {
+  try {
+    await state.write(name, record);
+  } catch (error) {
+    if (!/too large/.test(error?.message ?? '')) throw error;
+    const trim = snapshot =>
+      snapshot && {
+        head: snapshot.head ?? null,
+        files: null,
+        validators: [],
+        source: snapshot.source,
+        trimmed: true,
+        ...(snapshot.hold ? { hold: snapshot.hold } : {}),
+      };
+    await state.write(name, {
+      ...record,
+      carry: trim(record.carry),
+      ...(record.cycle ? { cycle: { ...record.cycle, baseline: trim(record.cycle.baseline), review: null } } : {}),
+    });
+  }
+}
+
 function newCycle(baseline, turnId = null) {
   return { id: randomUUID(), turnId, baseline, rounds: 0, lastFingerprint: null };
 }
@@ -59,7 +85,7 @@ export async function runPrompt({ harness, input, root, deps = {}, env = process
     return { recorded: false, reason: 'same-turn' };
   const baseline = await (deps.captureBaseline ?? captureBaseline)(target);
   const hold = activeHold(record?.hold ?? null, await state.read(RELEASED_RECORD));
-  await state.write(name, {
+  await writeSession(state, name, {
     schema: SCHEMA,
     harness,
     sessionId: event.sessionId,
@@ -167,7 +193,8 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
   });
   // A final allow ends the cycle. The next stop without a new prompt starts a fresh one with its own rounds, from the project as
   // this cycle left it.
-  await state.write(
+  await writeSession(
+    state,
     name,
     verdict.decision === 'continue'
       ? {
