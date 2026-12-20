@@ -181,16 +181,24 @@ export async function inspectView(
     // A client-rendered app can still be mounting after network idle: wait a bounded time for content, then judge once.
     // Content is text a person can read or an element the browser paints: a hidden input, a display:none button, a transparent
     // drawing or a control moved off the page is in the DOM and shows nothing.
+    // Text counts the same way, by its own boxes: text under opacity 0, moved off the page or in a transparent color is in
+    // innerText and shows nothing. At most 5,000 text nodes are looked at; a page with that many shows something long before.
     const visible = () => {
       if (!document.body) return false;
-      if (document.body.innerText.trim()) return true;
-      const painted = element => {
-        const box = element.getBoundingClientRect();
-        if (box.width < 2 || box.height < 2 || box.right <= 0 || box.bottom <= 0) return false;
-        return element.checkVisibility
-          ? element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
-          : true;
-      };
+      const onPage = box => box.width >= 2 && box.height >= 2 && box.right > 0 && box.bottom > 0;
+      const shown = element =>
+        element.checkVisibility ? element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : true;
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let node = walker.nextNode(), seen = 0; node && seen < 5000; node = walker.nextNode(), seen++) {
+        const parent = node.parentElement;
+        if (!parent || !node.nodeValue?.trim() || !shown(parent)) continue;
+        const color = getComputedStyle(parent).color;
+        if (color === 'transparent' || /^rgba\(.*,\s*0(?:\.0+)?\)$/.test(color)) continue;
+        range.selectNodeContents(node);
+        if ([...range.getClientRects()].some(onPage)) return true;
+      }
+      const painted = element => onPage(element.getBoundingClientRect()) && shown(element);
       return [
         ...document.querySelectorAll('img,svg,canvas,video,iframe,input,button,select,textarea,object,embed'),
       ].some(painted);

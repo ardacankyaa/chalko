@@ -57,6 +57,8 @@ test('a page that paints nothing is blank, whatever hidden elements it holds; a 
     '<button style="display:none">Pay</button><img src="data:," alt="" style="visibility:hidden" width="40" height="40">' +
       '<div style="opacity:0"><svg width="40" height="40"><rect width="40" height="40"/></svg></div>' +
       '<input aria-label="search" style="position:absolute;left:-9999px">',
+    // Text is in the DOM and in innerText, and a person sees none of it.
+    '<main style="opacity:0"><h1>Orders</h1><p>All paid.</p></main><p style="position:absolute;left:-9999px">Skip</p>',
   ]) {
     const result = await run(await blank(body), { viewports: [[1280, 800]] });
     assert.equal(result.passed, false, body);
