@@ -8,7 +8,7 @@ import { runCheck } from '../src/cli/check.mjs';
 import { captureBaseline, evaluate } from '../src/evaluate/evaluate.mjs';
 import { parseGateOptions } from '../src/gate/options.mjs';
 import { createHandler } from '../src/mcp/server.mjs';
-import { deletedSince } from '../src/platform/git.mjs';
+import { deletedSince, sessionHead } from '../src/platform/git.mjs';
 import { configFingerprint } from '../src/state/config-pin.mjs';
 
 const OPTIONS = { maxMinutes: 2, requireTests: false };
@@ -81,7 +81,13 @@ test('a validator renamed away counts as deleted under its old name', async t =>
 
 test('MCP run_check reports a deleted validator', async t => {
   const p = await project(t);
-  const served = { root: p.root, trustChecks: true, options: OPTIONS, startPin: await configFingerprint(p.root) };
+  const served = {
+    root: p.root,
+    trustChecks: true,
+    options: OPTIONS,
+    startPin: await configFingerprint(p.root),
+    startHead: await sessionHead(p.root),
+  };
   const runCheckTool = async () =>
     (
       await createHandler({ project: served, version: '0' })({
@@ -107,7 +113,13 @@ test('a deleted criteria file is reported by chalko check and MCP run_check, wha
     validators(result).map(([file]) => file),
     ['DESIGN.md', 'REQUIREMENTS.md', 'docs/BRIEF.md'],
   );
-  const served = { root: p.root, trustChecks: true, options: OPTIONS, startPin: await configFingerprint(p.root) };
+  const served = {
+    root: p.root,
+    trustChecks: true,
+    options: OPTIONS,
+    startPin: await configFingerprint(p.root),
+    startHead: await sessionHead(p.root),
+  };
   const answer = await createHandler({ project: served, version: '0' })({
     jsonrpc: '2.0',
     id: 1,
@@ -129,7 +141,13 @@ test('a skill file in a harness folder is a criteria file: deleting or editing i
   }
   p.git('add', '-A');
   p.git('commit', '-qm', 'skills');
-  const served = { root: p.root, trustChecks: true, options: OPTIONS, startPin: await configFingerprint(p.root) };
+  const served = {
+    root: p.root,
+    trustChecks: true,
+    options: OPTIONS,
+    startPin: await configFingerprint(p.root),
+    startHead: await sessionHead(p.root),
+  };
   const mcp = async () =>
     (
       await createHandler({ project: served, version: '0' })({
