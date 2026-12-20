@@ -58,7 +58,9 @@ new version.
 
 ## In CI
 
-`chalko check` runs the same evaluation once, with the checks as they are on disk, and exits 0, 2 or 3:
+`chalko check` runs the same evaluation once, with the checks as they are on disk, and exits 0, 2 or 3. It needs no
+`--trust-checks`: it always runs the project's checks and the rendered UI check, which run project code. Run it only on
+a project you trust; on a pull request, it runs the pull request's code as any test job does:
 
 ```yaml
 - uses: actions/checkout@v6
@@ -79,6 +81,8 @@ chalko mcp /path/to/project --trust-checks
 ```
 
 The tools are `gate_status`, `findings` and `run_check`. None accepts a finding: that stays with a person at a terminal.
+`--trust-checks` lets `run_check` run the project's checks and the rendered UI check; without it, they are listed as not
+run and the result is at most Needs review.
 `run_check` counts the changes since the commit the server started at, so commits made during the session are checked;
 a `base` it is given must be that commit or an earlier one. A server started before the first commit counts from the
 project as it was at start.
