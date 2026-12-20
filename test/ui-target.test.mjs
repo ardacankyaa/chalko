@@ -174,3 +174,25 @@ test('the UI check exits 2 when it cannot run at all, and 1 when the app fails',
   assert.equal(failed.passed, false);
   assert.equal(failed.unavailable, undefined, failed.text);
 });
+
+test('every route and viewport has its own view id and screenshot, readable and bounded', async () => {
+  const { viewId } = await import('../src/checks/ui/view.mjs');
+  const routes = [
+    '/reports/summary.html',
+    '/reports-summary.html',
+    '/Reports/summary.html',
+    '/reports/summary.html?week=1',
+    '/reports/summary.html?week=2',
+    '/',
+    '/' + 'a'.repeat(400),
+    '/' + 'a'.repeat(400) + 'b',
+  ];
+  const ids = routes.flatMap(route => [viewId(route, [1280, 800]), viewId(route, [390, 800])]);
+  assert.equal(new Set(ids).size, ids.length, ids.join('\n'));
+  for (const id of ids) {
+    assert.match(id, /^[a-z0-9-]+-\d+x\d+-[0-9a-f]{8}$/i, id);
+    assert.ok(id.length <= 90, id);
+  }
+  assert.match(viewId('/reports/summary.html', [1280, 800]), /^reports-summary-html-1280x800-/);
+  assert.equal(viewId('/', [390, 800]), viewId('/', [390, 800]), 'the same view keeps its id across runs');
+});

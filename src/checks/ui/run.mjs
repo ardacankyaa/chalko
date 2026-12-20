@@ -143,8 +143,12 @@ export async function runUiCheck(rootDir, { config, launch = launchBrowser } = {
       throw Error('Chrome could not start: ' + error.message);
     });
     const mediaBudget = { remainingMs: MEDIA_BUDGET_MS };
+    // A route or viewport listed twice is one view: rendering it again would only overwrite its own screenshot.
+    const seen = new Set();
     for (const route of result.routes)
       for (const viewport of viewports) {
+        if (seen.has(viewId(route, viewport))) continue;
+        seen.add(viewId(route, viewport));
         const view = await inspectView(browser, {
           origin: server.origin,
           allowedOrigins,

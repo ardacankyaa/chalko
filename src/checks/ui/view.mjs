@@ -14,8 +14,21 @@ const MEDIA_WAIT_MS = 10000;
 const MAX_SHOT_SIDE = 8000;
 const MAX_SHOT_PIXELS = 16777216;
 
+// A readable part, cut to a length a file name can carry, and a digest of the exact route and viewport: routes that read alike, such
+// as /reports/summary.html and /reports-summary.html, or that differ only in case or query, keep their own screenshot.
 export const viewId = (route, viewport) =>
-  (route.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'root') + '-' + viewport.join('x');
+  (route
+    .replace(/[^a-z0-9]+/gi, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 60)
+    .replace(/-$/, '') || 'root') +
+  '-' +
+  viewport.join('x') +
+  '-' +
+  createHash('sha256')
+    .update(route + '\0' + viewport.join('x'))
+    .digest('hex')
+    .slice(0, 8);
 export const sideOf = viewport => (viewport[0] < MOBILE_MAX_WIDTH ? 'mobile' : 'desktop');
 const clip = (value, max) => {
   const text = String(value).replace(/\s+/g, ' ').trim();
