@@ -344,6 +344,17 @@ footer {
   header img {
     width: 112px;
   }
+  /* The logo and the text link shrink with the type; a 32 px row keeps them easy to tap. */
+  header .bar > a,
+  .actions > a:not(.btn) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+  }
+  /* The narrow header has no room beside the logo, so the focused skip link shows just under it instead of over it. */
+  .skip:focus {
+    top: 68px;
+  }
   header nav a:first-child {
     display: none;
   }
