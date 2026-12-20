@@ -6,7 +6,13 @@ import { randomUUID } from 'node:crypto';
 import { atomicWrite } from '../platform/atomic-write.mjs';
 import { outputFolder } from '../platform/folder.mjs';
 import { readConfigPin } from '../state/config-pin.mjs';
-import { ACCEPTED_RECORD, FINDINGS_RECORD, openProjectState, sessionRecordName } from '../state/store.mjs';
+import {
+  ACCEPTED_RECORD,
+  ERROR_RECORD,
+  FINDINGS_RECORD,
+  openProjectState,
+  sessionRecordName,
+} from '../state/store.mjs';
 import { captureBaseline, evaluate } from '../evaluate/evaluate.mjs';
 import { sessionHead } from '../platform/git.mjs';
 import { decide, STATUS } from './decide.mjs';
@@ -199,6 +205,20 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
 }
 
 /**
+ * Records that the gate could not run, where the project's state can be opened, so `chalko status` does not show the result before
+ * it as the latest. The findings and holds of earlier stops are left as they are. Never rejects.
+ */
+async function recordFailure({ root, harness, message, env, deps }) {
+  try {
+    if (!root) return;
+    const state = await (deps.openState ?? openProjectState)(await realpath(root), { env });
+    await state.write(ERROR_RECORD, { schema: SCHEMA, at: new Date().toISOString(), harness, error: message });
+  } catch {
+    // The allow object is still printed: a broken gate must never trap a session.
+  }
+}
+
+/**
  * `chalko gate` entry point. Reads one hook event from stdin and prints exactly one JSON object. Every failure prints an allow
  * object with the reason, so the agent can always stop.
  */
@@ -207,10 +227,13 @@ export async function gateMain(
   { stdin = process.stdin, write = text => process.stdout.write(text), env = process.env, deps = {} } = {},
 ) {
   let harness = null;
+  let root = null;
   try {
     const parsed = parseGateOptions(expandEncodedArgs(argv));
     harness = parsed.harness;
+    root = parsed.root;
     const input = await readBoundedJson(stdin);
+    root ??= typeof input?.cwd === 'string' ? input.cwd : null;
     if (parsed.promptSnapshot) {
       await runPrompt({ harness, input, root: parsed.root, deps, env });
       write('{}\n');
@@ -223,6 +246,7 @@ export async function gateMain(
     const message =
       'Chalko could not run the gate, so the work was not verified: ' + clip(error?.message ?? error, 300);
     const output = harness ? formatDecision(harness, { decision: 'allow', message }) : { systemMessage: message };
+    await recordFailure({ root, harness, message, env, deps });
     write(JSON.stringify(output) + '\n');
     return 0;
   }

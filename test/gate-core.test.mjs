@@ -19,6 +19,7 @@ import { expandEncodedArgs, parseGateOptions } from '../src/gate/options.mjs';
 import { decide } from '../src/gate/decide.mjs';
 import { continuationReason } from '../src/gate/report.mjs';
 import { gateMain, runPrompt, runStop } from '../src/gate/hook.mjs';
+import { run as statusCommand, status } from '../src/cli/status.mjs';
 
 const { options: OPTIONS } = parseGateOptions(['--harness', 'claude']);
 
@@ -609,4 +610,35 @@ test('a check whose program is missing is Blocked; a project check that exits 2 
   // Exit 2 from the project's own command is a failure like any other; only Chalko's own checks use it for could not run.
   const two = await run([process.execPath, '-e', 'process.exit(2)']);
   assert.deepEqual(two.kinds, ['check']);
+});
+
+test('a stop the gate could not evaluate is shown beside the result before it, which it does not replace', async t => {
+  const root = await project(t);
+  const env = { ...process.env };
+  const gate = async evaluated => {
+    const stdin = new PassThrough();
+    stdin.end(JSON.stringify(stop(root)));
+    let output = '';
+    await gateMain(['--harness', 'claude', '--trust-checks'], {
+      stdin,
+      write: text => (output += text),
+      env,
+      deps: { evaluate: evaluated },
+    });
+    return JSON.parse(output);
+  };
+  await gate(async () => ({ findings: [], coverage: [], fingerprint: 'f', snapshot: null, checks: [] }));
+  const verified = await status(root, { env });
+  assert.equal(verified.last.status, 'Verified');
+  assert.equal(verified.failedSince, undefined);
+  const failed = await gate(async () => {
+    throw Error('Configured criteria must be inventoried repository paths');
+  });
+  assert.match(failed.systemMessage, /could not run the gate/);
+  const after = await status(root, { env });
+  assert.equal(after.last.status, 'Verified', 'the earlier result and its findings are kept');
+  assert.match(after.failedSince.error, /Configured criteria must be inventoried/);
+  const lines = [];
+  await statusCommand([root], { print: line => lines.push(line), env });
+  assert.match(lines.join('\n'), /Since then: {2}the gate could not run \(.+\): Chalko could not run the gate/);
 });

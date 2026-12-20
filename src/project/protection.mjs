@@ -262,7 +262,8 @@ async function analyzeProtection(inv, manifest, entries) {
     protectedFiles.add(file);
     if (inCheckTarget) checkTargets.add(file);
   };
-  for (const criterion of reviewCriteriaFiles(manifest)) addProtected(criterion, 'criteria');
+  // Discovery has already merged the configured criteria in; a bare inventory without them gets the ones found by name.
+  for (const criterion of manifest.criteriaFiles ?? reviewCriteriaFiles(manifest)) addProtected(criterion, 'criteria');
   for (const check of manifest.checks ?? [])
     for (const input of check.protectedInputs ?? []) if (inv.files.has(input)) addProtected(input, 'check-input', true);
   // Declared data (dataQuality) is the source of record: a pipeline may filter it, the agent may not rewrite it.

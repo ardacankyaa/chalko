@@ -9,6 +9,8 @@ import { ensureRealFolder } from '../platform/folder.mjs';
 
 /** The project's latest open findings, written by the gate and read by `chalko status` and `chalko accept`. */
 export const FINDINGS_RECORD = 'findings';
+/** The last time the gate could not run at all, so an older result is not read as the latest. */
+export const ERROR_RECORD = 'last-error';
 /** Findings a person accepted from a terminal. */
 export const ACCEPTED_RECORD = 'accepted';
 

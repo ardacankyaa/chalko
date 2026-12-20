@@ -28,11 +28,17 @@ export const isCriteriaFile = path => CRITERIA_FILE.test(path);
 // Root files come first, so a reviewer with a budget for criteria reads the project's own before a nested one.
 const depth = path => path.split('/').length;
 
-/** The project's criteria files, from the inventory and the configured list. */
-export function reviewCriteriaFiles(manifest, additional = manifest.criteriaFiles ?? []) {
+/** How many criteria files chalko.config.json may add to the ones found by name. Found ones have no limit. */
+export const MAX_CRITERIA_FILES = 20;
+
+/**
+ * The project's criteria files: every file named like one, and the ones additional names. Only additional is checked as input; a
+ * merged list, such as manifest.criteriaFiles, is the result and is not passed back in.
+ */
+export function reviewCriteriaFiles(manifest, additional = []) {
   if (
     !Array.isArray(additional) ||
-    additional.length > 27 ||
+    additional.length > MAX_CRITERIA_FILES ||
     additional.some(
       p => typeof p !== 'string' || !manifest.files.includes(p) || p.includes('\\') || /[\x00-\x1f]/.test(p),
     )

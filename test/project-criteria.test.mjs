@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, relative, isAbsolute, sep } from 'node:path';
 import { CRITERIA_NAMES } from '../src/project/criteria.mjs';
 import { discover } from '../src/project/discovery.mjs';
 import { protectedValidationFiles } from '../src/project/protection.mjs';
-import { validatorPaths } from '../src/project/validators.mjs';
+import { validatorInventory, validatorPaths } from '../src/project/validators.mjs';
 import { inspectRepository } from '../src/project/repository.mjs';
 
 async function fixture(t) {
@@ -49,4 +49,23 @@ test('every criteria name is discovered, protected and a validator, at the root 
     [...listed.matchAll(/`([A-Z-]+\.md)`/g)].map(m => m[1]),
     [...CRITERIA_NAMES],
   );
+});
+
+test('any number of criteria files found by name is fine; only the configured list has a limit', async t => {
+  for (const count of [27, 28, 50]) {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-criteria-many-')));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    for (let i = 0; i < count; i++) {
+      await mkdir(join(root, 'skills', 'skill-' + i), { recursive: true });
+      await writeFile(join(root, 'skills', 'skill-' + i, 'SKILL.md'), 'Do task ' + i + '.\n');
+    }
+    await mkdir(join(root, 'docs'));
+    await writeFile(join(root, 'docs/contract.md'), 'Totals include tax.\n');
+    await writeFile(join(root, 'chalko.config.json'), JSON.stringify({ criteriaFiles: ['docs/contract.md'] }));
+    const manifest = await discover(root);
+    assert.equal(manifest.criteriaFiles.length, count + 1, String(count));
+    const inventory = await validatorInventory(manifest);
+    assert.ok(inventory.paths.includes('docs/contract.md'), String(count));
+    assert.equal(inventory.paths.filter(path => path.endsWith('SKILL.md')).length, count, String(count));
+  }
 });

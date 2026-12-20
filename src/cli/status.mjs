@@ -2,7 +2,7 @@
 import { realpath } from 'node:fs/promises';
 import { installedHarnesses } from '../hooks/install.mjs';
 import { configFingerprint, INSTALL_RECORD } from '../state/config-pin.mjs';
-import { ACCEPTED_RECORD, FINDINGS_RECORD, openProjectState } from '../state/store.mjs';
+import { ACCEPTED_RECORD, ERROR_RECORD, FINDINGS_RECORD, openProjectState } from '../state/store.mjs';
 import { parseCommand } from './args.mjs';
 
 export const help = `Usage: chalko status [folder] [--json]
@@ -31,11 +31,15 @@ export async function status(root, { env } = {}) {
     config = error.message;
   }
   const last = await state.read(FINDINGS_RECORD);
+  // A gate that could not run after the last result leaves that result standing, so the failure is shown beside it.
+  const error = await state.read(ERROR_RECORD);
+  const failedSince = error?.at && (!last?.at || error.at > last.at);
   return {
     root,
     hooks: await installedHarnesses(root),
     config,
     last: last ? { at: last.at, harness: last.harness, status: last.status, open: last.findings.length } : null,
+    ...(failedSince ? { failedSince: { at: error.at, harness: error.harness, error: error.error } } : {}),
     accepted: ((await state.read(ACCEPTED_RECORD))?.findings ?? []).length,
   };
 }
@@ -64,6 +68,9 @@ export async function run(argv, { print = console.log, cwd, env } = {}) {
               report.last.open +
               ' open)'
             : 'none yet'),
+        ...(report.failedSince
+          ? ['Since then:  the gate could not run (' + report.failedSince.at + '): ' + report.failedSince.error]
+          : []),
         'Accepted:   ' + report.accepted,
       ].join('\n'),
     );
