@@ -166,10 +166,22 @@ export async function inspectView(
     );
     if (originOf(page.url()) !== origin) view.notes.push('ended on another origin: ' + clip(page.url(), 120));
     // A client-rendered app can still be mounting after network idle: wait a bounded time for content, then judge once.
-    const visible = () =>
-      !!document.body &&
-      (!!document.body.innerText.trim() ||
-        !!document.querySelector('img,svg,canvas,video,iframe,input,button,select,textarea,object,embed'));
+    // Content is text a person can read or an element the browser paints: a hidden input, a display:none button, a transparent
+    // drawing or a control moved off the page is in the DOM and shows nothing.
+    const visible = () => {
+      if (!document.body) return false;
+      if (document.body.innerText.trim()) return true;
+      const painted = element => {
+        const box = element.getBoundingClientRect();
+        if (box.width < 2 || box.height < 2 || box.right <= 0 || box.bottom <= 0) return false;
+        return element.checkVisibility
+          ? element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+          : true;
+      };
+      return [
+        ...document.querySelectorAll('img,svg,canvas,video,iframe,input,button,select,textarea,object,embed'),
+      ].some(painted);
+    };
     if (
       !(await page.waitForFunction(visible, null, { timeout: BLANK_WAIT_MS, polling: 100 }).then(
         () => true,

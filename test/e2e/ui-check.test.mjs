@@ -50,6 +50,25 @@ test('a clean page passes and leaves its screenshots and details in .chalko/ui',
   assert.equal(await readFile(join(root, '.chalko/.gitignore'), 'utf8'), '*\n');
 });
 
+test('a page that paints nothing is blank, whatever hidden elements it holds; a drawing alone is content', async t => {
+  const blank = body => project(t, { 'index.html': html(body) });
+  for (const body of [
+    '<input type="hidden" name="token" value="x">',
+    '<button style="display:none">Pay</button><img src="data:," alt="" style="visibility:hidden" width="40" height="40">' +
+      '<div style="opacity:0"><svg width="40" height="40"><rect width="40" height="40"/></svg></div>' +
+      '<input aria-label="search" style="position:absolute;left:-9999px">',
+  ]) {
+    const result = await run(await blank(body), { viewports: [[1280, 800]] });
+    assert.equal(result.passed, false, body);
+    assert.deepEqual(keys(result), ['blank'], body);
+  }
+  const drawn = await blank(
+    '<canvas id="c" width="120" height="80"></canvas><script>document.getElementById("c").getContext("2d").fillRect(0, 0, 120, 80)</script>',
+  );
+  const result = await run(drawn, { viewports: [[1280, 800]] });
+  assert.equal(result.views[0].blank, false, result.text);
+});
+
 test('rendered defects fail the check, and a loosened threshold is printed', async t => {
   const root = await project(t, {
     'index.html': html(
