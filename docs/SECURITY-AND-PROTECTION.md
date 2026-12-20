@@ -43,9 +43,15 @@ Four rules over the files the project would commit, without running project code
 | `agent.mcp-unpinned` | MCP servers in agent configuration started from an unpinned package or a pipe |
 
 Findings carry the file and line, never the secret. Turn the scan off with `"security": false`. Every file the session
-changed is scanned, with credential files and MCP settings, including data files too large for review; a file over 512
-KiB is reported as not read. Past 5,000 files in all, the unchanged ones beyond are not read again. When what changed is
-not known, the files left unread are reported.
+changed is scanned, with credential files and MCP settings, including data files too large for review. Past 5,000 files
+in all, the unchanged ones beyond are not read again. When what changed is not known, the files left unread are reported.
+
+Credential files such as `.env`, `.npmrc`, `.netrc` and key files are left out of the project inventory, so they are never
+hashed or sent to a reviewer. The scan reads one when Git would commit it: tracked, or untracked and not ignored. An
+ignored one, or any outside a Git repository, is not read.
+
+A file over 512 KiB, of any kind, is not scanned at all, not even its first 512 KiB. It is listed in the result as not
+read, so the result is at most Needs review.
 
 ## Limits
 

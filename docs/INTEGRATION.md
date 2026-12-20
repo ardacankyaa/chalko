@@ -80,5 +80,6 @@ chalko mcp /path/to/project --trust-checks
 
 The tools are `gate_status`, `findings` and `run_check`. None accepts a finding: that stays with a person at a terminal.
 `run_check` counts the changes since the commit the server started at, so commits made during the session are checked;
-a `base` it is given must be that commit or an earlier one.
+a `base` it is given must be that commit or an earlier one. A server started before the first commit counts from the
+project as it was at start.
 Without a folder, `chalko mcp` only describes itself and reads no project.
