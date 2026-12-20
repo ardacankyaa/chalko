@@ -22,7 +22,8 @@ that did not hold are fixed.
   later.
 - A page that paints nothing is blank even when its DOM holds hidden elements, such as a hidden input, or text under
   opacity 0 or off the page.
-- Data files over 256 KiB count as changes, and the security scan reads the ones the session changed.
+- Data files over 256 KiB count as changes, and the security scan reads the ones the session changed. The scan reads
+  files up to 512 KiB: a changed data file over that size is listed as not read, so the result is at most Needs review.
 - A criteria file left out of a review prompt, and a reviewer answer that is not in the shape asked for, are coverage gaps
   instead of a clean review.
 - A check whose program cannot start is Blocked, not a failure the agent is sent back for.
