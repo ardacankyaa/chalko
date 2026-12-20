@@ -182,6 +182,9 @@ export function moduleImports(files, read) {
   }
   return result;
 }
+// A check id names its folder, and chalko.config.json takes only these characters in one (discovery.mjs validCheckId), so a check
+// init --write saves is one discovery reads back. A folder such as "my app" gets "my-app".
+const checkId = (folder, role) => (folder ? folder.replace(/[^a-zA-Z0-9_./-]+/g, '-') + ':' + role : role);
 const portable = path => path.split(sep).join('/');
 const inside = (root, path) => {
   const rel = relative(root, path);
@@ -287,7 +290,7 @@ function packageChecks(path, manifest, root) {
         : null);
     return [
       {
-        id: folder ? `${folder}:${role}` : role,
+        id: checkId(folder, role),
         command: ['npm', '--ignore-scripts', 'run', script],
         cwd: resolve(root, folder),
         required: true,
@@ -507,7 +510,7 @@ function nonNodeChecks(files, contents, root) {
   }
   for (const dir of [...pythonWithTests].sort((a, b) => a.localeCompare(b, 'en'))) {
     checks.push({
-      id: dir ? `${dir}:pytest` : 'pytest',
+      id: checkId(dir, 'pytest'),
       command: ['python', '-m', 'pytest'],
       cwd: resolve(root, dir),
       required: true,
@@ -531,7 +534,7 @@ function nonNodeChecks(files, contents, root) {
   }
   for (const dir of [...goWithTests].sort((a, b) => a.localeCompare(b, 'en'))) {
     checks.push({
-      id: dir ? `${dir}:go-test` : 'go-test',
+      id: checkId(dir, 'go-test'),
       command: ['go', 'test', './...'],
       cwd: resolve(root, dir),
       required: true,
@@ -572,7 +575,7 @@ function nonNodeChecks(files, contents, root) {
     const covered = cargoWorkspaces[dir] ?? [];
     if (!rustWithSources.has(dir) && !covered.some(m => rustWithSources.has(m))) continue;
     checks.push({
-      id: dir ? `${dir}:cargo-test` : 'cargo-test',
+      id: checkId(dir, 'cargo-test'),
       command: ['cargo', 'test', '--offline'],
       cwd: resolve(root, dir),
       required: true,

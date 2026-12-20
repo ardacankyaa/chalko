@@ -5,7 +5,7 @@ import { join, relative } from 'node:path';
 import { parseUiConfig } from '../checks/ui/config.mjs';
 import { discoverUiTarget } from '../checks/ui/target.mjs';
 import { readConfig } from '../project/config.mjs';
-import { discover } from '../project/discovery.mjs';
+import { configuredChecks, discover, MAX_CHECKS } from '../project/discovery.mjs';
 import { parseCommand } from './args.mjs';
 
 export const help = `Usage: chalko init [folder] [--write] [--json]
@@ -69,9 +69,25 @@ export async function initPlan(root, { deps = {} } = {}) {
   };
 }
 
-/** Creates chalko.config.json with the checks; refuses when the file, or anything at that path, exists. */
+/**
+ * Creates chalko.config.json with the checks; refuses when the file, or anything at that path, exists. The checks go through the
+ * parser discovery reads the file with first, so a config the gate would refuse is never written.
+ */
 async function writeConfig(root, checks) {
-  const content = JSON.stringify({ checks: checks.map(({ source: _source, ...check }) => check) }, null, 2) + '\n';
+  const saved = checks.map(({ source: _source, ...check }) => check);
+  if (saved.length > MAX_CHECKS)
+    throw Error(
+      saved.length +
+        ' project checks were found, and chalko.config.json holds at most ' +
+        MAX_CHECKS +
+        ' checks; nothing was written. Write the file by hand with the checks that matter, or run init in a package folder.',
+    );
+  await configuredChecks(root, saved).catch(error => {
+    throw Error('the checks found cannot be saved as they are (' + error.message + '); nothing was written', {
+      cause: error,
+    });
+  });
+  const content = JSON.stringify({ checks: saved }, null, 2) + '\n';
   try {
     await writeFile(join(root, 'chalko.config.json'), content, { flag: 'wx', mode: 0o644 });
   } catch (error) {

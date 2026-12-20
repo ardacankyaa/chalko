@@ -71,7 +71,7 @@ export async function resolveSafeCheckCwd(root, relCwd) {
 }
 
 /** The checks in chalko.config.json, validated and resolved. A configured check is always required. */
-async function configuredChecks(root, list) {
+export async function configuredChecks(root, list) {
   if (list === undefined) return [];
   if (!Array.isArray(list) || list.length > MAX_CHECKS)
     throw Error('checks in chalko.config.json must be an array of at most ' + MAX_CHECKS + ' checks');
