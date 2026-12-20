@@ -54,13 +54,22 @@ export const TOOLS = Object.freeze([
 ]);
 
 /**
- * The commit run_check counts changes from. An agent can commit its work, so HEAD at the time of the call would leave its commits
- * out: the default is the commit the server started at, and a base given must be that commit or an earlier one. A server started
- * before the project's first commit has none, and counts from HEAD.
+ * What run_check counts changes from. An agent can commit its work, so HEAD at the time of the call would leave its commits out: the
+ * default is the commit the server started at, and a base given must be that commit or an earlier one. A server started before the
+ * project's first commit counts from the project as it was then, never from a commit made later, and takes no base: every commit
+ * was made after it started.
+ * @returns {Promise<{ base?: string, baseline?: Record<string, any> }>}
  */
 async function sinceStart(project, base) {
   const start = project.startHead ?? null;
-  if (base === undefined) return start ?? undefined;
+  if (!start) {
+    if (base !== undefined)
+      throw Error(
+        'the server started before the first commit, so every commit is later than its start; run_check counts from the project as it was then and takes no base.',
+      );
+    return { baseline: project.startBaseline ?? { head: null, files: null, validators: [] } };
+  }
+  if (base === undefined) return { base: start };
   const commit = await commitOf(project.root, base);
   if (!commit) throw Error('base ' + base + ' is not a commit in this repository');
   if (start && !(await isAncestor(project.root, commit, start)))
@@ -69,7 +78,7 @@ async function sinceStart(project, base) {
         start.slice(0, 12) +
         ') or an earlier one: a later base would leave out the commits made since.',
     );
-  return commit;
+  return { base: commit };
 }
 
 const listed = finding => ({
@@ -85,9 +94,10 @@ const listed = finding => ({
 
 /**
  * The request handler. project is null for discovery only.
- * @param {{ project: { root: string, trustChecks: boolean, options: Record<string, any>, startPin: string, startHead?: string | null }
- *   | null, version: string, env?: Record<string, any>, deps?: Record<string, any> }} input startPin is the config hash when the
- *   server started, and startHead the commit then
+ * @param {{ project: { root: string, trustChecks: boolean, options: Record<string, any>, startPin: string, startHead?: string | null,
+ *   startBaseline?: Record<string, any> | null } | null, version: string, env?: Record<string, any>, deps?: Record<string, any> }} input
+ *   startPin is the config hash when the server started, startHead the commit then, and startBaseline, without a commit, the
+ *   project as it was then (evaluate.mjs captureBaseline)
  * @returns {(message: Record<string, any>) => Promise<Record<string, any> | null>} the response, or null for a notification
  */
 export function createHandler({ project, version, env, deps = {} }) {
@@ -106,7 +116,7 @@ export function createHandler({ project, version, env, deps = {} }) {
       const checked = await runCheck(
         project.root,
         {
-          base: await sinceStart(project, base),
+          ...(await sinceStart(project, base)),
           trustChecks: project.trustChecks,
           configPin,
           options: project.options,

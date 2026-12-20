@@ -73,18 +73,19 @@ function text(status, result, reportPath, warnings) {
 /**
  * One evaluation, with the report written to .chalko/check-report.md.
  * @param {string} root the project folder, resolved
- * @param {{ base?: string, ignoreAccepted?: boolean, trustChecks?: boolean, configPin?: string | null, options: Record<string, any> }} request
- *   options are the gate options. Where the caller is not the person, trustChecks can be false, so project checks do not run on
+ * @param {{ base?: string, baseline?: Record<string, any> | null, ignoreAccepted?: boolean, trustChecks?: boolean,
+ *   configPin?: string | null, options: Record<string, any> }} request
+ *   options are the gate options. baseline, when given, is what the changes count from instead of a commit (base is then unused). Where the caller is not the person, trustChecks can be false, so project checks do not run on
  *   their say, and configPin holds chalko.config.json to a hash, so the caller cannot add a check by editing it.
  * @param {{ env?: NodeJS.ProcessEnv, deps?: Record<string, any> }} [context]
  * @returns {Promise<{ status: string, result: Record<string, any>, report: string }>}
  */
 export async function runCheck(
   root,
-  { base, ignoreAccepted = false, trustChecks = true, configPin, options },
+  { base, baseline, ignoreAccepted = false, trustChecks = true, configPin, options },
   { env, deps = {} } = {},
 ) {
-  const head = await baseCommit(root, base);
+  const start = baseline ?? { head: await baseCommit(root, base), files: null, validators: [] };
   const accepted = ignoreAccepted
     ? new Set()
     : new Set(
@@ -93,7 +94,7 @@ export async function runCheck(
   const result = await (deps.evaluate ?? evaluate)(
     {
       root,
-      baseline: { head, files: null, validators: [] },
+      baseline: start,
       options: { ...options, trustChecks },
       accepted,
       configPin,
