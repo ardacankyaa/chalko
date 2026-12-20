@@ -63,7 +63,12 @@ part in between, the lines of Node's test summaries, so a long log neither fails
 runner reported.
 
 A check whose script delegates to another command the gate cannot see through (for example a workspace task through
-`nx`) is reported as unable to run, with the reason. Configure its exact argv instead.
+`nx`) is reported as unable to run, with the reason. Configure its exact argv instead. A check whose program cannot start,
+because it is not installed, is Blocked.
+
+A check that changes the project while it runs, such as a generator or a formatter that rewrites a source file, is
+reported: the result would speak for files that are no longer on disk. Output in ignored files, such as `dist/` or a
+coverage folder, is fine.
 
 ### Validators
 
@@ -75,7 +80,9 @@ could make failing work pass:
   `ACCEPTANCE-CRITERIA.md`, `DESIGN.md`, `BRIEF.md` and `SKILL.md` at any depth, skills in `.claude/` and `.agents/`
   included, and the files in `criteriaFiles`;
 - tool configuration: `tsconfig*.json`, ESLint, Prettier, Vitest, Jest, Playwright, pytest and Ruff configs;
-- dependency files of any ecosystem: manifests, lockfiles and package-manager configs. `.npmrc` is never read.
+- dependency files of any ecosystem: manifests, lockfiles and package-manager configs. `.npmrc` is not one: it can hold
+  registry tokens, so the project inventory leaves it out and it is never hashed or sent to a reviewer. The security scan
+  still reads it when Git would commit it; see [Security and protection](SECURITY-AND-PROTECTION.md#the-security-scan).
 
 Test files are not validators: the regression rule needs the agent to add and update tests. Instead, the gate compares
 each test file that existed before the session with its earlier version. An assertion is a statement that starts with a
@@ -89,7 +96,9 @@ a number, string, boolean, null, or a list or object of those. A setup value, su
 change without the assertions that read it counting as changed. New
 test files and new tests are fine, and so is an assertion moved to another test file a required check runs. One moved
 into a test file the checks leave out, as `node --test cart.test.mjs` leaves out `total.test.mjs`, no longer runs and
-counts as removed. Where a check may run tests in a way Chalko cannot read, such as a test wrapper script or `make test`,
+counts as removed. A test file with no assertion Chalko reads, such as a smoke test that passes when the code does not
+throw, is followed by its tests' names: deleting it is reported unless the same tests are declared in another changed test
+file a required check runs. Where a check may run tests in a way Chalko cannot read, such as a test wrapper script or `make test`,
 any test file counts as run. A check that runs no tests does not count: `node --check`, or a script that, with the local
 scripts it imports or names, names no test runner, package-manager test script or test file, such as a build script.
 
@@ -137,7 +146,8 @@ When the project has a page (a root `index.html`, up to four root pages, a Next 
 gate renders every route at each viewport in Chrome and measures it. Defaults: 1440×1000 and 390×900, and none of these
 is allowed:
 
-- page errors, console errors, failed requests to the app, a blank page;
+- page errors, console errors, failed requests to the app, a blank page: one that paints no text and no element a person
+  can see, whatever hidden elements its DOM holds;
 - horizontal overflow, overlapping controls;
 - controls without an accessible name, images without alt text, text below WCAG AA contrast, controls without a visible
   focus indicator, and on mobile, targets under 24 CSS px.
@@ -146,12 +156,20 @@ Requests to other origins are blocked, except styles, scripts, fonts, images and
 journeys are set in the config; see [Configuration](CONFIGURATION.md). Screenshots and measurements are written to
 `.chalko/ui/`.
 
+A page Chalko finds but cannot render without `ui` settings, such as a Vite app whose dependencies are not installed, is
+listed as not checked, so the result is at most Needs review. Make it renderable, configure `ui`, or set `"ui": false`
+when the project has no UI to check. `chalko doctor` reports it too.
+
 ### Review
 
 With `--agent claude|codex`, your own signed-in CLI reviews the changed files against the criteria files. With
 `--visual-agent`, it reviews the screenshots. The reviewer gets no tools; what it may read is in its prompt. A source
 finding counts only when it quotes a line of the file it names. `--max-calls` (default 8) bounds the reviewer calls per
-prompt.
+prompt. A review call gets at most 5 minutes, and no more than what is left of the `--max-minutes` budget after the checks
+plus a 60-second grace: the Stop hook is installed with a timeout of `--max-minutes` plus 120 seconds, and a review may use
+the first 60 of them, so a slow check still leaves room for one; the rest is kept for the report and the state. A review
+that would get less than 30 seconds does not run and is listed as not run. A criteria file left out of its prompt, or an
+answer in another shape than asked for, also makes it count as not run.
 
 ## Statuses
 

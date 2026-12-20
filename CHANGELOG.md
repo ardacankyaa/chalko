@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.4 (2026-12-21)
 
 Verified now means every check that applies ran on the revision the result names. Cases an independent review found where
 that did not hold are fixed.
@@ -16,10 +16,12 @@ that did not hold are fixed.
   installed, is a coverage gap instead of a silent pass. `chalko doctor` reports it, and a configured UI target that
   cannot render.
 - A deleted test file with no assertion Chalko reads, such as a smoke test that passes when the code does not throw, is
-  reported, unless its tests are declared in another changed test file. Git-based results list deleted files as changes.
+  reported, unless its tests are declared in another changed test file that the required checks run. Git-based results
+  list deleted files as changes.
 - An MCP server started before the first commit counts from the project as it was then, not from the first commit made
   later.
-- A page that paints nothing is blank even when its DOM holds hidden elements, such as a hidden input.
+- A page that paints nothing is blank even when its DOM holds hidden elements, such as a hidden input, or text under
+  opacity 0 or off the page.
 - Data files over 256 KiB count as changes, and the security scan reads the ones the session changed.
 - A criteria file left out of a review prompt, and a reviewer answer that is not in the shape asked for, are coverage gaps
   instead of a clean review.
