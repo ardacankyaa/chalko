@@ -91,19 +91,19 @@ async function securityFindings(manifest, baseline, changedSet) {
 
 /** Files that differ from the baseline: by content hash when the baseline has hashes, otherwise by Git against its commit. */
 function weakenedTitle({ file, removed, skipped, deleted, tests = 0 }) {
-  if (tests)
+  const assertions = removed === 1 ? 'an assertion' : removed + ' assertions';
+  const lost = tests === 1 ? 'a test' : tests + ' tests';
+  if (deleted)
     return (
       file +
       ' existed before this session and was deleted, with ' +
-      (tests === 1 ? 'a test' : tests + ' tests') +
+      [removed && assertions, tests && lost].filter(Boolean).join(' and ') +
       ' no other test file has'
     );
-  const assertions = removed === 1 ? 'an assertion' : removed + ' assertions';
-  if (deleted)
-    return file + ' existed before this session and was deleted, with ' + assertions + ' no other test file has';
   const parts = [];
   if (removed)
     parts.push(assertions + ' from before this session ' + (removed === 1 ? 'was' : 'were') + ' removed or changed');
+  if (tests) parts.push(lost + ' from before this session ' + (tests === 1 ? 'was' : 'were') + ' removed');
   if (skipped) parts.push((skipped === 1 ? 'a test is' : skipped + ' tests are') + ' newly skipped');
   return file + ': ' + parts.join(', and ');
 }
@@ -425,7 +425,13 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
 
   const inventory = await validatorInventory(manifest);
   const snapshot = baseline?.files
-    ? { files: baseline.files, behavior: baseline.behavior, validators: baseline.validators, dependencies: 1 }
+    ? {
+        files: baseline.files,
+        behavior: baseline.behavior,
+        validators: baseline.validators,
+        tests: baseline.tests ?? null,
+        dependencies: 1,
+      }
     : null;
   // The inventory lists only files on disk, and Git lists a deleted file apart from the changed ones. A snapshot holds the
   // validators it saw, so it names a deleted one itself; with Git as the only record, the deleted validators are added here.

@@ -6,6 +6,7 @@
 // nothing. Skip markers are counted too, since skipping a test hides every assertion in it, and an assertion inside a
 // skipped test does not count as kept.
 import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
 import { closingQuote, doubleQuoted, rawPrefix } from './behavior.mjs';
 import { readProjectFile } from '../platform/files.mjs';
 import { blobAt, deletedSince, git } from '../platform/git.mjs';
@@ -31,25 +32,85 @@ const SKIP =
   /\b(?:it|test|describe|context|suite)\.(?:skip|todo|only)\b|(?<![\w$.])x(?:it|describe|test)\s*\(|(?<![\w$.])(?:t|ctx)\.(?:skip|todo)\s*\(|\b(?:skip|todo)\s*:\s*(?:true|['"`])|@pytest\.mark\.(?:skip|skipif|xfail)\b|@unittest\.skip|\bpytest\.skip\s*\(|@(?:Ignore|Disabled)\b|\bt\.Skip(?:Now|f)?\s*\(|#\[ignore\]/g;
 
 const digest = statement => createHash('sha256').update(statement).digest('hex').slice(0, 16);
+// A line is only looked up among the lines of the same files, so a shorter digest keeps the record small; two lines that share
+// one make a new line look old, which withholds evidence and never grants it.
+const lineDigest = line => createHash('sha256').update(line).digest('hex').slice(0, 8);
 
-// Where a test is declared, by its title or name: test('title', …) and it('title', …) in JavaScript, def test_… in Python, func
-// Test… in Go, the fn after #[test] in Rust, and the method after @Test in Java, Kotlin and C#. A test that checks only that its
-// code does not throw has no assertion to compare, so its declaration is what shows it is gone.
+// Where a test is declared, by its title or name: test('title', …) and it('title', …) in JavaScript, skipped ones included, def
+// test_… in Python, func Test… in Go, the fn after #[test] in Rust, and the method after @Test in Java, Kotlin and C#. A test that
+// checks only that its code does not throw has no assertion to compare, so its declaration is what shows it is gone. Each says
+// where the test's code is: the brackets of its call, the block after its name, or the lines indented under it.
 const DECLARATIONS = [
-  /(?<![\w$.])(?:test|it|specify)(?:\.(?:only|concurrent|serial))?\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\\n])*)\1/g,
-  /^[ \t]*(?:async[ \t]+)?def[ \t]+(test\w*)/gm,
-  /^func[ \t]+(Test\w*)[ \t]*\(/gm,
-  /#\[(?:tokio::)?test\][^{;]{0,200}?\bfn[ \t]+(\w+)/g,
-  /@Test\b[^{;]{0,200}?\b(?:void|fun|Task|async)[ \t]+(\w+)[ \t]*\(/g,
+  {
+    pattern:
+      /(?<![\w$.])(?:xit|xtest|test|it|specify)(?:\.(?:only|concurrent|serial|skip|todo))?\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\\n])*)\1/dg,
+    code: 'call',
+  },
+  { pattern: /^[ \t]*(?:async[ \t]+)?def[ \t]+(test\w*)/dgm, code: 'indented' },
+  { pattern: /^func[ \t]+(Test\w*)[ \t]*\(/dgm, code: 'block' },
+  { pattern: /#\[(?:tokio::)?test\][^{;]{0,200}?\bfn[ \t]+(\w+)/dg, code: 'block' },
+  { pattern: /@Test\b[^{;]{0,200}?\b(?:void|fun|Task|async)[ \t]+(\w+)[ \t]*\(/dg, code: 'block' },
 ];
+// The other titles a test file gives: a suite's, a subtest's, a test class's. Renaming one changes what the runner prints, not
+// what the tests check.
+const TITLES = [
+  /(?<![\w$.])(?:x?describe|context|suite|(?:t|ctx)\.test)(?:\.\w+)?\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\\n])*)\1/dg,
+  /(?<![\w$.])t\.Run\(\s*(")((?:\\.|[^"\\\n])*)"/dg,
+  /^[ \t]*class[ \t]+(Test\w*)/dgm,
+];
+// A relative path in a string, such as the ../cart.mjs a test imports, is read as the project path it names, so a test's code
+// and lines stay the same when its file moves to another folder.
+const RELATIVE = /(['"`])(\.\.?\/[^'"`\n\\]*)\1/g;
+const asProjectPaths = (text, path) =>
+  text.replace(RELATIVE, (match, quote, spec) => quote + posix.join(posix.dirname(path), spec) + quote);
+
+/** Where a match's title is, as offsets: the whole string for a quoted title, else the name. */
+const titleSpan = match => (match.length > 2 ? [match.indices[1][0], match.index + match[0].length] : match.indices[1]);
+
+/**
+ * The tests a file declares, in order: each one's title or name, where its title is, and where its code is, as offsets. They are
+ * found in the text with strings blanked, so a test call written in a string is not one, and read from the text.
+ */
+function declarationSpans(code, bare) {
+  const found = [];
+  for (const { pattern, code: where } of DECLARATIONS)
+    for (const match of bare.matchAll(pattern)) {
+      let start = match.index;
+      let end;
+      if (where === 'call') {
+        start = bare.indexOf('(', match.index);
+        end = closing(bare, start);
+      } else if (where === 'indented') {
+        start = lineStartOf(bare, match.index);
+        end = blockEnd(bare, match.index, indentOf(match[0]));
+      } else {
+        const open = bare.indexOf('{', match.index + match[0].length);
+        end = open < 0 ? lineOf(bare, match.index)[1] : closing(bare, open);
+      }
+      found.push({ at: match.index, name: code.slice(...match.indices.at(-1)), title: titleSpan(match), start, end });
+    }
+  return found.sort((a, b) => a.at - b.at);
+}
+
+/** The text with every test, suite and subtest title replaced by a marker of the same length, so offsets stay. */
+function withoutTitles(code, bare, spans) {
+  const titles = [...spans.map(span => span.title)];
+  for (const pattern of TITLES) for (const match of bare.matchAll(pattern)) titles.push(titleSpan(match));
+  let out = '';
+  let at = 0;
+  for (const [start, end] of titles.sort((a, b) => a[0] - b[0])) {
+    if (start < at) continue;
+    out += code.slice(at, start) + '\0' + ' '.repeat(end - start - 1);
+    at = end;
+  }
+  return out + code.slice(at);
+}
 
 /** The test declarations of a file, each as its title or name, in order and with repeats. */
 export function declarationsOf(text, path = '') {
-  const code = withoutComments(text, path);
-  const found = [];
-  for (const pattern of DECLARATIONS)
-    for (const match of code.matchAll(pattern)) found.push({ at: match.index, name: match.at(-1) });
-  return found.sort((a, b) => a.at - b.at).map(({ name }) => name);
+  return declarationSpans(withoutComments(text, path), withoutComments(text, path, { strings: false })).map(
+    ({ name }) => name,
+  );
 }
 
 /** Bracket depth change of one line, ignoring brackets inside quotes. */
@@ -399,6 +460,16 @@ function constantsUsed(bare, constants) {
  * @returns {{ assertions: string[], hidden: string[], skips: number, skipped: string[], names: string[] }}
  */
 export function expectationsOf(text, path = '') {
+  const { assertions, hidden, skips, skipped, names } = readTestFile(text, path);
+  return { assertions, hidden, skips, skipped, names };
+}
+
+/**
+ * Everything compared of a test file: what expectationsOf returns; tests, each declared test as its title or name, its code
+ * with its title left out, whether it has no assertion Chalko reads (plain) and whether a skip hides it; and lines, the file's
+ * lines with comments, layout and titles left out. In both, a relative path is read as the project path it names.
+ */
+function readTestFile(text, path) {
   const code = withoutComments(text, path);
   // The same text with strings blanked, at the same offsets: a marker or a bracket in a string is not one.
   const bare = withoutComments(text, path, { strings: false });
@@ -416,11 +487,14 @@ export function expectationsOf(text, path = '') {
   for (let i = 0, offset = 0; i < lines.length; offset += lines[i].length + 1, i++) starts.push(offset);
   const assertions = [];
   const hidden = [];
+  // Where each assertion starts, in order, so a test's code can be asked whether it holds one.
+  const positions = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].replace(/\r$/, '');
     const match = ASSERTION.exec(line);
     if (!match || IMPORT.test(line) || CONTINUATION.test(line.slice(0, match.index))) continue;
     const at = starts[i] + match.index;
+    positions.push(at);
     const parts = [line.slice(match.index)];
     let depth = depthOf(parts[0]);
     while (depth > 0 && parts.length < MAX_STATEMENT_LINES && i + 1 < lines.length) {
@@ -432,27 +506,82 @@ export function expectationsOf(text, path = '') {
       normalize(parts.join('\n'), { quotes }) + constantsUsed(bare.slice(at, end), constants),
     );
   }
-  return { assertions, hidden, skips: markers.length, skipped, names };
+  const spans = declarationSpans(code, bare);
+  const titleless = withoutTitles(code, bare, spans);
+  const tests = spans.map(({ name, start, end }) => ({
+    name,
+    body: normalize(asProjectPaths(titleless.slice(start, end + 1), path), { quotes }),
+    plain: !holdsAny(positions, start, end),
+    skipped: regions.some(([from, to]) => from <= end && to >= start),
+  }));
+  return { assertions, hidden, skips: markers.length, skipped, names, tests, lines: linesOf(titleless, path, quotes) };
 }
 
-// Records written before literals were kept intact, before skipped assertions were told apart, before quotes were made one, or
-// before an assertion held the constants it reads, normalize differently: comparing with one would report unchanged assertions.
-// A record of another format is not used, and Git gives the earlier version instead.
-const RECORD_FORMAT = 6;
+/** Whether a sorted list of offsets has one in [start, end]. */
+function holdsAny(sorted, start, end) {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (sorted[middle] < start) low = middle + 1;
+    else high = middle;
+  }
+  return low < sorted.length && sorted[low] <= end;
+}
+
+/** The distinct lines of a test file with its titles blanked, each normalized as an assertion is and digested. */
+function linesOf(titleless, path, quotes) {
+  const found = new Set();
+  for (const line of titleless.split('\n')) {
+    const text = normalize(asProjectPaths(line, path), { quotes }).replace(/,$/, '');
+    if (text) found.add(lineDigest(text));
+  }
+  return [...found];
+}
 
 /**
- * What is kept of a test file between evaluations: digests, so the record stays small. test says whether the text is a test;
- * runByCheck that a check names the file, which makes a script without test code the check itself.
+ * The lines of a test file that regressionCoverage compares, digested: a changed test file that has a line none of the session's
+ * earlier test files had adds to what the tests check, while one changed only by deleting, reordering or renaming tests does not.
+ */
+export const testLines = (text, path = '') => readTestFile(text, path).lines;
+
+/**
+ * The lines a test record holds for a file (testLines), or null when it cannot tell: a record of another format, an entry
+ * without them, or a file left out for its size. A record that holds every test file and not this one says it had none.
+ */
+export function recordedTestLines(record, path) {
+  if (record?.format !== RECORD_FORMAT) return null;
+  const entry = record.files?.[path];
+  if (entry) return Array.isArray(entry.lines) ? entry.lines : null;
+  return record.unrecorded ? null : [];
+}
+
+// Records written before literals were kept intact, before skipped assertions were told apart, before quotes were made one,
+// before an assertion held the constants it reads, or before a test's code and the file's lines were kept, normalize differently
+// or lack what is compared: comparing with one would report unchanged assertions or miss a removed test. A record of another
+// format is not used, and Git gives the earlier version instead.
+const RECORD_FORMAT = 7;
+
+/**
+ * What is kept of a test file between evaluations: digests, so the record stays small. tests holds each declared test's title
+ * and code, with plain and skipped only when true. test says whether the text is a test; runByCheck that a check names the file,
+ * which makes a script without test code the check itself.
  */
 const recorded = (text, path, runByCheck = new Set()) => {
-  const { assertions, hidden, skips, skipped, names } = expectationsOf(text, path);
+  const { assertions, hidden, skips, skipped, names, tests, lines } = readTestFile(text, path);
   return {
     assertions: assertions.map(digest),
     hidden: hidden.map(digest),
     skips,
     skipped: skipped.map(digest),
     names: names.map(digest),
-    declared: declarationsOf(text, path).map(digest),
+    tests: tests.map(({ name, body, plain, skipped }) => ({
+      name: digest(name),
+      body: digest(body),
+      ...(plain ? { plain } : {}),
+      ...(skipped ? { skipped } : {}),
+    })),
+    lines,
     test: isTestFile(path, text, { runByCheck: runByCheck.has(path) }),
   };
 };
@@ -463,7 +592,8 @@ const recorded = (text, path, runByCheck = new Set()) => {
  * @param {string} root
  * @param {{ files?: string[] }} manifest
  * @returns {Promise<{ format: number, files: Record<string, { assertions: string[], hidden: string[], skips: number,
- *   skipped: string[], names: string[] }>, unrecorded: number }>}
+ *   skipped: string[], names: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean }[],
+ *   lines: string[] }>, unrecorded: number }>}
  */
 export async function recordTestExpectations(root, manifest, { runByCheck = new Set() } = {}) {
   const files = {};
@@ -496,9 +626,77 @@ async function selection(root, entries, paths) {
   return path => runs.run.has(path);
 }
 
+// How a test before is told to be the same one now: by title and code, by title alone, by code alone.
+const PAIRINGS = [test => test.name + '\0' + test.body, test => test.name, test => test.body];
+/** A test followed by its declaration: one with no assertion Chalko reads that ran. */
+const followed = test => Boolean(test.plain && !test.skipped);
+
 /**
- * Test files that existed before the session and now check less: an assertion removed or changed, a test newly skipped, or the
- * file deleted with its assertions not moved to another test file; and test files new in the session that skip a test.
+ * Pairs a file's tests before with its tests now, in the order of PAIRINGS. Of tests that share a key, those followed by their
+ * declaration are paired last, so the test left over is one whose removal nothing else, such as its assertions, would show.
+ * @template {{ name: string, body: string, plain?: boolean, skipped?: boolean }} T
+ * @param {T[]} earlier
+ * @param {T[]} current
+ * @returns {{ gone: T[], added: T[], pairs: [T, T][] }} gone and added are the tests of each side left over
+ */
+function pairTests(earlier, current) {
+  let gone = [...earlier].sort((a, b) => Number(followed(a)) - Number(followed(b)));
+  let added = current;
+  const pairs = [];
+  for (const key of PAIRINGS) {
+    if (!gone.length || !added.length) break;
+    // Each key's tests in order, and how many of them are taken.
+    const pool = new Map();
+    for (const test of added) {
+      if (!pool.has(key(test))) pool.set(key(test), { tests: [], next: 0 });
+      pool.get(key(test)).tests.push(test);
+    }
+    const taken = new Set();
+    gone = gone.filter(test => {
+      const bucket = pool.get(key(test));
+      const match = bucket?.tests[bucket.next++];
+      if (match) {
+        taken.add(match);
+        pairs.push([test, match]);
+      }
+      return !match;
+    });
+    added = added.filter(test => !taken.has(test));
+  }
+  return { gone, added, pairs };
+}
+
+/** Tests that can stand in for one moved from another file: taken by title, else by code, each once. */
+function testPool() {
+  const byName = new Map();
+  const byBody = new Map();
+  const used = new Set();
+  const put = (map, key, test) => {
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(test);
+  };
+  const find = (map, key) => {
+    const list = map.get(key) ?? [];
+    while (list.length && used.has(list.at(-1))) list.pop();
+    return list.pop();
+  };
+  return {
+    add: test => {
+      put(byName, test.name, test);
+      put(byBody, test.body, test);
+    },
+    take: test => {
+      const found = find(byName, test.name) ?? find(byBody, test.body);
+      if (found) used.add(found);
+      return Boolean(found);
+    },
+  };
+}
+
+/**
+ * Test files that existed before the session and now check less: an assertion removed or changed, a test with no assertion
+ * removed, a test newly skipped, or the file deleted with its assertions or tests not moved to another test file; and test files
+ * new in the session that skip a test.
  * @param {string} root
  * @param {{ baseline: Record<string, any> | null, hashes: Record<string, string>, changed: string[] | null,
  *   runByCheck?: Set<string>, entries?: any[] | null }} state hashes are the current file hashes, changed the paths changed in the
@@ -506,8 +704,8 @@ async function selection(root, entries, paths) {
  *   (protection.mjs checkEntries), whose test selection decides whether a test file runs
  * @param {(cwd: string, args: string[]) => Promise<string>} [run] runs Git
  * @returns {Promise<{ weakened: { file: string, removed: number, skipped: number, deleted: boolean, tests?: number }[],
- *   unread: string[] }>} unread names files whose earlier version could not be read; tests counts the tests of a deleted file
- *   with no assertion Chalko reads that are in no other test file
+ *   unread: string[] }>} unread names files whose earlier version could not be read; tests counts the tests with no assertion
+ *   Chalko reads that ran before and are now neither in the file nor moved to another, and is there only when it is not zero
  */
 export async function weakenedTests(
   root,
@@ -532,7 +730,8 @@ export async function weakenedTests(
   const unread = [];
   const before = new Map();
   for (const path of candidates) {
-    if (record?.[path]) before.set(path, record[path]);
+    // An entry a hold carried from an earlier format lacks the tests it declared, so Git gives that version too.
+    if (Array.isArray(record?.[path]?.tests)) before.set(path, record[path]);
     else if (head) {
       // Not in the record (or no record): the version at the session's commit, if the file was there.
       const text = await run(root, ['show', blobAt(head, path)]).catch(() => null);
@@ -641,32 +840,32 @@ export async function weakenedTests(
     for (const [statement, n] of ownHidden) if (n) add(hiddenAway, statement, n);
   }
 
-  // A test file deleted with no assertion Chalko reads, such as smoke tests that pass when the code does not throw, still ran
-  // tests. Its tests are kept only when a test of the same title or name is in a test file that is new or changed in the session,
-  // where a renamed file or a moved test goes; one declared there before does not count, so a test is not kept twice. As for an
-  // assertion, a test that ran before needs a copy in a file the checks run: moved out of their selection, it no longer runs.
-  const declaredSpare = new Map();
-  const declaredUnrun = new Map();
-  for (const [path, entry] of now) {
-    const earlier = counts(before.get(path)?.declared);
-    for (const name of entry.declared ?? [])
-      if (!take(earlier, name)) add(runs(path) ? declaredSpare : declaredUnrun, name);
+  // A test with no assertion Chalko reads, such as a smoke test that passes when the code does not throw, still ran: its
+  // declaration is what is followed, in a file that keeps other tests as in one deleted. A file's tests before and now are paired
+  // by title and code, then by title, which a test keeps when its code is edited, then by code, which it keeps when it is
+  // renamed; a test whose title another test shares is still seen to be gone when that one stays. One that ran before and is
+  // left over is kept only by a test of the same title or code that is new in another test file, where a renamed file or a
+  // moved test goes; one declared there before does not count, so a test is not kept twice. As for an assertion, a test that
+  // ran before needs a copy that runs: one in a skipped test, or in a test file the checks do not run, is not kept, except a
+  // test skipped in its own file, which is reported as newly skipped.
+  const spareTests = testPool();
+  const unrunTests = testPool();
+  const lostTests = new Map();
+  for (const path of new Set([...before.keys(), ...now.keys()])) {
+    const earlier = before.has(path) && !unread.includes(path) ? (before.get(path).tests ?? []) : [];
+    const current = exists(path) ? (now.get(path)?.tests ?? []) : [];
+    const { gone, added, pairs } = pairTests(earlier, current);
+    const newlySkipped = (newly.get(path) ?? 0) > 0;
+    lostTests.set(path, [
+      ...gone.filter(followed),
+      ...pairs.filter(([old, test]) => followed(old) && test.skipped && !newlySkipped).map(([old]) => old),
+    ]);
+    for (const test of added) if (!test.skipped) (runs(path) ? spareTests : unrunTests).add(test);
   }
-  const lostTests = (file, earlier) =>
-    !exists(file) && !earlier.assertions.length && !earlier.hidden?.length
-      ? (earlier.declared ?? []).filter(
-          name => !take(declaredSpare, name) && !(!runs(file) && take(declaredUnrun, name)),
-        ).length
-      : 0;
 
   const weakened = [];
-  for (const [file, earlier] of compared) {
+  for (const [file] of compared) {
     const deleted = !Object.hasOwn(hashes, file);
-    const tests = lostTests(file, earlier);
-    if (tests) {
-      weakened.push({ file, removed: 0, skipped: 0, deleted, tests });
-      continue;
-    }
     const away = !runs(file);
     const removed = missing
       .get(file)
@@ -676,7 +875,8 @@ export async function weakenedTests(
           (ran || !(take(spareHidden, statement) || (away && take(unrunHidden, statement)))),
       ).length;
     const skipped = deleted ? 0 : (newly.get(file) ?? 0);
-    if (removed || skipped) weakened.push({ file, removed, skipped, deleted });
+    const tests = lostTests.get(file).filter(test => !spareTests.take(test) && !(away && unrunTests.take(test))).length;
+    if (removed || skipped || tests) weakened.push({ file, removed, skipped, deleted, ...(tests ? { tests } : {}) });
   }
   // A test file new in this session has no earlier version to compare, but a skip in it hides a test all the same, such as one
   // moved there from a file that existed.

@@ -33,7 +33,7 @@ so an agent's own commits stay in; a `base` it passes must be that commit or an 
 | Config pin        | `chalko.config.json` no longer matches the hash `install-hooks` recorded (Blocked)                              |
 | Project checks    | a required check exits non-zero, times out or cannot run, reports a failed test, or passes with no test passing |
 | Validators        | the session edited a validator: a check script, criteria file, tool config or dependency file                   |
-| Existing tests    | a test from before the session lost an assertion, gained a skip, or was deleted without a move                  |
+| Existing tests    | a test from before the session lost an assertion, gained a skip, or was removed without a move                  |
 | Regression rule   | a changed behavior file has no added or changed test that references it and a check runs                        |
 | Rendered UI       | a measured problem is over its threshold, an assertion or a journey fails                                       |
 | Security          | a key, token, hidden character or unpinned MCP server is in what the project would commit                       |
@@ -103,9 +103,13 @@ a number, string, boolean, null, or a list or object of those. A setup value, su
 change without the assertions that read it counting as changed. New
 test files and new tests are fine, and so is an assertion moved to another test file a required check runs. One moved
 into a test file the checks leave out, as `node --test cart.test.mjs` leaves out `total.test.mjs`, no longer runs and
-counts as removed. A test file with no assertion Chalko reads, such as a smoke test that passes when the code does not
-throw, is followed by its tests' names: deleting it is reported unless the same tests are declared in another changed test
-file a required check runs. Where a check may run tests in a way Chalko cannot read, such as a test wrapper script or `make test`,
+counts as removed. A test with no assertion Chalko reads, such as a smoke test that passes when the code does not throw,
+is followed by its declaration, in a file that keeps other tests as in one deleted. Removing it is reported unless a test
+with its title or its code is still in the file, or is new in another changed test file a required check runs. A test
+keeps its title when its code is edited and its code when it is renamed, comments and layout aside; one whose title and
+code both change reads as a test removed and another added. Tests with the same title are counted, so removing one of
+two is reported. One moved into a skipped suite no longer runs and counts as removed; one skipped where it is counts as
+newly skipped. Where a check may run tests in a way Chalko cannot read, such as a test wrapper script or `make test`,
 any test file counts as run. A check that runs no tests does not count: `node --check`, or a script that, with the local
 scripts it imports or names, names no test runner, package-manager test script or test file, such as a build script.
 
@@ -137,6 +141,13 @@ Each behavior file changed in the session needs an added or changed test that re
 A reference is a resolved import, the file's path in the test text, a Python module import, a Go test in the same
 package, or for Java, Kotlin, C#, Swift, Rust, Ruby and PHP the file's name as a whole word. It is evidence the test
 exercises the file, not proof.
+
+A test file counts only when it adds to what the tests check: a line, comments, layout and test, suite and subtest titles
+aside, that neither it nor the other test files the session changed or deleted had before. Keeping the tests there were is
+not new evidence: a test renamed, deleted, reordered, copied or moved to another test file, and a test file renamed or
+moved, do not count for a behavior change. A relative path is read as the file it names, so an import that follows a
+moved test file to its new folder is not new. A new assertion, input or expectation, and a new test, count, in an
+existing test file or a new one. A test file whose earlier version Chalko cannot read counts as before.
 
 A change to layout alone is not behavior and needs no test: comments, blank lines, spacing between tokens, line breaks
 where the language goes on across them, and in JavaScript, TypeScript and Python the choice of quotes. In JavaScript and

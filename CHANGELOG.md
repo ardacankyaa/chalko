@@ -7,6 +7,15 @@
 - MCP `run_check` on a server started without `--trust-checks` says to restart the server with
   `chalko mcp <folder> --trust-checks`, instead of telling the agent to install a hook that would not authorize it. The
   Stop hook keeps its own instruction.
+- A test with no assertion Chalko reads, such as a smoke test that passes when the code does not throw, is reported when
+  it is removed from a test file that keeps other tests. Before, only deleting the whole file was seen, so a product
+  broken for an empty cart with only its failing smoke test removed ended Verified. A test renamed, edited, given an
+  assertion or moved to another test file a required check runs is kept; one of two tests with the same title removed, or
+  one moved into a skipped suite or out of what the checks run, is reported. Test records from earlier versions are not
+  compared; Git gives the earlier version instead.
+- A test file changed only by renaming, deleting, reordering, copying or moving tests, or renamed itself, no longer meets
+  the regression rule for a behavior change: it keeps the tests there were and adds none. A changed test file counts when
+  it has a line, comments, layout and test titles aside, that the session's earlier test files did not.
 
 ## 2.0.4 (2026-12-21)
 

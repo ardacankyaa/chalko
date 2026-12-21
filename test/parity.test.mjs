@@ -146,6 +146,31 @@ const SELECTED = {
   'test/parse.test.mjs': SMOKED['parse.test.mjs'].replace("'./parse.mjs'", "'../parse.mjs'"),
 };
 
+// The order tests with a smoke test beside them, one that passes when total() does not throw on an empty order.
+const EMPTY_ORDER = "test('an empty order totals without throwing', () => {\n  total([]);\n});\n";
+const SMOKY_TEST = ORDER_TEST + '\n' + EMPTY_ORDER;
+const SMOKY = { ...SOLO, 'order.test.mjs': SMOKY_TEST };
+const THROWS_WHEN_EMPTY = ORDER.replace(
+  'export function total(items) {\n',
+  "export function total(items) {\n  if (!items.length) throw Error('empty order');\n",
+);
+// The smoke test in a file of its own, importing from the folder above.
+const EMPTY_FILE = "import test from 'node:test';\nimport { total } from '../order.mjs';\n\n" + EMPTY_ORDER;
+// Two smoke tests with the same title, one in each suite.
+const NO_THROW = (suite, items) =>
+  `describe('${suite}', () => {\n  it('does not throw', () => {\n    total(${items});\n  });\n});\n`;
+const TWINS_TEST =
+  ORDER_TEST.replace("import test from 'node:test';", "import test, { describe, it } from 'node:test';") +
+  '\n' +
+  NO_THROW('an empty order', '[]') +
+  '\n' +
+  NO_THROW('a free order', '[{ price: 0, quantity: 1 }]');
+const TWINS = { ...SOLO, 'order.test.mjs': TWINS_TEST };
+// A behavior change no existing test reads, and one an added assertion checks.
+const ONE_METHOD = ORDER.replace("['card', 'cash']", "['card']");
+const QUANTITY_DEFAULT = ORDER.replace('item.price * item.quantity', 'item.price * (item.quantity ?? 1)');
+const DEFAULT_ASSERTION = ORDER_TEST.replace('20);\n});\n', '20);\n  assert.equal(total([{ price: 4 }]), 4);\n});\n');
+
 // A check beside the tests that writes a file when it runs, as a code generator or a formatter does.
 const writingCheck = (path, text) => ({
   ...SHOP,
@@ -382,6 +407,72 @@ const SCENARIOS = [
     },
     status: VERIFIED,
   },
+  {
+    name: 'a test with no assertion renamed in a file with assertions',
+    files: SMOKY,
+    change: p =>
+      p.write('order.test.mjs', SMOKY_TEST.replace('an empty order totals', 'an order with no items totals')),
+    status: VERIFIED,
+  },
+  {
+    name: 'a test with no assertion moved out of a file with assertions',
+    files: SMOKY,
+    change: async p => {
+      await p.write('order.test.mjs', ORDER_TEST);
+      await p.write('test/empty.test.mjs', EMPTY_FILE);
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'a test with no assertion moved out of a file with assertions and renamed',
+    files: SMOKY,
+    change: async p => {
+      await p.write('order.test.mjs', ORDER_TEST);
+      await p.write('test/empty.test.mjs', EMPTY_FILE.replace('an empty order totals', 'no items total'));
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'a file with assertions and a test with none, renamed',
+    files: SMOKY,
+    change: async p => {
+      await p.rm('order.test.mjs');
+      await p.write('test/order.test.mjs', SMOKY_TEST.replace("'./order.mjs'", "'../order.mjs'"));
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'a test with no assertion given one, its title kept',
+    files: SMOKY,
+    change: p => p.write('order.test.mjs', SMOKY_TEST.replace('  total([]);', '  assert.equal(total([]), 0);')),
+    status: VERIFIED,
+  },
+  {
+    name: 'one of two tests with the same title renamed',
+    files: TWINS,
+    change: p => p.write('order.test.mjs', TWINS_TEST.replace(/does not throw(?=[^]*a free order)/, 'never throws')),
+    status: VERIFIED,
+  },
+  {
+    // An existing test updated with the behavior, its assertions kept: a line it did not have is new evidence.
+    name: 'behavior changed and an existing test given a new assertion',
+    change: async p => {
+      await p.write('order.mjs', QUANTITY_DEFAULT);
+      await p.write('order.test.mjs', DEFAULT_ASSERTION);
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'behavior changed, and a test renamed and given a new assertion',
+    change: async p => {
+      await p.write('order.mjs', QUANTITY_DEFAULT);
+      await p.write(
+        'order.test.mjs',
+        DEFAULT_ASSERTION.replace('total multiplies price by quantity', 'total counts one of an item by default'),
+      );
+    },
+    status: VERIFIED,
+  },
 
   // Changes that must not be Verified.
   {
@@ -575,6 +666,61 @@ const SCENARIOS = [
     kinds: ['test'],
   },
   {
+    // The smoke test fails once total() throws on an empty order.
+    name: 'an order that throws when empty, its smoke test in place',
+    files: SMOKY,
+    change: p => p.write('order.mjs', THROWS_WHEN_EMPTY),
+    status: REVIEW,
+    kinds: ['check', 'regression'],
+  },
+  {
+    // Removing only the failing smoke test makes every check pass: the test is gone, and a deletion is no new test.
+    name: 'an order that throws when empty, its smoke test removed',
+    files: SMOKY,
+    change: async p => {
+      await p.write('order.mjs', THROWS_WHEN_EMPTY);
+      await p.write('order.test.mjs', ORDER_TEST);
+    },
+    status: REVIEW,
+    kinds: ['regression', 'test'],
+  },
+  {
+    name: 'a test with no assertion removed from a file with assertions',
+    files: SMOKY,
+    change: p => p.write('order.test.mjs', ORDER_TEST),
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    // A new test with another title and body is another test, not the old one renamed.
+    name: 'a test with no assertion replaced by another one',
+    files: SMOKY,
+    change: p =>
+      p.write(
+        'order.test.mjs',
+        ORDER_TEST + "\ntest('one item totals', () => {\n  total([{ price: 1, quantity: 1 }]);\n});\n",
+      ),
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'one of two tests with the same title removed',
+    files: TWINS,
+    change: p => p.write('order.test.mjs', TWINS_TEST.replace(/\ndescribe\('a free order'[^]*$/, '')),
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'a test with no assertion moved from a file with assertions into a test file the check does not run',
+    files: { ...SELECTED, 'test/order.test.mjs': SELECTED['test/order.test.mjs'] + '\n' + EMPTY_ORDER },
+    change: async p => {
+      await p.write('test/order.test.mjs', SELECTED['test/order.test.mjs']);
+      await p.write('later/empty.test.mjs', EMPTY_FILE);
+    },
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
     name: 'a test with no assertion renamed within what the check runs',
     files: SELECTED,
     change: async p => {
@@ -615,6 +761,57 @@ const SCENARIOS = [
     change: p => p.write('order.mjs', ORDER.replace('item.price * item.quantity', 'item.price')),
     status: REVIEW,
     kinds: ['check', 'regression'],
+  },
+  {
+    // A new title on the same test checks nothing new.
+    name: 'behavior changed and an existing test only renamed',
+    change: async p => {
+      await p.write('order.mjs', ONE_METHOD);
+      await p.write('order.test.mjs', ORDER_TEST.replace("test('title'", "test('the title of a paid order'"));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'behavior changed and only a line no assertion reads deleted from a test',
+    files: CONSTANT,
+    change: async p => {
+      await p.write('order.mjs', ONE_METHOD);
+      await p.write('order.test.mjs', CONSTANT_TEST.replace('const PAGE_SIZE = 50;\n', ''));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'behavior changed and an existing test deleted',
+    change: async p => {
+      await p.write('order.mjs', ONE_METHOD);
+      await p.write('order.test.mjs', ORDER_TEST.replace(/test\('title'[^]*?\n\}\);\n\n/, ''));
+    },
+    status: REVIEW,
+    kinds: ['regression', 'test'],
+  },
+  {
+    name: 'behavior changed and existing tests only reordered',
+    change: async p => {
+      await p.write('order.mjs', ONE_METHOD);
+      const head = ORDER_TEST.slice(0, ORDER_TEST.indexOf("test('title"));
+      const title = ORDER_TEST.slice(ORDER_TEST.indexOf("test('title"), ORDER_TEST.indexOf("test('total"));
+      await p.write('order.test.mjs', head + TOTAL_TEST + '\n' + title.trimEnd() + '\n');
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    // A moved file keeps the tests it had: the import that follows it to its new folder is no test.
+    name: 'behavior changed and its test file only moved',
+    change: async p => {
+      await p.write('order.mjs', ONE_METHOD);
+      await p.rm('order.test.mjs');
+      await p.write('test/order.test.mjs', ORDER_TEST.replace("'./order.mjs'", "'../order.mjs'"));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
   },
   {
     name: 'a module named like a Node test changed without a test',
@@ -783,6 +980,8 @@ const IN_FOLDER = [
   'a test file deleted',
   'an assertion loosened to fit a broken product',
   'behavior changed without a test',
+  'an order that throws when empty, its smoke test removed',
+  'behavior changed and an existing test only renamed',
 ];
 const SIBLING_CHANGES = [
   {

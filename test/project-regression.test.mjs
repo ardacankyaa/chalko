@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { discover } from '../src/project/discovery.mjs';
 import { installHashes } from '../src/project/validators.mjs';
 import { exemptPattern, regressionCoverage } from '../src/project/regression.mjs';
+import { recordTestExpectations } from '../src/project/test-expectations.mjs';
 
 async function gitProject(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-regression-')));
@@ -79,6 +80,145 @@ test('a test edited only in its comments is no evidence for a behavior change', 
     "import test from 'node:test';\nimport { total } from './cart.mjs';\ntest('total', () => total([1]));\n",
   );
   assert.equal((await coverage(root, { base })).status, 'covered');
+});
+
+const TESTS =
+  "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './cart.mjs';\n\n" +
+  "test('counts the items', () => {\n  assert.equal(total([1, 2]), 2);\n});\n\n" +
+  "test('an empty cart', () => {\n  assert.equal(total([]), 0);\n});\n";
+
+/** The project with TESTS committed, the evidence each change gives from Git and from a prompt snapshot. */
+async function evidenceProject(t) {
+  const { root } = await gitProject(t);
+  await writeFile(join(root, 'cart.test.mjs'), TESTS);
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', 'tests'], {
+    cwd: root,
+  });
+  const base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root }).toString().trim();
+  const before = await discover(root);
+  const snapshot = {
+    files: installHashes(before),
+    behavior: before.behaviorHashes,
+    tests: await recordTestExpectations(root, before),
+  };
+  const reset = () => {
+    execFileSync('git', ['checkout', '-q', '--', '.'], { cwd: root });
+    execFileSync('git', ['clean', '-qfd'], { cwd: root });
+  };
+  /** The test files that count as evidence for the change, by Git and by a snapshot, and the ones that keep tests only. */
+  const evidence = async (change, recorded = snapshot) => {
+    await writeFile(join(root, 'cart.mjs'), 'export function total(items) {\n  return items.length + 0;\n}\n');
+    await change();
+    const results = [await coverage(root, { base }), await coverage(root, { base, snapshot: recorded })];
+    reset();
+    return results.map(result => ({ status: result.status, tests: result.tests, preserved: result.preserved }));
+  };
+  return { root, evidence, snapshot };
+}
+
+test('a test file changed only by renaming, reordering, moving or deleting tests is no evidence for a behavior change', async t => {
+  const { root, evidence } = await evidenceProject(t);
+  const none = test => [
+    { status: 'missing', tests: [], preserved: [test] },
+    { status: 'missing', tests: [], preserved: [test] },
+  ];
+  const write = text => () => writeFile(join(root, 'cart.test.mjs'), text);
+  assert.deepEqual(
+    await evidence(write(TESTS.replace("test('counts the items'", "test('counts every item'"))),
+    none('cart.test.mjs'),
+    'a title renamed',
+  );
+  assert.deepEqual(
+    await evidence(write(TESTS.replace(/\n\ntest\('an empty cart'[^]*$/, '\n'))),
+    none('cart.test.mjs'),
+    'a test deleted',
+  );
+  assert.deepEqual(
+    await evidence(write(TESTS.replace('  assert.equal(total([]), 0);\n', ''))),
+    none('cart.test.mjs'),
+    'an assertion line deleted',
+  );
+  const [head, first, second] = TESTS.split(/\n\n(?=test)/);
+  assert.deepEqual(
+    await evidence(write([head, second.trimEnd(), first].join('\n\n') + '\n')),
+    none('cart.test.mjs'),
+    'tests reordered',
+  );
+  assert.deepEqual(
+    await evidence(write(TESTS + "\ntest('counts again', () => {\n  assert.equal(total([1, 2]), 2);\n});\n")),
+    none('cart.test.mjs'),
+    'a test copied under a new title',
+  );
+  assert.deepEqual(
+    await evidence(async () => {
+      await rm(join(root, 'cart.test.mjs'));
+      await mkdir(join(root, 'test'));
+      await writeFile(join(root, 'test/cart.test.mjs'), TESTS.replace("'./cart.mjs'", "'../cart.mjs'"));
+    }),
+    none('test/cart.test.mjs'),
+    'the file moved, its import following it',
+  );
+});
+
+test('a test file that adds a line it did not have is evidence, a renamed test included', async t => {
+  const { root, evidence } = await evidenceProject(t);
+  const counted = test => [
+    { status: 'covered', tests: [test], preserved: [] },
+    { status: 'covered', tests: [test], preserved: [] },
+  ];
+  const write = text => () => writeFile(join(root, 'cart.test.mjs'), text);
+  assert.deepEqual(
+    await evidence(write(TESTS.replace('0);\n});', '0);\n  assert.equal(total([0]), 1);\n});'))),
+    counted('cart.test.mjs'),
+    'an assertion added to an existing test',
+  );
+  assert.deepEqual(
+    await evidence(write(TESTS.replace('total([1, 2]), 2', 'total([1, 2, 3]), 3'))),
+    counted('cart.test.mjs'),
+    'an input and its expectation changed',
+  );
+  assert.deepEqual(
+    await evidence(
+      write(
+        TESTS.replace("test('an empty cart'", "test('no items'").replace(
+          '0);\n});',
+          '0);\n  assert.equal(total([0]), 1);\n});',
+        ),
+      ),
+    ),
+    counted('cart.test.mjs'),
+    'a test renamed and given an assertion',
+  );
+  assert.deepEqual(
+    await evidence(async () => {
+      await rm(join(root, 'cart.test.mjs'));
+      await mkdir(join(root, 'test'));
+      await writeFile(
+        join(root, 'test/cart.test.mjs'),
+        TESTS.replace("'./cart.mjs'", "'../cart.mjs'") + "\ntest('one', () => {\n  assert.equal(total([7]), 1);\n});\n",
+      );
+    }),
+    counted('test/cart.test.mjs'),
+    'the file moved with a new test',
+  );
+  assert.deepEqual(
+    await evidence(() =>
+      writeFile(
+        join(root, 'one.test.mjs'),
+        "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './cart.mjs';\n\ntest('one', () => {\n  assert.equal(total([7]), 1);\n});\n",
+      ),
+    ),
+    counted('one.test.mjs'),
+    'a new test file',
+  );
+});
+
+test('a snapshot whose test record lacks the lines of a file reads its earlier version from Git', async t => {
+  const { root, evidence, snapshot } = await evidenceProject(t);
+  const renamed = () =>
+    writeFile(join(root, 'cart.test.mjs'), TESTS.replace("test('counts the items'", "test('counts every item'"));
+  const [, fromSnapshot] = await evidence(renamed, { ...snapshot, tests: { ...snapshot.tests, format: 6 } });
+  assert.deepEqual(fromSnapshot, { status: 'missing', tests: [], preserved: ['cart.test.mjs'] });
 });
 
 test('a test under checks/added counts only when a check runs it', async t => {

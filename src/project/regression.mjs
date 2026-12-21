@@ -1,14 +1,16 @@
 // The regression rule: every changed behavior file is referenced by an added or changed test that a required check runs, or a
-// person exempted it. A reference is evidence that the test exercises the file, not proof.
+// person exempted it. A reference is evidence that the test exercises the file, not proof. A test file changed only by
+// deleting, reordering, renaming or moving tests keeps the tests there were and adds none, so it is no evidence.
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
-import { blobAt, changedSince, git } from '../platform/git.mjs';
+import { blobAt, changedSince, deletedSince, git } from '../platform/git.mjs';
 import { behaviorHash } from './behavior.mjs';
 import { CONFIG_FILE, readConfig } from './config.mjs';
 import { checkEntries, checkTargetFiles } from './protection.mjs';
 import { moduleImports } from './repository.mjs';
 import { pythonModules, testRuns } from './test-runs.mjs';
 import { TEST_FILE, testFiles } from './test-files.mjs';
+import { recordedTestLines, testLines } from './test-expectations.mjs';
 
 const clip = (v, n) => {
   const s = String(v ?? '')
@@ -97,13 +99,12 @@ function namesFile(text, file, python = { absolute: new Set(), relative: new Set
     new RegExp('\\b' + escapeRegExp(name) + '\\b').test(text)
   );
 }
-/** For each changed behavior file, the added or changed test files that reference it: a resolved JS/TS import, a named path or module
- * path, or for Go a _test.go file in the same package directory. A reference is evidence the test exercises the file, not proof. */
-async function referencedFiles(root, tests, behavior) {
+/** The text of the first MAX_TESTS test files, within the size limits: null for one too large or unreadable. */
+async function readTests(root, tests) {
   const texts = new Map();
   let budget = MAX_TEST_TOTAL;
   for (const t of tests.slice(0, MAX_TESTS)) {
-    let text = '';
+    let text = null;
     try {
       const info = await stat(join(root, t));
       if (info.isFile() && info.size <= Math.min(MAX_TEST_BYTES, budget)) {
@@ -113,6 +114,70 @@ async function referencedFiles(root, tests, behavior) {
     } catch {}
     texts.set(t, text);
   }
+  return texts;
+}
+/** A file's text at base, each path read once and at most MAX_BASE_READS in all: null when it is not there, undefined past the
+ * limit. */
+function baseTexts(root, base, run) {
+  const read = new Map();
+  return path => {
+    if (!base) return Promise.resolve(null);
+    if (!read.has(path)) {
+      if (read.size >= MAX_BASE_READS) return Promise.resolve(undefined);
+      read.set(
+        path,
+        run(root, ['cat-file', 'blob', blobAt(base, path)]).catch(() => null),
+      );
+    }
+    return read.get(path);
+  };
+}
+/**
+ * Splits the changed test files into those that add to what the tests check and those that only keep tests there were. A file
+ * adds when it has a line, comments, layout and test titles aside, that none of the session's earlier test files had: its own
+ * earlier version, and those of the test files the session changed or deleted, where a moved test came from. A relative path
+ * is read as the file it names, so an import that follows a moved file is the same line. A test renamed, deleted, reordered,
+ * copied or moved, and a test file renamed, add nothing. A file whose earlier version cannot be read, or that is too large to
+ * read now, counts as adding, as before this comparison.
+ */
+async function newTests(root, tests, texts, { snapshot, base, hashes, run, earlier }) {
+  const files = snapshot?.files ?? null;
+  const deleted = files
+    ? Object.keys(files).filter(path => TEST_FILE.test(path) && isSnapshotPath(path) && !Object.hasOwn(hashes, path))
+    : await deletedSince(root, base, run).then(
+        list => list.filter(path => TEST_FILE.test(path)),
+        () => [],
+      );
+  /** The lines a file had when the session started: none when it is new, null when they cannot be read. */
+  const linesBefore = async path => {
+    if (files && !Object.hasOwn(files, path)) return [];
+    const kept = recordedTestLines(snapshot?.tests, path);
+    if (kept) return kept;
+    const text = await earlier(path);
+    if (typeof text === 'string') return testLines(text, path);
+    return text === null && !files ? [] : null;
+  };
+  const pool = new Set();
+  const own = new Map();
+  for (const path of new Set([...tests, ...deleted])) {
+    const lines = await linesBefore(path);
+    own.set(path, lines);
+    for (const line of lines ?? []) pool.add(line);
+  }
+  const adding = [];
+  const preserved = [];
+  for (const path of tests) {
+    const text = texts.get(path);
+    const adds =
+      own.get(path) === null || typeof text !== 'string' || testLines(text, path).some(line => !pool.has(line));
+    (adds ? adding : preserved).push(path);
+  }
+  return { adding, preserved };
+}
+/** For each changed behavior file, the added or changed test files that reference it: a resolved JS/TS import, a named path or module
+ * path, or for Go a _test.go file in the same package directory. A reference is evidence the test exercises the file, not proof.
+ * texts holds each test file's text (readTests). */
+function referencedFiles(texts, behavior) {
   const imports = moduleImports([...new Set([...texts.keys(), ...behavior])], f => texts.get(f) ?? ''),
     python = new Map([...texts].filter(([t]) => /\.py$/i.test(t)).map(([t, text]) => [t, pythonModules(text, t)]));
   const dir = p => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
@@ -141,9 +206,10 @@ async function referencedFiles(root, tests, behavior) {
  *   snapshot?: Record<string, any> | null }} request
  * @param {(cwd: string, args: string[]) => Promise<string>} [run] runs Git
  * @returns {Promise<{ status: 'not_needed' | 'covered' | 'missing' | 'unknown', reason?: string | null, source?: string,
- *   behavior: string[], tests: string[], covered: string[], uncovered: string[], notRun?: string[], exempt: string[],
- *   layoutOnly?: string[], unrunTests?: string[], runs?: Record<string, any> }>} uncovered files have no referencing test;
- *   notRun files have one that no required check runs
+ *   behavior: string[], tests: string[], preserved?: string[], covered: string[], uncovered: string[], notRun?: string[],
+ *   exempt: string[], layoutOnly?: string[], unrunTests?: string[], runs?: Record<string, any> }>} tests are the added or
+ *   changed test files that count as evidence; preserved the changed ones that add nothing (newTests), compared only when a
+ *   behavior file needs a test; uncovered files have no referencing test; notRun files have one that no required check runs
  */
 export async function regressionCoverage(
   root,
@@ -170,8 +236,9 @@ export async function regressionCoverage(
     } catch (error) {
       return { status: 'unknown', reason: 'Git diff failed (' + clip(error.message, 160) + ')', source, ...none };
     }
+  const earlier = baseTexts(root, base, run);
   // A change to comments or layout alone is not behavior: it needs no test, and a test changed that way is not a new one.
-  const layoutOnly = await layoutOnlyChanges(root, paths, { manifest, snapshot, base, run });
+  const layoutOnly = await layoutOnlyChanges(root, paths, { manifest, snapshot, earlier });
   paths = paths.filter(path => !layoutOnly.has(path));
   try {
     exempt = await testExemptions(root);
@@ -201,13 +268,20 @@ export async function regressionCoverage(
   const testSet = await testFiles(root, paths, {
     runByCheck: new Set(entries ? entries.flatMap(entry => entry.files) : validators),
   });
-  const tests = paths.filter(p => testSet.has(p)),
+  const changedTests = paths.filter(p => testSet.has(p)),
     behavior = paths.filter(
       p => BEHAVIOR_FILE.test(p) && !DECLARATION_FILE.test(p) && !testSet.has(p) && !validators.has(p),
     );
   const exempted = behavior.filter(p => exempt.some(r => r.test(p))),
     required = behavior.filter(p => !exempted.includes(p));
-  const referenced = required.length && tests.length ? await referencedFiles(root, tests, required) : new Map();
+  // Only a behavior file that needs a test makes the earlier test files worth reading.
+  const texts = required.length && changedTests.length ? await readTests(root, changedTests) : new Map();
+  const { adding: tests, preserved } = texts.size
+    ? await newTests(root, changedTests, texts, { snapshot, base, hashes, run, earlier })
+    : { adding: changedTests, preserved: [] };
+  const referenced = tests.length
+    ? referencedFiles(new Map(tests.filter(t => texts.has(t)).map(t => [t, texts.get(t) ?? ''])), required)
+    : new Map();
   // Unknown test selection provides no evidence that a test ran.
   const runs = entries
     ? await testRuns(root, { entries, tests })
@@ -226,6 +300,7 @@ export async function regressionCoverage(
     source,
     behavior,
     tests,
+    preserved,
     layoutOnly: [...layoutOnly].sort(),
     covered,
     uncovered,
@@ -237,19 +312,17 @@ export async function regressionCoverage(
 }
 /** The changed paths whose behavior text (behavior.mjs) is the same as before: from the snapshot's behavior hashes, or from the
  * file at base when Git is the source. A file new since then, or in a language behavior.mjs does not cover, is a real change. */
-async function layoutOnlyChanges(root, paths, { manifest, snapshot, base, run }) {
+async function layoutOnlyChanges(root, paths, { manifest, snapshot, earlier }) {
   const out = new Set();
-  let reads = 0;
   for (const path of paths) {
     const now = manifest?.behaviorHashes ? manifest.behaviorHashes[path] : await currentBehavior(root, path);
     if (!now) continue;
-    let before = null;
-    if (snapshot) before = snapshot.behavior?.[path] ?? null;
-    else if (base && reads++ < MAX_BASE_READS)
-      before = await run(root, ['cat-file', 'blob', blobAt(base, path)]).then(
-        text => behaviorHash(text, path),
-        () => null,
-      );
+    const text = snapshot ? null : await earlier(path);
+    const before = snapshot
+      ? (snapshot.behavior?.[path] ?? null)
+      : typeof text === 'string'
+        ? behaviorHash(text, path)
+        : null;
     if (before === now) out.add(path);
   }
   return out;
