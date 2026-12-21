@@ -87,10 +87,10 @@ const TESTS =
   "test('counts the items', () => {\n  assert.equal(total([1, 2]), 2);\n});\n\n" +
   "test('an empty cart', () => {\n  assert.equal(total([]), 0);\n});\n";
 
-/** The project with TESTS committed, the evidence each change gives from Git and from a prompt snapshot. */
-async function evidenceProject(t) {
+/** The project with its tests committed, the evidence each change gives from Git and from a prompt snapshot. */
+async function evidenceProject(t, tests = TESTS) {
   const { root } = await gitProject(t);
-  await writeFile(join(root, 'cart.test.mjs'), TESTS);
+  await writeFile(join(root, 'cart.test.mjs'), tests);
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', 'tests'], {
     cwd: root,
   });
@@ -160,7 +160,96 @@ test('a test file changed only by renaming, reordering, moving or deleting tests
   );
 });
 
-test('a test file that adds a line it did not have is evidence, a renamed test included', async t => {
+// A smoke test with two calls on one line, and the assertions of TESTS each on the line of its test.
+const SMOKE_TEST =
+  "import test from 'node:test';\nimport { total } from './cart.mjs';\n\n" +
+  "test('totals without throwing', () => {\n  total([1, 2]); total([]);\n});\n";
+const FLAT_TESTS = TESTS.replace(/\(\) => \{\n {2}([^\n]*)\n\}\);/g, '() => { $1 });');
+
+test('code deleted within a line, a test emptied or a title change that reflows a test is no evidence', async t => {
+  const smoke = await evidenceProject(t, SMOKE_TEST);
+  const none = [
+    { status: 'missing', tests: [], preserved: ['cart.test.mjs'] },
+    { status: 'missing', tests: [], preserved: ['cart.test.mjs'] },
+  ];
+  const write = (root, text) => () => writeFile(join(root, 'cart.test.mjs'), text);
+  for (const [name, text] of [
+    ['the second call on the line removed', SMOKE_TEST.replace(' total([]);', '')],
+    ['the first call on the line removed', SMOKE_TEST.replace('total([1, 2]); ', '')],
+    ['an item of an input removed', SMOKE_TEST.replace('[1, 2]', '[1]')],
+    ['the test emptied', SMOKE_TEST.replace('() => {\n  total([1, 2]); total([]);\n}', '() => {}')],
+    ['the test left with a comment', SMOKE_TEST.replace('total([1, 2]); total([]);', '// total([]);')],
+    [
+      'renamed, its calls put on lines of their own',
+      SMOKE_TEST.replace("'totals without throwing'", "'never throws'").replace(
+        'total([1, 2]); total([]);',
+        'total([1, 2]);\n  total([]);',
+      ),
+    ],
+    [
+      'reformatted without semicolons, in double quotes',
+      SMOKE_TEST.replace('; total', '\n  total').replaceAll(';\n', '\n').replaceAll("'", '"'),
+    ],
+  ])
+    assert.deepEqual(await smoke.evidence(write(smoke.root, text)), none, name);
+
+  const flat = await evidenceProject(t, FLAT_TESTS);
+  assert.match(FLAT_TESTS, /test\('an empty cart', \(\) => \{ assert\.equal\(total\(\[\]\), 0\); \}\);/);
+  assert.deepEqual(
+    await flat.evidence(write(flat.root, TESTS.replace("test('counts the items'", "test('counts every item'"))),
+    none,
+    'a test renamed and reflowed onto lines of its own',
+  );
+  const lines = await evidenceProject(t);
+  assert.deepEqual(
+    await lines.evidence(write(lines.root, FLAT_TESTS.replace("test('an empty cart'", "test('no items'"))),
+    none,
+    'a test renamed and reflowed onto one line',
+  );
+});
+
+test('code a test file did not have is evidence, beside other code on its line or reflowed with it', async t => {
+  const smoke = await evidenceProject(t, SMOKE_TEST);
+  const counted = [
+    { status: 'covered', tests: ['cart.test.mjs'], preserved: [] },
+    { status: 'covered', tests: ['cart.test.mjs'], preserved: [] },
+  ];
+  const write = (root, text) => () => writeFile(join(root, 'cart.test.mjs'), text);
+  for (const [name, text] of [
+    ['a call added beside the others', SMOKE_TEST.replace('total([]);', 'total([]); total([3]);')],
+    ['an input changed', SMOKE_TEST.replace('[1, 2]', '[1, 3]')],
+    // Cut down from a call that stays, it is a call with another input.
+    ['a smaller input beside the one it came from', SMOKE_TEST.replace('total([]);', 'total([]); total([1]);')],
+    [
+      'renamed and reflowed, with a new input',
+      SMOKE_TEST.replace("'totals without throwing'", "'never throws'").replace(
+        'total([1, 2]); total([]);',
+        'total([1, 2]);\n  total([]);\n  total([0]);',
+      ),
+    ],
+  ])
+    assert.deepEqual(await smoke.evidence(write(smoke.root, text)), counted, name);
+
+  // A new test of tokens the file already has, in a new order, checks a new case.
+  const tests = await evidenceProject(t);
+  assert.deepEqual(
+    await tests.evidence(
+      write(tests.root, TESTS + "\ntest('one of two', () => {\n  assert.equal(total([2]), 1);\n});\n"),
+    ),
+    counted,
+    'a new case of known tokens',
+  );
+  const flat = await evidenceProject(t, FLAT_TESTS);
+  assert.deepEqual(
+    await flat.evidence(
+      write(flat.root, TESTS.replace('total([]), 0);\n', 'total([]), 0);\n  assert.equal(total([0]), 1);\n')),
+    ),
+    counted,
+    'reflowed and given an assertion',
+  );
+});
+
+test('a test file that adds code it did not have is evidence, a renamed test included', async t => {
   const { root, evidence } = await evidenceProject(t);
   const counted = test => [
     { status: 'covered', tests: [test], preserved: [] },

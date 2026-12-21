@@ -90,7 +90,7 @@ async function securityFindings(manifest, baseline, changedSet) {
 }
 
 /** Files that differ from the baseline: by content hash when the baseline has hashes, otherwise by Git against its commit. */
-function weakenedTitle({ file, removed, skipped, deleted, tests = 0 }) {
+function weakenedTitle({ file, removed, skipped, deleted, tests = 0, emptied = 0 }) {
   const assertions = removed === 1 ? 'an assertion' : removed + ' assertions';
   const lost = tests === 1 ? 'a test' : tests + ' tests';
   if (deleted)
@@ -104,6 +104,12 @@ function weakenedTitle({ file, removed, skipped, deleted, tests = 0 }) {
   if (removed)
     parts.push(assertions + ' from before this session ' + (removed === 1 ? 'was' : 'were') + ' removed or changed');
   if (tests) parts.push(lost + ' from before this session ' + (tests === 1 ? 'was' : 'were') + ' removed');
+  if (emptied)
+    parts.push(
+      emptied === 1
+        ? 'a test from before this session was emptied of its code'
+        : emptied + ' tests from before this session were emptied of their code',
+    );
   if (skipped) parts.push((skipped === 1 ? 'a test is' : skipped + ' tests are') + ' newly skipped');
   return file + ': ' + parts.join(', and ');
 }

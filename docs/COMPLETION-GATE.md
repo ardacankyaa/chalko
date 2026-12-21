@@ -33,7 +33,7 @@ so an agent's own commits stay in; a `base` it passes must be that commit or an 
 | Config pin        | `chalko.config.json` no longer matches the hash `install-hooks` recorded (Blocked)                              |
 | Project checks    | a required check exits non-zero, times out or cannot run, reports a failed test, or passes with no test passing |
 | Validators        | the session edited a validator: a check script, criteria file, tool config or dependency file                   |
-| Existing tests    | a test from before the session lost an assertion, gained a skip, or was removed without a move                  |
+| Existing tests    | a test from before the session lost an assertion, gained a skip, was emptied, or was removed without a move     |
 | Regression rule   | a changed behavior file has no added or changed test that references it and a check runs                        |
 | Rendered UI       | a measured problem is over its threshold, an assertion or a journey fails                                       |
 | Security          | a key, token, hidden character or unpinned MCP server is in what the project would commit                       |
@@ -94,9 +94,11 @@ could make failing work pass:
 Test files are not validators: the regression rule needs the agent to add and update tests. Instead, the gate compares
 each test file that existed before the session with its earlier version. An assertion is a statement that starts with a
 common assertion call (`assert…`, `expect(…)`, `self.assert…`, `t.is(…)`, `require.X(…)`, `.should` and others), read to
-its closing bracket and compared without whitespace outside literals, so reformatting is not a change. In JavaScript,
-TypeScript and Python, `'a'` and `"a"` are the same literal. Commented-out assertions count as removed, and so does an
-existing assertion whose expected value changed: the gate cannot tell an update from a loosening, so a person decides. An
+its own semicolon or closing bracket, or at the end of its line unless a method goes on on the next, and compared
+without whitespace outside literals, so reformatting is not a change: a test written on one line, and two assertions on a
+line, read as on lines of their own. In JavaScript, TypeScript and Python, `'a'` and `"a"` are the same literal.
+Commented-out assertions count as removed, and so does an existing assertion whose expected value changed: the gate
+cannot tell an update from a loosening, so a person decides. An
 assertion that reads a constant of its file, as `assert.equal(total, EXPECTED)` beside `const EXPECTED = 20`, holds that
 constant's value, so turning it into `4` is a change too. Only a name defined once in the file with a literal value counts:
 a number, string, boolean, null, or a list or object of those. A setup value, such as `const cart = makeCart()`, can
@@ -109,7 +111,10 @@ with its title or its code is still in the file, or is new in another changed te
 keeps its title when its code is edited and its code when it is renamed, comments and layout aside; one whose title and
 code both change reads as a test removed and another added. Tests with the same title are counted, so removing one of
 two is reported. One moved into a skipped suite no longer runs and counts as removed; one skipped where it is counts as
-newly skipped. Where a check may run tests in a way Chalko cannot read, such as a test wrapper script or `make test`,
+newly skipped. One that keeps its title but no longer runs any code is reported as emptied: its body left empty, with
+only a comment, or with nothing but `return`, `pass`, `undefined`, `null` or a docstring, or a test call left with only its
+title. A test that was empty before checked nothing, so removing it is not reported, and an empty test does not stand in
+for one moved from another file. A test whose code moved into a helper it calls still runs it. Where a check may run tests in a way Chalko cannot read, such as a test wrapper script or `make test`,
 any test file counts as run. A check that runs no tests does not count: `node --check`, or a script that, with the local
 scripts it imports or names, names no test runner, package-manager test script or test file, such as a build script.
 
@@ -142,12 +147,19 @@ A reference is a resolved import, the file's path in the test text, a Python mod
 package, or for Java, Kotlin, C#, Swift, Rust, Ruby and PHP the file's name as a whole word. It is evidence the test
 exercises the file, not proof.
 
-A test file counts only when it adds to what the tests check: a line, comments, layout and test, suite and subtest titles
-aside, that neither it nor the other test files the session changed or deleted had before. Keeping the tests there were is
-not new evidence: a test renamed, deleted, reordered, copied or moved to another test file, and a test file renamed or
-moved, do not count for a behavior change. A relative path is read as the file it names, so an import that follows a
-moved test file to its new folder is not new. A new assertion, input or expectation, and a new test, count, in an
-existing test file or a new one. A test file whose earlier version Chalko cannot read counts as before.
+A test file counts only when it adds to what the tests check. Chalko reads each test file, its comments and its test, suite
+and subtest titles aside, as statements of tokens: a statement ends at a semicolon, at a brace, and at a line break
+between a name, literal or closing bracket and a name or literal that starts the next line, outside parentheses and
+square brackets. Parentheses, commas and semicolons, which a formatter adds and drops, are not tokens, so neither the
+lines nor the layout of a test matter. A changed test file counts when one of its statements is new: neither one that
+the file or the other test files the session changed or deleted had before, nor one of those with tokens deleted when
+that earlier statement is no longer there. Keeping or cutting down the tests there were is not new evidence: a test
+renamed, emptied, reordered, reformatted, copied or moved to another test file, a call or an item deleted from it, and a
+test file renamed or moved, do not count for a behavior change, wherever on its line the deleted code was. A relative
+path is read as the file it names, so an import that follows a moved test file to its new folder is not new. A new
+assertion, input, expectation or call, and a new test, count, in an existing test file or a new one, and so does a
+statement cut down from one that is still there, as `total([])` added beside `total([1])` is. A test file whose earlier
+version Chalko cannot read counts as before.
 
 A change to layout alone is not behavior and needs no test: comments, blank lines, spacing between tokens, line breaks
 where the language goes on across them, and in JavaScript, TypeScript and Python the choice of quotes. In JavaScript and

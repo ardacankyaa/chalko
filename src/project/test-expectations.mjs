@@ -32,9 +32,9 @@ const SKIP =
   /\b(?:it|test|describe|context|suite)\.(?:skip|todo|only)\b|(?<![\w$.])x(?:it|describe|test)\s*\(|(?<![\w$.])(?:t|ctx)\.(?:skip|todo)\s*\(|\b(?:skip|todo)\s*:\s*(?:true|['"`])|@pytest\.mark\.(?:skip|skipif|xfail)\b|@unittest\.skip|\bpytest\.skip\s*\(|@(?:Ignore|Disabled)\b|\bt\.Skip(?:Now|f)?\s*\(|#\[ignore\]/g;
 
 const digest = statement => createHash('sha256').update(statement).digest('hex').slice(0, 16);
-// A line is only looked up among the lines of the same files, so a shorter digest keeps the record small; two lines that share
-// one make a new line look old, which withholds evidence and never grants it.
-const lineDigest = line => createHash('sha256').update(line).digest('hex').slice(0, 8);
+// A token is only looked up among the tokens of the same files, so a short digest keeps the record small; two tokens that share
+// one make new code look old, which withholds evidence and never grants it.
+const tokenDigest = token => createHash('sha256').update(token).digest('base64url').slice(0, 6);
 
 // Where a test is declared, by its title or name: test('title', …) and it('title', …) in JavaScript, skipped ones included, def
 // test_… in Python, func Test… in Go, the fn after #[test] in Rust, and the method after @Test in Java, Kotlin and C#. A test that
@@ -68,8 +68,9 @@ const asProjectPaths = (text, path) =>
 const titleSpan = match => (match.length > 2 ? [match.indices[1][0], match.index + match[0].length] : match.indices[1]);
 
 /**
- * The tests a file declares, in order: each one's title or name, where its title is, and where its code is, as offsets. They are
- * found in the text with strings blanked, so a test call written in a string is not one, and read from the text.
+ * The tests a file declares, in order: each one's title or name, where its title is, where its code is, and where the code it
+ * runs is (body), as offsets; body is null where that cannot be told. They are found in the text with strings blanked, so a test
+ * call written in a string is not one, and read from the text.
  */
 function declarationSpans(code, bare) {
   const found = [];
@@ -77,20 +78,87 @@ function declarationSpans(code, bare) {
     for (const match of bare.matchAll(pattern)) {
       let start = match.index;
       let end;
+      let body = null;
       if (where === 'call') {
         start = bare.indexOf('(', match.index);
         end = closing(bare, start);
+        body = callBody(bare, match.index + match[0].length, end);
       } else if (where === 'indented') {
         start = lineStartOf(bare, match.index);
         end = blockEnd(bare, match.index, indentOf(match[0]));
+        const colon = topLevel(bare, match.index + match[0].length, end, ':');
+        if (colon >= 0) body = [colon + 1, end];
       } else {
         const open = bare.indexOf('{', match.index + match[0].length);
         end = open < 0 ? lineOf(bare, match.index)[1] : closing(bare, open);
+        if (open >= 0) body = [open + 1, end];
       }
-      found.push({ at: match.index, name: code.slice(...match.indices.at(-1)), title: titleSpan(match), start, end });
+      found.push({
+        at: match.index,
+        name: code.slice(...match.indices.at(-1)),
+        title: titleSpan(match),
+        start,
+        end,
+        body,
+      });
     }
   return found.sort((a, b) => a.at - b.at);
 }
+
+/** The first index of char in [from, to) outside brackets opened there, or -1. */
+function topLevel(bare, from, to, char) {
+  for (let i = from, depth = 0; i < to; i++) {
+    if (depth === 0 && bare[i] === char) return i;
+    if ('([{'.includes(bare[i])) depth++;
+    else if (')]}'.includes(bare[i])) depth--;
+  }
+  return -1;
+}
+
+/**
+ * The code a test call runs, as offsets: its last argument that is not empty, which is the test's function; past its arrow, or
+ * inside its braces for a function written with the keyword. A call with only its title runs no code.
+ */
+function callBody(bare, from, end) {
+  const commas = [];
+  for (let i = from, depth = 0; i < end; i++) {
+    if ('([{'.includes(bare[i])) depth++;
+    else if (')]}'.includes(bare[i])) depth--;
+    else if (bare[i] === ',' && depth === 0) commas.push(i);
+  }
+  // A trailing comma, as a formatter writes after the last argument of a call broken over lines, starts no argument.
+  let last = -1;
+  for (let k = commas.length - 1; k >= 0 && last < 0; k--)
+    if (/\S/.test(bare.slice(commas[k] + 1, commas[k + 1] ?? end))) last = commas[k] + 1;
+  if (last < 0) return [end, end];
+  for (let i = last, depth = 0; i < end; i++) {
+    if (depth === 0 && bare[i] === '=' && bare[i + 1] === '>') return [i + 2, end];
+    if (depth === 0 && bare[i] === '{') return [i + 1, closing(bare, i)];
+    if ('([{'.includes(bare[i])) depth++;
+    else if (')]}'.includes(bare[i])) depth--;
+  }
+  return [last, end];
+}
+
+// Words that do nothing on their own: a test whose code holds no other word, such as () => {}, a comment, return, pass or a
+// docstring, runs nothing.
+const PLACEHOLDERS = new Set([
+  'pass',
+  'return',
+  'void',
+  'await',
+  'undefined',
+  'null',
+  'None',
+  'nil',
+  'true',
+  'false',
+  'True',
+  'False',
+]);
+const NAMES = /(?<![\w$])[A-Za-z_$][\w$]*/g;
+const runsNothing = (bare, body) =>
+  Boolean(body) && !(bare.slice(...body).match(NAMES) ?? []).some(word => !PLACEHOLDERS.has(word));
 
 /** The text with every test, suite and subtest title replaced by a marker of the same length, so offsets stay. */
 function withoutTitles(code, bare, spans) {
@@ -482,39 +550,71 @@ function readTestFile(text, path) {
   });
   const names = markers.map(({ name: [start, end] }) => normalize(code.slice(start, end), { quotes }));
   const constants = literalConstants(code, bare, path, quotes);
-  const lines = code.split('\n');
-  const starts = [];
-  for (let i = 0, offset = 0; i < lines.length; offset += lines[i].length + 1, i++) starts.push(offset);
   const assertions = [];
   const hidden = [];
   // Where each assertion starts, in order, so a test's code can be asked whether it holds one.
   const positions = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].replace(/\r$/, '');
-    const match = ASSERTION.exec(line);
-    if (!match || IMPORT.test(line) || CONTINUATION.test(line.slice(0, match.index))) continue;
-    const at = starts[i] + match.index;
-    positions.push(at);
-    const parts = [line.slice(match.index)];
-    let depth = depthOf(parts[0]);
-    while (depth > 0 && parts.length < MAX_STATEMENT_LINES && i + 1 < lines.length) {
-      parts.push(lines[++i].replace(/\r$/, ''));
-      depth += depthOf(parts.at(-1));
+  const found = new RegExp(ASSERTION.source, 'gi');
+  for (let from = 0; from < code.length;) {
+    const lineStart = lineStartOf(code, from);
+    const next = code.indexOf('\n', from);
+    const lineEnd = next < 0 ? code.length : next;
+    const line = code.slice(lineStart, lineEnd).replace(/\r$/, '');
+    found.lastIndex = from - lineStart;
+    const match = found.exec(line);
+    if (!match || IMPORT.test(line) || CONTINUATION.test(line.slice(0, match.index))) {
+      from = lineEnd + 1;
+      continue;
     }
-    const end = starts[i] + lines[i].length;
+    const at = lineStart + match.index;
+    positions.push(at);
+    const end = assertionEnd(bare, at);
     (regions.some(([start, end]) => at >= start && at <= end) ? hidden : assertions).push(
-      normalize(parts.join('\n'), { quotes }) + constantsUsed(bare.slice(at, end), constants),
+      normalize(code.slice(at, end), { quotes }) + constantsUsed(bare.slice(at, end), constants),
     );
+    from = Math.max(end, at + match[0].length);
   }
   const spans = declarationSpans(code, bare);
   const titleless = withoutTitles(code, bare, spans);
-  const tests = spans.map(({ name, start, end }) => ({
+  const tests = spans.map(({ name, start, end, body }) => ({
     name,
     body: normalize(asProjectPaths(titleless.slice(start, end + 1), path), { quotes }),
     plain: !holdsAny(positions, start, end),
     skipped: regions.some(([from, to]) => from <= end && to >= start),
+    empty: runsNothing(bare, body),
   }));
-  return { assertions, hidden, skips: markers.length, skipped, names, tests, lines: linesOf(titleless, path, quotes) };
+  return {
+    assertions,
+    hidden,
+    skips: markers.length,
+    skipped,
+    names,
+    tests,
+    pieces: piecesOf(titleless, path, quotes),
+  };
+}
+
+/**
+ * Where the assertion that starts at at ends: at a semicolon or a line break outside its brackets, or at the bracket that closes
+ * the code around it, so the }); of a test written on one line is not part of it. A line that goes on with a method, as in
+ * expect(total)\n  .toBe(20), goes on with the statement; one held open by a bracket stops after MAX_STATEMENT_LINES lines.
+ */
+function assertionEnd(bare, at) {
+  let depth = 0;
+  let lines = 1;
+  for (let i = at; i < bare.length; i++) {
+    const ch = bare[i];
+    if ('([{'.includes(ch)) depth++;
+    else if (')]}'.includes(ch)) {
+      if (depth === 0) return i;
+      depth--;
+    } else if (ch === ';' && depth === 0) return i;
+    else if (ch === '\n') {
+      if (depth === 0 && !/^[ \t\r]*\??\.(?!\.)/.test(bare.slice(i + 1, i + 40))) return i;
+      if (++lines > MAX_STATEMENT_LINES) return i;
+    }
+  }
+  return bare.length;
 }
 
 /** Whether a sorted list of offsets has one in [start, end]. */
@@ -529,59 +629,286 @@ function holdsAny(sorted, start, end) {
   return low < sorted.length && sorted[low] <= end;
 }
 
-/** The distinct lines of a test file with its titles blanked, each normalized as an assertion is and digested. */
-function linesOf(titleless, path, quotes) {
-  const found = new Set();
-  for (const line of titleless.split('\n')) {
-    const text = normalize(asProjectPaths(line, path), { quotes }).replace(/,$/, '');
-    if (text) found.add(lineDigest(text));
+// The code of a test file is compared as statements of tokens, so neither its lines nor its layout matter. A statement ends at a
+// semicolon, at a brace, and at a line break between two tokens that can end and start one, such as total([2])⏎total([]): a
+// formatter breaks a line only inside brackets, after an operator, a comma or an opening bracket, or before a method, where a
+// statement goes on. Parentheses, commas and semicolons, which a formatter adds and drops, are not tokens, nor are the braces
+// that end statements. Each word, number, string, square bracket and other character is one, strings with their quotes made
+// one where both are the same and a relative path read as the project path it names.
+const STARTS = /[\p{L}\p{N}_$'"`@#]/u;
+const WORD_CHARS = /[\p{L}\p{N}_$]/u;
+const BEFORE_REGEX = new Set([
+  'return',
+  'typeof',
+  'case',
+  'in',
+  'of',
+  'void',
+  'yield',
+  'await',
+  'throw',
+  'new',
+  'delete',
+  'do',
+  'else',
+]);
+
+/**
+ * The index after the string literal that starts at i: a single or double quote ends at its line's end, a template or a triple
+ * quote does not.
+ */
+function literalEnd(code, i) {
+  const quote = code[i];
+  const triple = quote !== '`' && code.startsWith(quote.repeat(3), i);
+  for (let j = i + (triple ? 3 : 1); j < code.length; j++) {
+    if (code[j] === '\\') j++;
+    else if (triple ? code.startsWith(quote.repeat(3), j) : code[j] === quote) return j + (triple ? 3 : 1);
+    else if (code[j] === '\n' && quote !== '`' && !triple) return j;
   }
-  return [...found];
+  return code.length;
+}
+
+/** The index after the regular expression literal that starts at i, or -1 when the / is division or the literal is not closed. */
+function regexEnd(code, i) {
+  for (let j = i + 1, inClass = false; j < code.length && code[j] !== '\n'; j++) {
+    if (code[j] === '\\') j++;
+    else if (code[j] === '[') inClass = true;
+    else if (code[j] === ']') inClass = false;
+    else if (code[j] === '/' && !inClass) return j + 1 + (/^[a-z]*/.exec(code.slice(j + 1))?.[0].length ?? 0);
+  }
+  return -1;
+}
+
+/** The distinct statements of a test file with its comments gone and its titles blanked, each as its tokens. */
+function piecesOf(titleless, path, quotes) {
+  const { slashes, hashOnly } = syntaxOf(path);
+  const found = new Map();
+  let piece = [];
+  const stack = [];
+  let previous = null;
+  let broken = false;
+  const flush = () => {
+    if (piece.length && !found.has(piece.join('\0'))) found.set(piece.join('\0'), piece);
+    piece = [];
+  };
+  const inCall = () => stack.at(-1) === '(' || stack.at(-1) === '[';
+  // Whether the token before a line break can end a statement: a name, a literal or a closing bracket, and in Python, where a
+  // block's header ends in one, a colon. An operator cannot.
+  const ends = token =>
+    /^(?:[\p{L}\p{N}_$'"`]|\.\d|\/.)/u.test(token) || token === ')' || token === ']' || (hashOnly && token === ':');
+  for (let i = 0; i < titleless.length;) {
+    const ch = titleless[i];
+    if (ch === '\n') {
+      broken = true;
+      i++;
+      continue;
+    }
+    if (ch === '\0' || /\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    // A backslash before a line break joins the lines.
+    if (ch === '\\' && /^\\\r?\n/.test(titleless.slice(i, i + 3))) {
+      i += titleless[i + 1] === '\r' ? 3 : 2;
+      continue;
+    }
+    let token;
+    let regex;
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const end = literalEnd(titleless, i);
+      token = titleless.slice(i, end);
+      if (
+        quotes &&
+        ch !== '`' &&
+        !rawPrefix(titleless.slice(Math.max(0, i - 3), i)) &&
+        closingQuote(token, 0) === token.length
+      )
+        token = doubleQuoted(token);
+      token = asProjectPaths(token, path);
+      i = end;
+    } else if (WORD_CHARS.test(ch) || (ch === '.' && /\d/.test(titleless[i + 1] ?? ''))) {
+      let end = i + 1;
+      while (end < titleless.length && (WORD_CHARS.test(titleless[end]) || (/\d/.test(ch) && titleless[end] === '.')))
+        end++;
+      token = titleless.slice(i, end);
+      i = end;
+    } else if (
+      slashes &&
+      ch === '/' &&
+      (previous === null || (!ends(previous) && previous !== '}') || BEFORE_REGEX.has(previous)) &&
+      (regex = regexEnd(titleless, i)) > 0
+    ) {
+      token = titleless.slice(i, regex);
+      i = regex;
+    } else if (ch === '\\') {
+      token = titleless.slice(i, i + 2);
+      i += 2;
+    } else {
+      token = ch;
+      i++;
+    }
+    if (broken && previous !== null && ends(previous) && STARTS.test(token[0]) && !inCall()) flush();
+    broken = false;
+    previous = token;
+    if (token === '{') {
+      flush();
+      // Empty braces end a statement as braces do, so emptying a block or an object leaves the statements around it.
+      const close = /^\s*\}/.exec(titleless.slice(i));
+      if (close) {
+        i += close[0].length;
+        previous = '}';
+        continue;
+      }
+      stack.push('{');
+    } else if (token === '}') {
+      flush();
+      if (stack.at(-1) === '{') stack.pop();
+    } else if (token === '(' || token === '[') {
+      stack.push(token);
+      if (token === '[') piece.push(token);
+    } else if (token === ')' || token === ']') {
+      if (stack.at(-1) === (token === ')' ? '(' : '[')) stack.pop();
+      if (token === ']') piece.push(token);
+    } else if (token === ';') {
+      if (!inCall()) flush();
+    } else if (token !== ',') piece.push(token);
+  }
+  flush();
+  return [...found.values()];
 }
 
 /**
- * The lines of a test file that regressionCoverage compares, digested: a changed test file that has a line none of the session's
- * earlier test files had adds to what the tests check, while one changed only by deleting, reordering or renaming tests does not.
+ * The statements of a test file that regressionCoverage compares, each as its tokens digested: a changed test file adds to what
+ * the tests check when it has a statement that is not old code (statementPool).
  */
-export const testLines = (text, path = '') => readTestFile(text, path).lines;
+export const testPieces = (text, path = '') => readTestFile(text, path).pieces.map(piece => piece.map(tokenDigest));
 
 /**
- * The lines a test record holds for a file (testLines), or null when it cannot tell: a record of another format, an entry
+ * The statements a test record holds for a file (testPieces), or null when it cannot tell: a record of another format, an entry
  * without them, or a file left out for its size. A record that holds every test file and not this one says it had none.
  */
-export function recordedTestLines(record, path) {
+export function recordedTestPieces(record, path) {
   if (record?.format !== RECORD_FORMAT) return null;
   const entry = record.files?.[path];
-  if (entry) return Array.isArray(entry.lines) ? entry.lines : null;
-  return record.unrecorded ? null : [];
+  if (!entry) return record.unrecorded ? null : [];
+  const { tokens, pieces } = entry;
+  if (!Array.isArray(tokens) || !Array.isArray(pieces)) return null;
+  const width = indexWidth(tokens.length);
+  const decoded = [];
+  for (const piece of pieces) {
+    if (typeof piece !== 'string' || !piece.length || piece.length % width) return null;
+    const list = [];
+    for (let i = 0; i < piece.length; i += width) {
+      let index = 0;
+      for (let k = 0; k < width; k++) index = index * 64 + DIGITS.indexOf(piece[i + k]);
+      if (typeof tokens[index] !== 'string') return null;
+      list.push(tokens[index]);
+    }
+    decoded.push(list);
+  }
+  return decoded;
+}
+
+// A recorded statement is a string of its tokens' indexes in the file's tokens, each written with the same number of base64url
+// digits, as few as the file's count of tokens needs.
+const DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+const indexWidth = count => {
+  let width = 1;
+  for (let most = 64; most < count; most *= 64) width++;
+  return width;
+};
+const indexText = (index, width) => {
+  let text = '';
+  for (let k = 0; k < width; k++, index = Math.floor(index / 64)) text = DIGITS[index % 64] + text;
+  return text;
+};
+
+// How many tokens matching may read for one evaluation: past it, a statement is counted as new, as it was before statements
+// were compared.
+const MAX_MATCH_STEPS = 4_000_000;
+
+/**
+ * Asks of a statement in a changed test file whether it is old code: a statement one of the session's earlier test files had,
+ * copied or not, or one of those with tokens deleted when that statement is gone from the files now, as an edit leaves it. So
+ * total([2]) is old where total([2]); total([]) lost a call and total([1]) where total([1, 2]) lost an item, but a total([])
+ * added beside a total([1]) that stays is a new case. A statement is looked for among those that hold its rarest token, so most
+ * are found or ruled out at once.
+ * @param {string[][]} earlier the statements of the session's earlier test files
+ * @param {string[][]} current the statements of its changed test files now
+ */
+export function statementPool(earlier, current) {
+  const key = piece => piece.join(' ');
+  const exact = new Set(earlier.map(key));
+  const present = new Set(current.map(key));
+  const gone = [
+    ...new Map(earlier.filter(piece => !present.has(key(piece))).map(piece => [key(piece), piece])).values(),
+  ];
+  const holding = new Map();
+  gone.forEach((piece, n) => {
+    for (const token of new Set(piece)) {
+      if (!holding.has(token)) holding.set(token, []);
+      holding.get(token).push(n);
+    }
+  });
+  let steps = 0;
+  /** @param {string[]} piece */
+  return piece => {
+    if (!piece.length || exact.has(key(piece))) return true;
+    let rarest = null;
+    for (const token of new Set(piece)) {
+      const list = holding.get(token);
+      if (!list) return false;
+      if (!rarest || list.length < rarest.length) rarest = list;
+    }
+    for (const n of rarest ?? []) {
+      const before = gone[n];
+      if (before.length <= piece.length) continue;
+      steps += before.length;
+      if (steps > MAX_MATCH_STEPS) return false;
+      let at = 0;
+      for (const token of before) if (token === piece[at] && ++at === piece.length) return true;
+    }
+    return false;
+  };
 }
 
 // Records written before literals were kept intact, before skipped assertions were told apart, before quotes were made one,
-// before an assertion held the constants it reads, or before a test's code and the file's lines were kept, normalize differently
-// or lack what is compared: comparing with one would report unchanged assertions or miss a removed test. A record of another
-// format is not used, and Git gives the earlier version instead.
+// before an assertion held the constants it reads and ended at its own bracket, or before a test's code and the file's
+// statements were kept, normalize differently or lack what is compared: comparing with one would report unchanged assertions or
+// miss a removed test. A record of another format is not used, and Git gives the earlier version instead.
 const RECORD_FORMAT = 7;
 
 /**
  * What is kept of a test file between evaluations: digests, so the record stays small. tests holds each declared test's title
- * and code, with plain and skipped only when true. test says whether the text is a test; runByCheck that a check names the file,
- * which makes a script without test code the check itself.
+ * and code, with plain, skipped and empty only when true. pieces holds the file's statements, each token as its index in
+ * tokens, the token digests (indexText). test says whether the text is a test; runByCheck that a check names the file, which
+ * makes a script without test code the check itself.
  */
 const recorded = (text, path, runByCheck = new Set()) => {
-  const { assertions, hidden, skips, skipped, names, tests, lines } = readTestFile(text, path);
+  const { assertions, hidden, skips, skipped, names, tests, pieces } = readTestFile(text, path);
+  const tokens = new Map();
+  const index = token => {
+    const key = tokenDigest(token);
+    if (!tokens.has(key)) tokens.set(key, tokens.size);
+    return tokens.get(key);
+  };
+  const indexed = pieces.map(piece => piece.map(index));
+  const width = indexWidth(tokens.size);
   return {
     assertions: assertions.map(digest),
     hidden: hidden.map(digest),
     skips,
     skipped: skipped.map(digest),
     names: names.map(digest),
-    tests: tests.map(({ name, body, plain, skipped }) => ({
+    tests: tests.map(({ name, body, plain, skipped, empty }) => ({
       name: digest(name),
       body: digest(body),
       ...(plain ? { plain } : {}),
       ...(skipped ? { skipped } : {}),
+      ...(empty ? { empty } : {}),
     })),
-    lines,
+    tokens: [...tokens.keys()],
+    pieces: indexed.map(piece => piece.map(n => indexText(n, width)).join('')),
     test: isTestFile(path, text, { runByCheck: runByCheck.has(path) }),
   };
 };
@@ -592,8 +919,8 @@ const recorded = (text, path, runByCheck = new Set()) => {
  * @param {string} root
  * @param {{ files?: string[] }} manifest
  * @returns {Promise<{ format: number, files: Record<string, { assertions: string[], hidden: string[], skips: number,
- *   skipped: string[], names: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean }[],
- *   lines: string[] }>, unrecorded: number }>}
+ *   skipped: string[], names: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean,
+ *   empty?: boolean }[], tokens: string[], pieces: string[] }>, unrecorded: number }>}
  */
 export async function recordTestExpectations(root, manifest, { runByCheck = new Set() } = {}) {
   const files = {};
@@ -628,13 +955,13 @@ async function selection(root, entries, paths) {
 
 // How a test before is told to be the same one now: by title and code, by title alone, by code alone.
 const PAIRINGS = [test => test.name + '\0' + test.body, test => test.name, test => test.body];
-/** A test followed by its declaration: one with no assertion Chalko reads that ran. */
-const followed = test => Boolean(test.plain && !test.skipped);
+/** A test followed by its declaration: one with no assertion Chalko reads that ran code. An empty test checked nothing. */
+const followed = test => Boolean(test.plain && !test.skipped && !test.empty);
 
 /**
  * Pairs a file's tests before with its tests now, in the order of PAIRINGS. Of tests that share a key, those followed by their
  * declaration are paired last, so the test left over is one whose removal nothing else, such as its assertions, would show.
- * @template {{ name: string, body: string, plain?: boolean, skipped?: boolean }} T
+ * @template {{ name: string, body: string, plain?: boolean, skipped?: boolean, empty?: boolean }} T
  * @param {T[]} earlier
  * @param {T[]} current
  * @returns {{ gone: T[], added: T[], pairs: [T, T][] }} gone and added are the tests of each side left over
@@ -666,7 +993,7 @@ function pairTests(earlier, current) {
   return { gone, added, pairs };
 }
 
-/** Tests that can stand in for one moved from another file: taken by title, else by code, each once. */
+/** Tests that can stand in for one moved from another file: taken by title, else by code, each once. None is empty. */
 function testPool() {
   const byName = new Map();
   const byBody = new Map();
@@ -695,17 +1022,18 @@ function testPool() {
 
 /**
  * Test files that existed before the session and now check less: an assertion removed or changed, a test with no assertion
- * removed, a test newly skipped, or the file deleted with its assertions or tests not moved to another test file; and test files
- * new in the session that skip a test.
+ * removed or emptied of its code, a test newly skipped, or the file deleted with its assertions or tests not moved to another
+ * test file; and test files new in the session that skip a test.
  * @param {string} root
  * @param {{ baseline: Record<string, any> | null, hashes: Record<string, string>, changed: string[] | null,
  *   runByCheck?: Set<string>, entries?: any[] | null }} state hashes are the current file hashes, changed the paths changed in the
  *   session (null when unknown), runByCheck the files checks name (test-files.mjs), entries the configured checks
  *   (protection.mjs checkEntries), whose test selection decides whether a test file runs
  * @param {(cwd: string, args: string[]) => Promise<string>} [run] runs Git
- * @returns {Promise<{ weakened: { file: string, removed: number, skipped: number, deleted: boolean, tests?: number }[],
- *   unread: string[] }>} unread names files whose earlier version could not be read; tests counts the tests with no assertion
- *   Chalko reads that ran before and are now neither in the file nor moved to another, and is there only when it is not zero
+ * @returns {Promise<{ weakened: { file: string, removed: number, skipped: number, deleted: boolean, tests?: number,
+ *   emptied?: number }[], unread: string[] }>} unread names files whose earlier version could not be read; tests counts the
+ *   tests with no assertion Chalko reads that ran code before and are now neither in the file nor moved to another, emptied
+ *   those still there that run no code, and each is there only when it is not zero
  */
 export async function weakenedTests(
   root,
@@ -847,7 +1175,8 @@ export async function weakenedTests(
   // left over is kept only by a test of the same title or code that is new in another test file, where a renamed file or a
   // moved test goes; one declared there before does not count, so a test is not kept twice. As for an assertion, a test that
   // ran before needs a copy that runs: one in a skipped test, or in a test file the checks do not run, is not kept, except a
-  // test skipped in its own file, which is reported as newly skipped.
+  // test skipped in its own file, which is reported as newly skipped. A test that keeps its title but no longer runs any code,
+  // left empty, with a comment or with return alone, is emptied; a test with code elsewhere keeps it, as a moved test is kept.
   const spareTests = testPool();
   const unrunTests = testPool();
   const lostTests = new Map();
@@ -857,10 +1186,15 @@ export async function weakenedTests(
     const { gone, added, pairs } = pairTests(earlier, current);
     const newlySkipped = (newly.get(path) ?? 0) > 0;
     lostTests.set(path, [
-      ...gone.filter(followed),
-      ...pairs.filter(([old, test]) => followed(old) && test.skipped && !newlySkipped).map(([old]) => old),
+      ...gone.filter(followed).map(test => ({ test, emptied: false })),
+      ...pairs
+        .filter(([old, test]) => followed(old) && test.skipped && !newlySkipped)
+        .map(([test]) => ({ test, emptied: false })),
+      ...pairs
+        .filter(([old, test]) => followed(old) && !test.skipped && test.empty)
+        .map(([test]) => ({ test, emptied: true })),
     ]);
-    for (const test of added) if (!test.skipped) (runs(path) ? spareTests : unrunTests).add(test);
+    for (const test of added) if (!test.skipped && !test.empty) (runs(path) ? spareTests : unrunTests).add(test);
   }
 
   const weakened = [];
@@ -875,8 +1209,18 @@ export async function weakenedTests(
           (ran || !(take(spareHidden, statement) || (away && take(unrunHidden, statement)))),
       ).length;
     const skipped = deleted ? 0 : (newly.get(file) ?? 0);
-    const tests = lostTests.get(file).filter(test => !spareTests.take(test) && !(away && unrunTests.take(test))).length;
-    if (removed || skipped || tests) weakened.push({ file, removed, skipped, deleted, ...(tests ? { tests } : {}) });
+    const lost = lostTests.get(file).filter(({ test }) => !spareTests.take(test) && !(away && unrunTests.take(test)));
+    const tests = lost.filter(({ emptied }) => !emptied).length;
+    const emptied = lost.length - tests;
+    if (removed || skipped || lost.length)
+      weakened.push({
+        file,
+        removed,
+        skipped,
+        deleted,
+        ...(tests ? { tests } : {}),
+        ...(emptied ? { emptied } : {}),
+      });
   }
   // A test file new in this session has no earlier version to compare, but a skip in it hides a test all the same, such as one
   // moved there from a file that existed.

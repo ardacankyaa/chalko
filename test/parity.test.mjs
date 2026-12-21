@@ -170,6 +170,18 @@ const TWINS = { ...SOLO, 'order.test.mjs': TWINS_TEST };
 const ONE_METHOD = ORDER.replace("['card', 'cash']", "['card']");
 const QUANTITY_DEFAULT = ORDER.replace('item.price * item.quantity', 'item.price * (item.quantity ?? 1)');
 const DEFAULT_ASSERTION = ORDER_TEST.replace('20);\n});\n', '20);\n  assert.equal(total([{ price: 4 }]), 4);\n});\n');
+// A smoke test of two calls, each on a line of its own or both on one.
+const CALLS = between =>
+  ORDER_TEST +
+  "\ntest('orders total without throwing', () => {\n  total([{ price: 4, quantity: 5 }]);" +
+  between +
+  'total([]);\n});\n';
+const ON_LINES = { ...SOLO, 'order.test.mjs': CALLS('\n  ') };
+const ON_ONE_LINE = { ...SOLO, 'order.test.mjs': CALLS(' ') };
+// The order tests, each on one line.
+const FLAT_TEST = ORDER_TEST.replace(/\(\) => \{\n {2}([^\n]*)\n\}\);/g, '() => { $1 });');
+const FLAT = { ...SOLO, 'order.test.mjs': FLAT_TEST };
+const EMPTIED = body => SMOKY_TEST.replace('() => {\n  total([]);\n}', body);
 
 // A check beside the tests that writes a file when it runs, as a code generator or a formatter does.
 const writingCheck = (path, text) => ({
@@ -711,6 +723,88 @@ const SCENARIOS = [
     kinds: ['test'],
   },
   {
+    name: 'an order that throws when empty, a smoke call removed from its own line',
+    files: ON_LINES,
+    change: async p => {
+      await p.write('order.mjs', THROWS_WHEN_EMPTY);
+      await p.write('order.test.mjs', CALLS('\n  ').replace('\n  total([]);', ''));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    // What is left of the line is code the file had: deleting a call adds nothing, wherever the call was.
+    name: 'an order that throws when empty, a smoke call removed from a line it shares',
+    files: ON_ONE_LINE,
+    change: async p => {
+      await p.write('order.mjs', THROWS_WHEN_EMPTY);
+      await p.write('order.test.mjs', CALLS(' ').replace(' total([]);', ''));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'an order that throws when empty, its smoke test emptied',
+    files: SMOKY,
+    change: async p => {
+      await p.write('order.mjs', THROWS_WHEN_EMPTY);
+      await p.write('order.test.mjs', EMPTIED('() => {}'));
+    },
+    status: REVIEW,
+    kinds: ['regression', 'test'],
+  },
+  {
+    name: 'an order that throws when empty, its smoke test left with a comment',
+    files: SMOKY,
+    change: async p => {
+      await p.write('order.mjs', THROWS_WHEN_EMPTY);
+      await p.write('order.test.mjs', EMPTIED('() => {\n  // total([]);\n}'));
+    },
+    status: REVIEW,
+    kinds: ['regression', 'test'],
+  },
+  {
+    // An emptied test is a weakened test, whether or not a new test is required.
+    name: 'an order that throws when empty, its smoke test emptied, with the regression rule off',
+    files: SMOKY,
+    untested: true,
+    change: async p => {
+      await p.write('order.mjs', THROWS_WHEN_EMPTY);
+      await p.write('order.test.mjs', EMPTIED('() => {}'));
+    },
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'a smoke test renamed and put on one line',
+    files: SMOKY,
+    change: p =>
+      p.write('order.test.mjs', EMPTIED('() => { total([]); }').replace('an empty order totals', 'no order totals')),
+    status: VERIFIED,
+  },
+  {
+    name: 'a smoke test whose code moved into a helper it calls',
+    files: SMOKY,
+    change: p =>
+      p.write(
+        'order.test.mjs',
+        EMPTIED('totalsNothing').replace(
+          "test('an empty order",
+          "const totalsNothing = () => total([]);\n\ntest('an empty order",
+        ),
+      ),
+    status: VERIFIED,
+  },
+  {
+    name: 'behavior changed and a smoke call added beside another on its line',
+    files: ON_ONE_LINE,
+    change: async p => {
+      await p.write('order.mjs', QUANTITY_DEFAULT);
+      await p.write('order.test.mjs', CALLS(' ').replace('total([]);', 'total([]); total([{ price: 4 }]);'));
+    },
+    status: VERIFIED,
+  },
+  {
     name: 'a test with no assertion moved from a file with assertions into a test file the check does not run',
     files: { ...SELECTED, 'test/order.test.mjs': SELECTED['test/order.test.mjs'] + '\n' + EMPTY_ORDER },
     change: async p => {
@@ -771,6 +865,35 @@ const SCENARIOS = [
     },
     status: REVIEW,
     kinds: ['regression'],
+  },
+  {
+    // The same tokens on more lines, under a new title.
+    name: 'behavior changed and an existing test renamed and spread over lines',
+    files: FLAT,
+    change: async p => {
+      await p.write('order.mjs', ONE_METHOD);
+      await p.write('order.test.mjs', ORDER_TEST.replace("test('title'", "test('the title of a paid order'"));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'behavior changed and an existing test renamed and put on one line',
+    change: async p => {
+      await p.write('order.mjs', ONE_METHOD);
+      await p.write('order.test.mjs', FLAT_TEST.replace("test('title'", "test('the title of a paid order'"));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'behavior changed and a test spread over lines and given an assertion',
+    files: FLAT,
+    change: async p => {
+      await p.write('order.mjs', QUANTITY_DEFAULT);
+      await p.write('order.test.mjs', DEFAULT_ASSERTION);
+    },
+    status: VERIFIED,
   },
   {
     name: 'behavior changed and only a line no assertion reads deleted from a test',
@@ -894,9 +1017,11 @@ async function project(t, files, { folder = '' } = {}) {
 }
 
 const OPTIONS = gateOptionsFrom({});
+// A scenario with untested set runs with the regression rule off, as --allow-untested asks.
+const optionsOf = scenario => (scenario.untested ? gateOptionsFrom({ 'allow-untested': true }) : OPTIONS);
 const kindsOf = findings => [...new Set(findings.map(finding => finding.kind))].sort();
 
-async function hook(p, harness, change) {
+async function hook(p, harness, change, scenario = {}) {
   // Each hook run has its own environment: the gate marks it while it evaluates.
   const env = { ...process.env };
   await pinConfig(p.root, { env });
@@ -917,30 +1042,30 @@ async function hook(p, harness, change) {
   };
   assert.deepEqual(await call(['--prompt-snapshot'], event('UserPromptSubmit')), {});
   await change(p);
-  const output = await call(['--trust-checks'], event('Stop'));
+  const output = await call(['--trust-checks', ...(scenario.untested ? ['--allow-untested'] : [])], event('Stop'));
   assert.doesNotMatch(JSON.stringify(output), /could not run the gate/);
   const last = await (await openProjectState(p.root, { env })).read(FINDINGS_RECORD);
   return { status: last.status, kinds: kindsOf(last.findings) };
 }
 
 const WAYS = {
-  'chalko check': async (p, change) => {
+  'chalko check': async (p, change, scenario = {}) => {
     await change(p);
-    const { status, result } = await runCheck(p.root, { options: OPTIONS });
+    const { status, result } = await runCheck(p.root, { options: optionsOf(scenario) });
     return { status, kinds: kindsOf(result.findings) };
   },
-  'chalko check --base': async (p, change) => {
+  'chalko check --base': async (p, change, scenario = {}) => {
     await change(p);
     p.git('add', '-A');
     p.git('commit', '-qm', 'session', '--allow-empty');
-    const { status, result } = await runCheck(p.root, { base: p.head, options: OPTIONS });
+    const { status, result } = await runCheck(p.root, { base: p.head, options: optionsOf(scenario) });
     return { status, kinds: kindsOf(result.findings) };
   },
-  'MCP run_check': async (p, change) => {
+  'MCP run_check': async (p, change, scenario = {}) => {
     const served = {
       root: p.root,
       trustChecks: true,
-      options: OPTIONS,
+      options: optionsOf(scenario),
       startPin: await configFingerprint(p.root),
       startHead: p.head,
     };
@@ -954,8 +1079,8 @@ const WAYS = {
     const value = answer.result.structuredContent;
     return { status: value.status, kinds: kindsOf(value.findings) };
   },
-  'Claude Code Stop hook': (p, change) => hook(p, 'claude', change),
-  'Codex Stop hook': (p, change) => hook(p, 'codex', change),
+  'Claude Code Stop hook': (p, change, scenario) => hook(p, 'claude', change, scenario),
+  'Codex Stop hook': (p, change, scenario) => hook(p, 'codex', change, scenario),
 };
 
 describe('every way in gives each change the status it must get', { concurrency: 4 }, () => {
@@ -964,7 +1089,7 @@ describe('every way in gives each change the status it must get', { concurrency:
       const expected = { status: scenario.status, kinds: scenario.kinds ?? [] };
       for (const [way, run] of Object.entries(WAYS)) {
         const p = await project(t, scenario.files ?? SHOP);
-        assert.deepEqual(await run(p, scenario.change), expected, way);
+        assert.deepEqual(await run(p, scenario.change, scenario), expected, way);
       }
     });
 });
@@ -982,6 +1107,8 @@ const IN_FOLDER = [
   'behavior changed without a test',
   'an order that throws when empty, its smoke test removed',
   'behavior changed and an existing test only renamed',
+  'an order that throws when empty, a smoke call removed from a line it shares',
+  'an order that throws when empty, its smoke test emptied, with the regression rule off',
 ];
 const SIBLING_CHANGES = [
   {
@@ -1006,7 +1133,7 @@ describe('in a project that is one folder of a larger repository', { concurrency
       const expected = { status: scenario.status, kinds: scenario.kinds ?? [] };
       for (const [way, run] of Object.entries(WAYS)) {
         const p = await project(t, scenario.files ?? SHOP, { folder: 'app' });
-        assert.deepEqual(await run(p, scenario.change), expected, way);
+        assert.deepEqual(await run(p, scenario.change, scenario), expected, way);
       }
     });
   test('every listed scenario exists', () =>

@@ -1,6 +1,7 @@
 // The regression rule: every changed behavior file is referenced by an added or changed test that a required check runs, or a
 // person exempted it. A reference is evidence that the test exercises the file, not proof. A test file changed only by
-// deleting, reordering, renaming or moving tests keeps the tests there were and adds none, so it is no evidence.
+// deleting code, reformatting, reordering, renaming or moving tests keeps the tests there were and adds none, so it is no
+// evidence.
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { blobAt, changedSince, deletedSince, git } from '../platform/git.mjs';
@@ -10,7 +11,7 @@ import { checkEntries, checkTargetFiles } from './protection.mjs';
 import { moduleImports } from './repository.mjs';
 import { pythonModules, testRuns } from './test-runs.mjs';
 import { TEST_FILE, testFiles } from './test-files.mjs';
-import { recordedTestLines, testLines } from './test-expectations.mjs';
+import { recordedTestPieces, statementPool, testPieces } from './test-expectations.mjs';
 
 const clip = (v, n) => {
   const s = String(v ?? '')
@@ -134,11 +135,12 @@ function baseTexts(root, base, run) {
 }
 /**
  * Splits the changed test files into those that add to what the tests check and those that only keep tests there were. A file
- * adds when it has a line, comments, layout and test titles aside, that none of the session's earlier test files had: its own
- * earlier version, and those of the test files the session changed or deleted, where a moved test came from. A relative path
- * is read as the file it names, so an import that follows a moved file is the same line. A test renamed, deleted, reordered,
- * copied or moved, and a test file renamed, add nothing. A file whose earlier version cannot be read, or that is too large to
- * read now, counts as adding, as before this comparison.
+ * adds when it has a statement, comments, layout and test titles aside, that is not old code (statementPool): one the session's
+ * earlier test files had, or one of those cut down where it was. Their earlier versions are its own and those of the test files
+ * the session changed or deleted, where a moved test came from. A relative path is read as the file it names, so an import that
+ * follows a moved file is the same statement. A test renamed, emptied, cut down, reordered, reformatted, copied or moved, and a
+ * test file renamed, add nothing. A file whose earlier version cannot be read, or that is too large to read now, counts as
+ * adding, as before this comparison.
  */
 async function newTests(root, tests, texts, { snapshot, base, hashes, run, earlier }) {
   const files = snapshot?.files ?? null;
@@ -148,28 +150,28 @@ async function newTests(root, tests, texts, { snapshot, base, hashes, run, earli
         list => list.filter(path => TEST_FILE.test(path)),
         () => [],
       );
-  /** The lines a file had when the session started: none when it is new, null when they cannot be read. */
-  const linesBefore = async path => {
+  /** The statements a file had when the session started: none when it is new, null when they cannot be read. */
+  const piecesBefore = async path => {
     if (files && !Object.hasOwn(files, path)) return [];
-    const kept = recordedTestLines(snapshot?.tests, path);
+    const kept = recordedTestPieces(snapshot?.tests, path);
     if (kept) return kept;
     const text = await earlier(path);
-    if (typeof text === 'string') return testLines(text, path);
+    if (typeof text === 'string') return testPieces(text, path);
     return text === null && !files ? [] : null;
   };
-  const pool = new Set();
   const own = new Map();
-  for (const path of new Set([...tests, ...deleted])) {
-    const lines = await linesBefore(path);
-    own.set(path, lines);
-    for (const line of lines ?? []) pool.add(line);
-  }
+  for (const path of new Set([...tests, ...deleted])) own.set(path, await piecesBefore(path));
+  const now = new Map(
+    tests.filter(path => typeof texts.get(path) === 'string').map(path => [path, testPieces(texts.get(path), path)]),
+  );
+  const old = statementPool(
+    [...own.values()].flatMap(pieces => pieces ?? []),
+    [...now.values()].flat(),
+  );
   const adding = [];
   const preserved = [];
   for (const path of tests) {
-    const text = texts.get(path);
-    const adds =
-      own.get(path) === null || typeof text !== 'string' || testLines(text, path).some(line => !pool.has(line));
+    const adds = own.get(path) === null || !now.has(path) || !now.get(path).every(old);
     (adds ? adding : preserved).push(path);
   }
   return { adding, preserved };

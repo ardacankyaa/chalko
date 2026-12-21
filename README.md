@@ -63,11 +63,11 @@ remove them.
 - **Project checks**: the `typecheck`, `lint`, `test` and `build` scripts of each package, `pytest`, `go test ./...` and
   `cargo test --offline`, plus any check in `chalko.config.json`.
 - **Validators**: tests, check scripts, criteria files, tool configuration and dependency files edited during the
-  session; and tests that existed before it whose assertions were removed or changed, that were removed, or that are now
-  skipped.
+  session; and tests that existed before it whose assertions were removed or changed, that were removed or emptied of
+  their code, or that are now skipped.
 - **Regression rule**: each changed behavior file needs an added or changed test that references it and that a required
-  check runs. A test only renamed, deleted, reordered or moved adds nothing and does not count. `--allow-untested` turns
-  this off; `regressionTests.exempt` exempts paths.
+  check runs. A test only renamed, cut down, emptied, reordered, reformatted or moved adds nothing and does not count.
+  `--allow-untested` turns this off; `regressionTests.exempt` exempts paths.
 - **Rendered UI** (when the project has a page): every route at each viewport in real Chrome, for page errors, failed
   requests, overflow, overlapping controls, unnamed controls, missing alt text, contrast, focus indicators and target
   size, plus the data assertions and journeys you declare.

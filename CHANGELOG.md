@@ -13,9 +13,16 @@
   assertion or moved to another test file a required check runs is kept; one of two tests with the same title removed, or
   one moved into a skipped suite or out of what the checks run, is reported. Test records from earlier versions are not
   compared; Git gives the earlier version instead.
-- A test file changed only by renaming, deleting, reordering, copying or moving tests, or renamed itself, no longer meets
-  the regression rule for a behavior change: it keeps the tests there were and adds none. A changed test file counts when
-  it has a line, comments, layout and test titles aside, that the session's earlier test files did not.
+- Such a test emptied of its code while keeping its title, left as `() => {}`, with only a comment, `return`, `pass` or a
+  docstring, is reported as a weakened test, with the regression rule on or off. A test that was empty already checked
+  nothing, so removing it is not reported.
+- A test file changed only by renaming, deleting, emptying, reordering, reformatting, copying or moving tests, or renamed
+  itself, no longer meets the regression rule for a behavior change: it keeps the tests there were and adds none. Test
+  files are compared as statements of tokens rather than lines, so deleting a call from a line it shares with another,
+  or a title change that makes a formatter reflow a test, is no new test. A statement counts when it is new, or when it is
+  an earlier one with tokens deleted and that earlier one is still there, as `total([])` added beside `total([1])` is.
+- An assertion ends at its own semicolon or closing bracket, so a test written on one line, or two assertions on a line,
+  compare the same as on lines of their own: reflowing a test is no longer reported as a changed assertion.
 
 ## 2.0.4 (2026-12-21)
 
