@@ -209,20 +209,18 @@ test('run_check without --trust-checks says to restart the server with a folder 
     join(root, 'chalko.config.json'),
     JSON.stringify({ ui: false, checks: [{ id: 'test', command: [process.execPath, '--test'] }] }),
   );
+  // The line goes to the MCP response and, unchanged, to the Markdown report, where a bare <folder> would read as an HTML tag.
+  const line =
+    'Project checks were not run. Restart the MCP server with `chalko mcp <folder> --trust-checks` to authorize them.';
   const coverage = async values => {
     const handler = createHandler({ project: await servedProject(root, values), version: '0', env });
     return (await handler(JSON.parse(call(1, 'run_check')))).result.structuredContent.coverage.join('\n');
   };
   const untrusted = await coverage({});
-  assert.ok(
-    untrusted
-      .split('\n')
-      .includes(
-        'Project checks were not run. Restart the MCP server with chalko mcp <folder> --trust-checks to authorize them.',
-      ),
-    untrusted,
-  );
+  assert.ok(untrusted.split('\n').includes(line), untrusted);
   assert.doesNotMatch(untrusted, /install the hook/);
+  const report = await readFile(join(root, '.chalko', 'check-report.md'), 'utf8');
+  assert.ok(report.split(/\r?\n/).includes('- ' + line), report);
   assert.doesNotMatch(await coverage({ 'trust-checks': true }), /were not run/);
 });
 

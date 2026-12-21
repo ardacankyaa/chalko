@@ -120,11 +120,11 @@ export function createHandler({ project, version, env, deps = {} }) {
           trustChecks: project.trustChecks,
           configPin,
           // Trust is given when the server starts, and the flag needs the folder, so the fix is a restart; installing a hook
-          // would not authorize run_check.
+          // would not authorize run_check. The command is inline code because the line also goes into the Markdown report.
           options: {
             ...project.options,
             untrusted:
-              'Project checks were not run. Restart the MCP server with chalko mcp <folder> --trust-checks to authorize them.',
+              'Project checks were not run. Restart the MCP server with `chalko mcp <folder> --trust-checks` to authorize them.',
           },
         },
         { env, deps },
