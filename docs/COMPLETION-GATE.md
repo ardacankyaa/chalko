@@ -149,6 +149,17 @@ A reference is a resolved import, the file's path in the test text, a Python mod
 package, or for Java, Kotlin, C#, Swift, Rust, Ruby and PHP the file's name as a whole word. It is evidence the test
 exercises the file, not proof.
 
+A behavior file without such a test is a regression finding, and the finding says which case it is:
+
+- No added or changed test references the file: it changed behavior without a new or updated test.
+- An added or changed test references it, but no required check runs that test: the finding names the test files that
+  reference it, up to three, and the fix is the required check's test command or test selection, not another test.
+- An added or changed test references it, but a required check runs tests in a way Chalko cannot read, such as a script
+  that selects its own tests: Chalko says it could not tell whether a required check runs the test, and why. The test
+  counts once a required check selects it in a command Chalko reads.
+
+Either way the result is Needs review, and the finding's key is the same.
+
 A test file counts only when it adds to what the tests check. Chalko reads each test file, its comments and its test, suite
 and subtest titles aside, as statements of tokens: a statement ends at a semicolon, at a brace, and at a line break
 between a name, literal or closing bracket and a name or literal that starts the next line, outside parentheses and

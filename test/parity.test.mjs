@@ -14,6 +14,7 @@ import { runCheck } from '../src/cli/check.mjs';
 import { gateMain } from '../src/gate/hook.mjs';
 import { gateOptionsFrom } from '../src/gate/options.mjs';
 import { createHandler } from '../src/mcp/server.mjs';
+import { findingKey } from '../src/evaluate/finding-key.mjs';
 import { configFingerprint } from '../src/state/config-pin.mjs';
 import { FINDINGS_RECORD, openProjectState } from '../src/state/store.mjs';
 import { git as realGit } from '../src/platform/git.mjs';
@@ -1130,6 +1131,7 @@ const optionsOf = scenario => (scenario.untested ? gateOptionsFrom({ 'allow-unte
 const kindsOf = findings => [...new Set(findings.map(finding => finding.kind))].sort();
 // A scenario with git set runs every way in with that Git in place of the real one.
 const depsOf = scenario => (scenario.git ? { evaluateDeps: { git: scenario.git } } : {});
+const reportOf = (p, name) => readFile(join(p.root, '.chalko', name), 'utf8');
 
 async function hook(p, harness, change, scenario = {}) {
   // Each hook run has its own environment: the gate marks it while it evaluates.
@@ -1156,14 +1158,22 @@ async function hook(p, harness, change, scenario = {}) {
   const output = await call(['--trust-checks', ...(scenario.untested ? ['--allow-untested'] : [])], event('Stop'));
   assert.doesNotMatch(JSON.stringify(output), /could not run the gate/);
   const last = await (await openProjectState(p.root, { env })).read(FINDINGS_RECORD);
-  return { status: last.status, kinds: kindsOf(last.findings), coverage: [JSON.stringify(output)] };
+  return {
+    status: last.status,
+    kinds: kindsOf(last.findings),
+    coverage: [JSON.stringify(output)],
+    findings: last.findings,
+    report: await reportOf(p, 'gate-report.md'),
+    agent: output.reason ?? null,
+  };
 }
 
 const WAYS = {
   'chalko check': async (p, change, scenario = {}) => {
     await change(p);
     const { status, result } = await runCheck(p.root, { options: optionsOf(scenario) }, { deps: depsOf(scenario) });
-    return { status, kinds: kindsOf(result.findings), coverage: result.coverage };
+    const report = await reportOf(p, 'check-report.md');
+    return { status, kinds: kindsOf(result.findings), coverage: result.coverage, findings: result.findings, report };
   },
   'chalko check --base': async (p, change, scenario = {}) => {
     await change(p);
@@ -1174,7 +1184,8 @@ const WAYS = {
       { base: p.head, options: optionsOf(scenario) },
       { deps: depsOf(scenario) },
     );
-    return { status, kinds: kindsOf(result.findings), coverage: result.coverage };
+    const report = await reportOf(p, 'check-report.md');
+    return { status, kinds: kindsOf(result.findings), coverage: result.coverage, findings: result.findings, report };
   },
   'MCP run_check': async (p, change, scenario = {}) => {
     const served = {
@@ -1192,7 +1203,14 @@ const WAYS = {
       params: { name: 'run_check', arguments: {} },
     });
     const value = answer.result.structuredContent;
-    return { status: value.status, kinds: kindsOf(value.findings), coverage: value.coverage };
+    const report = await reportOf(p, 'check-report.md');
+    return {
+      status: value.status,
+      kinds: kindsOf(value.findings),
+      coverage: value.coverage,
+      findings: value.findings,
+      report,
+    };
   },
   'Claude Code Stop hook': (p, change, scenario) => hook(p, 'claude', change, scenario),
   'Codex Stop hook': (p, change, scenario) => hook(p, 'codex', change, scenario),
@@ -1204,8 +1222,8 @@ describe('every way in gives each change the status it must get', { concurrency:
       const expected = { status: scenario.status, kinds: scenario.kinds ?? [] };
       for (const [way, run] of Object.entries(WAYS)) {
         const p = await project(t, scenario.files ?? SHOP);
-        const { coverage, ...result } = await run(p, scenario.change, scenario);
-        assert.deepEqual(result, expected, way);
+        const { status, kinds, coverage } = await run(p, scenario.change, scenario);
+        assert.deepEqual({ status, kinds }, expected, way);
         if (scenario.coverage) assert.match(coverage.join('\n'), scenario.coverage, way);
       }
     });
@@ -1245,10 +1263,10 @@ describe("when Git fails to read a test file's earlier version", { concurrency: 
       const scenario = { ...SCENARIOS.find(s => s.name === failure.name), git: failingRead(failure.read) };
       for (const [way, run] of Object.entries(WAYS)) {
         const p = await project(t, scenario.files ?? SHOP);
-        const { coverage, ...result } = await run(p, scenario.change, scenario);
+        const { status, kinds, coverage } = await run(p, scenario.change, scenario);
         const fromGit = failure.fromGit && FROM_GIT.includes(way);
         assert.deepEqual(
-          result,
+          { status, kinds },
           { status: scenario.status, kinds: fromGit ? failure.fromGit.kinds : (scenario.kinds ?? []) },
           way,
         );
@@ -1257,6 +1275,176 @@ describe("when Git fails to read a test file's earlier version", { concurrency: 
     });
   test('every scenario it repeats exists', () =>
     assert.equal(SCENARIOS.filter(s => READ_FAILURES.some(f => f.name === s.name)).length, READ_FAILURES.length));
+});
+
+// A changed behavior file with no test that counts, told apart by why: no new or updated test references it, no required check
+// runs the one that does, or Chalko cannot read which tests the required checks run. The required check here runs
+// price.test.mjs alone, so tax.test.mjs and any new test file are outside its selection. Every way in must give the same
+// findings with the same keys and severity, the same lines in its Markdown report, and the Stop hooks the same instruction to
+// the agent: a test that no required check runs asks for a change to the selection, not for another test.
+const PRICE = 'export function price(cents) {\n  return cents / 100;\n}\n';
+const FEE = 'export function fee(cents) {\n  return cents > 1000 ? 0 : 99;\n}\n';
+const TAX = 'export function tax(cents) {\n  return Math.round(cents * 0.2);\n}\n';
+const CHECKS = (name, file, ...asserts) =>
+  "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { " +
+  name +
+  " } from './" +
+  file +
+  "';\n\n" +
+  asserts.map((check, i) => "test('" + name + ' ' + i + "', () => {\n  assert.equal(" + check + ');\n});\n').join('\n');
+const PRICING = command => ({
+  '.gitignore': '.chalko/\n',
+  'chalko.config.json': JSON.stringify({ ui: false, checks: [{ id: 'test', command }] }),
+  'price.mjs': PRICE,
+  'fee.mjs': FEE,
+  'tax.mjs': TAX,
+  'price.test.mjs': CHECKS('price', 'price.mjs', 'price(250), 2.5'),
+  'tax.test.mjs': CHECKS('tax', 'tax.mjs', 'tax(100), 20'),
+  'scripts/run-tests.mjs':
+    "import { spawnSync } from 'node:child_process';\n\n" +
+    "process.exit(spawnSync(process.execPath, ['--test', 'price.test.mjs'], { stdio: 'inherit' }).status);\n",
+});
+const NAMED = PRICING([process.execPath, '--test', 'price.test.mjs']);
+const SCRIPT_SELECTS = PRICING([process.execPath, 'scripts/run-tests.mjs']);
+const PRICE_CHANGED = p => p.write('price.mjs', PRICE.replace('cents / 100', 'Math.max(0, cents) / 100'));
+const TAX_CHANGED = p => p.write('tax.mjs', TAX.replace('cents * 0.2', 'Math.max(0, cents) * 0.2'));
+const FEE_CHANGED = p => p.write('fee.mjs', FEE.replace('cents > 1000', 'cents >= 1000'));
+const TAX_ZERO = p => p.write('tax-zero.test.mjs', CHECKS('tax', 'tax.mjs', 'tax(-5), 0'));
+// What each finding says: [file, title, detail, what the Stop hooks tell the agent].
+const NO_TEST = file => [
+  file,
+  file + ' changed behavior without a new or updated test',
+  null,
+  file +
+    ' changed behavior, but no new or updated test covers it. Add or update a test that imports it and runs under a required check.',
+];
+const NOT_RUN = (file, tests) => [
+  file,
+  file + ' has a new or updated test, but no required check runs it',
+  tests,
+  file +
+    ' has a new or updated test, but no required check runs it: ' +
+    tests +
+    '. Update the test command or test selection so a required check runs it.',
+];
+const UNREAD = (file, tests) => [
+  file,
+  file + ' has a new or updated test, but Chalko could not tell whether a required check runs it',
+  tests,
+  file +
+    ' has a new or updated test, but Chalko could not tell whether a required check runs it: ' +
+    tests +
+    '. A test counts only when Chalko can read that a required check runs it: update the test command or test selection so it can.',
+];
+const DIAGNOSES = [
+  {
+    name: 'a changed file that no new or updated test references',
+    files: NAMED,
+    change: PRICE_CHANGED,
+    told: [NO_TEST('price.mjs')],
+  },
+  {
+    name: 'a new test outside the required selection',
+    files: NAMED,
+    change: async p => {
+      await TAX_CHANGED(p);
+      await TAX_ZERO(p);
+    },
+    told: [NOT_RUN('tax.mjs', 'tax-zero.test.mjs')],
+  },
+  {
+    name: 'an updated test outside the required selection',
+    files: NAMED,
+    change: async p => {
+      await TAX_CHANGED(p);
+      await p.write('tax.test.mjs', CHECKS('tax', 'tax.mjs', 'tax(100), 20', 'tax(-5), 0'));
+    },
+    told: [NOT_RUN('tax.mjs', 'tax.test.mjs')],
+  },
+  {
+    name: 'a new assertion in the test the required check runs',
+    files: NAMED,
+    change: async p => {
+      await PRICE_CHANGED(p);
+      await p.write('price.test.mjs', CHECKS('price', 'price.mjs', 'price(250), 2.5', 'price(-5), 0'));
+    },
+    told: [],
+  },
+  {
+    name: 'three changed files: one tested, one with a test outside the selection, one with none',
+    files: NAMED,
+    change: async p => {
+      await PRICE_CHANGED(p);
+      await p.write('price.test.mjs', CHECKS('price', 'price.mjs', 'price(250), 2.5', 'price(-5), 0'));
+      await TAX_CHANGED(p);
+      await TAX_ZERO(p);
+      await FEE_CHANGED(p);
+    },
+    told: [NO_TEST('fee.mjs'), NOT_RUN('tax.mjs', 'tax-zero.test.mjs')],
+  },
+  {
+    name: 'unrun tests for two files, each told only with its own and at most three',
+    files: NAMED,
+    change: async p => {
+      await TAX_CHANGED(p);
+      for (const name of ['a', 'b', 'c', 'd'])
+        await p.write('tax-' + name + '.test.mjs', CHECKS('tax', 'tax.mjs', 'tax(-5), 0'));
+      await FEE_CHANGED(p);
+      await p.write('fee.test.mjs', CHECKS('fee', 'fee.mjs', 'fee(1000), 0'));
+    },
+    told: [
+      NOT_RUN('fee.mjs', 'fee.test.mjs'),
+      NOT_RUN('tax.mjs', 'tax-a.test.mjs, tax-b.test.mjs, tax-c.test.mjs and 1 more'),
+    ],
+  },
+  {
+    name: 'a new test where the required check is a script that selects its own tests',
+    files: SCRIPT_SELECTS,
+    change: async p => {
+      await TAX_CHANGED(p);
+      await TAX_ZERO(p);
+    },
+    told: [UNREAD('tax.mjs', 'tax-zero.test.mjs (`test`: scripts/run-tests.mjs selects its own tests)')],
+  },
+];
+
+describe('every way in says why a changed behavior file has no test that counts', { concurrency: 4 }, () => {
+  for (const scenario of DIAGNOSES)
+    test(scenario.name, async t => {
+      for (const [way, run] of Object.entries(WAYS)) {
+        const p = await project(t, scenario.files);
+        const { status, findings, report, agent } = await run(p, scenario.change, scenario);
+        assert.equal(status, scenario.told.length ? REVIEW : VERIFIED, way);
+        assert.deepEqual(
+          findings.map(finding => [
+            finding.key,
+            finding.kind,
+            finding.severity,
+            finding.file,
+            finding.title,
+            finding.detail ?? null,
+          ]),
+          scenario.told.map(([file, title, detail]) => [
+            findingKey('regression', file),
+            'regression',
+            'medium',
+            file,
+            title,
+            detail,
+          ]),
+          way,
+        );
+        for (const [, title, detail] of scenario.told)
+          assert.ok(report.includes('\n- ' + title + (detail ? ': ' + detail : '') + '\n'), way + ': ' + report);
+        // The continuation reason numbers its items; each finding must be one of them, word for word. With none, the hook
+        // lets the agent stop and gives no reason.
+        if (way.endsWith('Stop hook')) {
+          if (!scenario.told.length) assert.equal(agent, null, way);
+          const items = (agent ?? '').split('\n').map(line => line.replace(/^\d+\. /, ''));
+          for (const [, , , said] of scenario.told) assert.ok(items.includes(said), way + ': ' + agent);
+        }
+      }
+    });
 });
 
 // The same changes in a project that is one folder of a larger repository. Git names a changed file from the top of the
@@ -1299,8 +1487,8 @@ describe('in a project that is one folder of a larger repository', { concurrency
       const expected = { status: scenario.status, kinds: scenario.kinds ?? [] };
       for (const [way, run] of Object.entries(WAYS)) {
         const p = await project(t, scenario.files ?? SHOP, { folder: 'app' });
-        const { coverage, ...result } = await run(p, scenario.change, scenario);
-        assert.deepEqual(result, expected, way);
+        const { status, kinds, coverage } = await run(p, scenario.change, scenario);
+        assert.deepEqual({ status, kinds }, expected, way);
         if (scenario.coverage) assert.match(coverage.join('\n'), scenario.coverage, way);
       }
     });

@@ -38,6 +38,12 @@
   also read whole now, and a character at the edge of either part is no longer replaced with `�`.
 - An assertion ends at its own semicolon or closing bracket, so a test written on one line, or two assertions on a line,
   compare the same as on lines of their own: reflowing a test is no longer reported as a changed assertion.
+- A behavior file whose new or updated test no required check runs is no longer reported as having no new or updated
+  test. The finding now says the file has such a test that no required check runs, names the test files that reference
+  it, up to three, and asks the agent to update the test command or test selection rather than write another test.
+  Where a required check selects its tests in a way Chalko cannot read, such as a wrapper script, it says it could not
+  tell whether a required check runs the test, and why. The result, the finding's key, kind and severity, and accepting
+  it are unchanged.
 
 ## 2.0.4 (2026-12-21)
 

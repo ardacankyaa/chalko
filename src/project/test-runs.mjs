@@ -308,12 +308,12 @@ const MAX_SCRIPTS = 40;
 
 /** Known test-runner selections for required checks, with opaque commands reported separately. unknownTests says whether an
  * opaque command may run tests: a test wrapper, make or a package manager may, while node --check and a script that names no
- * test runner or test file do not. */
+ * test runner or test file do not. unread names the opaque commands that may. */
 export async function testRuns(root, { entries, tests }) {
-  let unknownTests = false;
   const required = entries.filter(e => e.required !== false),
     specs = [],
     opaque = [],
+    unread = [],
     locations = [];
   const exists = async (p, dir) => {
     try {
@@ -366,7 +366,7 @@ export async function testRuns(root, { entries, tests }) {
       },
       unknown = (why, tests = true) => {
         opaque.push('`' + id + '`: ' + why);
-        if (tests) unknownTests = true;
+        if (tests) unread.push('`' + id + '`: ' + why);
       };
     // One shell command: a known test runner, a script file, an npm delegation (already resolved into entry.scripts) or unknown.
     const segment = async (text, cwd) => {
@@ -849,7 +849,8 @@ export async function testRuns(root, { entries, tests }) {
   return {
     run,
     opaque: [...new Set(opaque)].slice(0, 6),
-    unknownTests,
+    unknownTests: unread.length > 0,
+    unread: [...new Set(unread)].slice(0, 6),
     locations: [...new Set(locations)].slice(0, 6),
     checks: required.map(e => e.id),
   };

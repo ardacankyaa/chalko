@@ -550,6 +550,72 @@ test('a test under checks/added counts only when a check runs it', async t => {
   assert.deepEqual([...(result.uncovered ?? []), ...(result.notRun ?? [])], ['cart.mjs'], JSON.stringify(result));
 });
 
+test('a file whose tests no required check runs names only its own tests, and whether the selection could be read', async t => {
+  const { root } = await gitProject(t);
+  const write = (path, text) => writeFile(join(root, path), text);
+  const uses = (name, file) =>
+    "import test from 'node:test';\nimport { " +
+    name +
+    " } from './" +
+    file +
+    "';\ntest('" +
+    name +
+    "', () => " +
+    name +
+    '(1));\n';
+  await write('package.json', JSON.stringify({ name: 'p', scripts: { test: 'node --test cart.test.mjs' } }));
+  for (const name of ['tax', 'fee', 'ship'])
+    await write(name + '.mjs', 'export function ' + name + '(n) {\n  return n;\n}\n');
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root });
+  git('add', '.');
+  git('commit', '-qm', 'more files');
+  const head = git('rev-parse', 'HEAD').toString().trim();
+  // cart.mjs has a test the check runs, tax.mjs two and fee.mjs one that it does not, and ship.mjs none.
+  for (const name of ['tax', 'fee', 'ship'])
+    await write(name + '.mjs', 'export function ' + name + '(n) {\n  return n + 1;\n}\n');
+  await write('cart.mjs', 'export function total(items) {\n  return items.length + 1;\n}\n');
+  await write(
+    'cart.test.mjs',
+    "import test from 'node:test';\nimport { total } from './cart.mjs';\ntest('total', () => total([1]));\n",
+  );
+  await write('tax.test.mjs', uses('tax', 'tax.mjs'));
+  await write('tax-more.test.mjs', uses('tax', 'tax.mjs') + "test('more', () => tax(2));\n");
+  await write('fee.test.mjs', uses('fee', 'fee.mjs'));
+  const told = ({ covered, uncovered, notRun, notRunTests, runs }) => ({
+    covered,
+    uncovered,
+    notRun,
+    notRunTests,
+    unknownTests: runs?.unknownTests,
+  });
+  assert.deepEqual(told(await coverage(root, { base: head })), {
+    covered: ['cart.mjs'],
+    uncovered: ['ship.mjs'],
+    notRun: ['fee.mjs', 'tax.mjs'],
+    notRunTests: { 'fee.mjs': ['fee.test.mjs'], 'tax.mjs': ['tax-more.test.mjs', 'tax.test.mjs'] },
+    unknownTests: false,
+  });
+  // A script that chooses its own tests may run any of them: Chalko cannot tell, and says so.
+  await mkdir(join(root, 'scripts'));
+  await write(
+    'scripts/run-tests.mjs',
+    "import { spawnSync } from 'node:child_process';\nspawnSync(process.execPath, ['--test']);\n",
+  );
+  await write('package.json', JSON.stringify({ name: 'p', scripts: { test: 'node scripts/run-tests.mjs' } }));
+  assert.deepEqual(told(await coverage(root, { base: head })), {
+    covered: [],
+    uncovered: ['ship.mjs'],
+    notRun: ['cart.mjs', 'fee.mjs', 'tax.mjs'],
+    notRunTests: {
+      'cart.mjs': ['cart.test.mjs'],
+      'fee.mjs': ['fee.test.mjs'],
+      'tax.mjs': ['tax-more.test.mjs', 'tax.test.mjs'],
+    },
+    unknownTests: true,
+  });
+});
+
 test("every changed behavior file needs a test that imports or names it, or a person's exemption", async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-regression-')));
   t.after(() => rm(root, { recursive: true, force: true }));
