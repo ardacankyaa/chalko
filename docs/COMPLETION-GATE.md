@@ -39,9 +39,16 @@ so an agent's own commits stay in; a `base` it passes must be that commit or an 
 | Security          | a key, token, hidden character or unpinned MCP server is in what the project would commit                       |
 | Review (optional) | your reviewer CLI reports a problem in the changed source or the screenshots                                    |
 
-Project checks and the rendered UI check run only with `--trust-checks`, since both run project code: the UI check loads
-the page's scripts or starts its dev server. Without it they are listed as not run, and the result is at most Needs
-review.
+Project checks and the rendered UI check run project code: the UI check loads the page's scripts or starts its dev
+server. Whether they run depends on the way in:
+
+- `chalko check` runs the ones that apply by default, without `--trust-checks`, which it does not take. A person or CI
+  starts it, so it runs the checks in `chalko.config.json` and `package.json` as they are on disk, and the config pin
+  does not apply. Run it only on a project you trust, as you would its tests.
+- The Stop hook runs them only when `chalko install-hooks` was given `--trust-checks`.
+- MCP `run_check` runs them only when `chalko mcp` was started with `--trust-checks`.
+
+Without `--trust-checks`, the hook and `run_check` list them as not run, and the result is at most Needs review.
 
 ### Project checks
 

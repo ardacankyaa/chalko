@@ -23,9 +23,11 @@ stops.
 
 ## What the gate runs
 
-- Project checks, and the rendered UI check that runs the page's scripts or dev server, run only with `--trust-checks`.
-  Project checks run as argv without a shell. npm scripts run with `--ignore-scripts`, so
-  lifecycle hooks do not run first.
+- Project checks, and the rendered UI check that runs the page's scripts or dev server, run through the Stop hook only
+  when `chalko install-hooks` was given `--trust-checks`, and through MCP `run_check` only when `chalko mcp` was started
+  with it. `chalko check` takes no such option: it runs the ones that apply by default, with the config as it is on disk
+  and no config pin, so run it only on a project you trust. Project checks run as argv without a shell. npm scripts run
+  with `--ignore-scripts`, so lifecycle hooks do not run first.
 - Discovery reads files; it never runs project code.
 - The rendered UI check blocks requests that leave the app, except styles, scripts, fonts, images and media.
 - Reviewers get no tools. What they may read is in the prompt, so they cannot read secrets, run commands or edit files.
