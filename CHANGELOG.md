@@ -55,6 +55,11 @@
 - A session record cut down to the last commit keeps its hold. Before, the next Stop of that cycle made the hold again
   from a baseline that no longer named the changed files, so without Git a test weakened before the cut was no longer
   held once a Stop found nothing to report.
+- A Stop in a Git project no longer reads every test file from Git when its cycle starts where the last one ended, as
+  every Antigravity cycle after the first does. The snapshot a cycle ends with now names the check scripts that are named
+  like tests, as the prompt snapshot does, and a check script rewritten as a test keeps its validator role in it. With a
+  snapshot from an earlier version, Git reads only the test files changed since that snapshot. Before, each such Stop ran
+  one Git process per test file: about two minutes in a project of 4,000 files.
 
 A prompt snapshot or hold taken by an earlier version records test files in a format this version does not compare. If
 you upgrade during a session, a test file it covers is compared with its version at the last commit. Without Git, each
