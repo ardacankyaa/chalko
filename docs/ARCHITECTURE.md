@@ -6,7 +6,7 @@ For contributors. Chalko is plain ES modules on Node.js 22 with no runtime depen
 ```text
 bin/chalko.mjs          entry point
 src/cli/                one module per command; argument parsing with node:util parseArgs
-src/gate/               the Stop hook: harness protocol, options, decision, reports
+src/gate/               the Stop hook: harness protocol, options, decision, holds, session records, reports
 src/hooks/              install-hooks: writing and removing Chalko's hook entries
 src/evaluate/           one evaluation: pin, checks, validators, tests, security, UI, review
 src/project/            discovery: repository inventory, checks, validators, regression rule, test expectations

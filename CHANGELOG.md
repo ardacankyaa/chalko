@@ -16,9 +16,11 @@
 - Such a test emptied of its code while keeping its title, left as `() => {}`, with only a comment, `return`, `pass` or a
   docstring, is reported as a weakened test, with the regression rule on or off. A test that was empty already checked
   nothing, so removing it is not reported.
-- A test file changed only by renaming, deleting, emptying, reordering, reformatting, copying or moving tests, or renamed
-  itself, no longer meets the regression rule for a behavior change: it keeps the tests there were and adds none. Test
-  files are compared as statements of tokens rather than lines, so deleting a call from a line it shares with another,
+- A test file changed only by renaming, deleting, emptying, reordering, reformatting or moving tests, by copying a test
+  from itself or from another test file the session changed or deleted, or renamed itself, no longer meets the regression
+  rule for a behavior change: it keeps the tests there were and adds none. Only the earlier versions of the test files the
+  session changed or deleted are compared, so a test copied from a test file the session left unchanged still counts as
+  new. Test files are compared as statements of tokens rather than lines, so deleting a call from a line it shares with another,
   or a title change that makes a formatter reflow a test, is no new test. A statement counts as often as it occurs, so
   of two calls of `total([1, 2])`, one cut down to `total([1])`, removed or moved adds nothing, while `total([1])` added
   beside both is a new case.
@@ -44,6 +46,22 @@
   Where a required check selects its tests in a way Chalko cannot read, such as a wrapper script, it says it could not
   tell whether a required check runs the test, and why. The result, the finding's key, kind and severity, and accepting
   it are unchanged.
+- A session record of a large project keeps the snapshot the gate compares with, the statements of its test files
+  included. The record is written without indentation, a cycle that starts where the last one ended refers to that
+  snapshot instead of keeping a second copy, and a test file's tokens and statements are one string each. A record that
+  still does not fit the 32 MiB state record limit is written without the statements of test files first, which leaves
+  the regression rule to read a test file's earlier version from Git, or the result at Needs review without Git, and
+  only then cut down to the last commit.
+- A session record cut down to the last commit keeps its hold. Before, the next Stop of that cycle made the hold again
+  from a baseline that no longer named the changed files, so without Git a test weakened before the cut was no longer
+  held once a Stop found nothing to report.
+
+A prompt snapshot or hold taken by an earlier version records test files in a format this version does not compare. If
+you upgrade during a session, a test file it covers is compared with its version at the last commit. Without Git, each
+Stop says Chalko could not read that file's earlier version and ends Needs review, without reporting what changed in it,
+until the file is as it was before the session. A held file stays held after the upgrade; the hold is not dropped.
+`chalko accept --release` lets the next cycle start from the project as it is: the held files as they are now, a weakened
+test or edited validator included, become what later Stops compare with, so restore or review them first.
 
 ## 2.0.4 (2026-12-21)
 

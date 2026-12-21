@@ -27,6 +27,7 @@ import {
   readBoundedJson,
 } from './protocol.mjs';
 import { allowMessage, continuationReason, reportMarkdown } from './report.mjs';
+import { carriedBaseline, cycleBaseline, recordForms } from './session-record.mjs';
 
 const SCHEMA = 1;
 
@@ -34,29 +35,20 @@ const SCHEMA = 1;
 const ANTIGRAVITY_FINISH = new Set(['model_stop', 'no_tool_call']);
 
 /**
- * Writes a session record. One too large to keep has its snapshots cut down to the commit they started from: the next stop then counts
- * changes from that commit, and says so (evaluate.mjs), rather than the gate failing.
+ * Writes a session record, in the first of its forms that fits (session-record.mjs) rather than the gate failing. A form with its
+ * snapshots cut down to the commit makes the next stop count changes from that commit, and say so (evaluate.mjs).
  */
 async function writeSession(state, name, record) {
-  try {
-    await state.write(name, record);
-  } catch (error) {
-    if (!/too large/.test(error?.message ?? '')) throw error;
-    const trim = snapshot =>
-      snapshot && {
-        head: snapshot.head ?? null,
-        files: null,
-        validators: [],
-        source: snapshot.source,
-        trimmed: true,
-        ...(snapshot.hold ? { hold: snapshot.hold } : {}),
-      };
-    await state.write(name, {
-      ...record,
-      carry: trim(record.carry),
-      ...(record.cycle ? { cycle: { ...record.cycle, baseline: trim(record.cycle.baseline), review: null } } : {}),
-    });
+  let refused;
+  for (const form of recordForms(record)) {
+    try {
+      return await state.write(name, form, { compact: true });
+    } catch (error) {
+      if (!/too large/.test(error?.message ?? '')) throw error;
+      refused = error;
+    }
   }
+  throw refused;
 }
 
 function newCycle(baseline, turnId = null) {
@@ -101,6 +93,8 @@ function cycleFor(record, harness, event) {
   const cycle = record?.cycle;
   if (!cycle) return null;
   if (harness === 'codex' && cycle.turnId && event.turnId && cycle.turnId !== event.turnId) return null;
+  // A cycle that refers to a carry the record no longer holds has nothing to compare with: a new one starts.
+  if (!cycleBaseline(cycle.baseline, record.carry)) return null;
   return cycle;
 }
 
@@ -133,21 +127,25 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
   // each task in a conversation starts there), or, at a session's first stop, from the last commit: older uncommitted changes then
   // count as this session's.
   const released = await state.read(RELEASED_RECORD);
-  const cycle =
-    cycleFor(record, harness, event) ??
-    newCycle(
-      withHold(
-        record.carry ?? {
-          // Only the commit: reading the project here would read chalko.config.json before evaluate() checks its pin.
-          head: await (deps.sessionHead ?? sessionHead)(target),
-          files: null,
-          validators: [],
-          source: 'first-stop',
-        },
-        activeHold(record.hold ?? null, released),
-      ),
-      event.turnId ?? null,
-    );
+  const active = cycleFor(record, harness, event);
+  let cycle;
+  // The baseline as the record keeps it: one that is the record's carry with a hold taken in is kept as a reference to it.
+  let kept;
+  if (active) {
+    cycle = { ...active, baseline: cycleBaseline(active.baseline, record.carry) };
+    kept = active.baseline;
+  } else {
+    const hold = activeHold(record.hold ?? null, released);
+    const start = record.carry ?? {
+      // Only the commit: reading the project here would read chalko.config.json before evaluate() checks its pin.
+      head: await (deps.sessionHead ?? sessionHead)(target),
+      files: null,
+      validators: [],
+      source: 'first-stop',
+    };
+    cycle = newCycle(withHold(start, hold), event.turnId ?? null);
+    kept = record.carry ? carriedBaseline(hold) : cycle.baseline;
+  }
 
   const previous = env[GATE_MARKER];
   env[GATE_MARKER] = '1';
@@ -181,7 +179,9 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
   const at = new Date().toISOString();
   // A round or cycle short of Verified keeps the files of its findings held, so a new prompt does not clear them. A hold the
   // person released while this cycle ran is dropped.
-  const held = activeHold(cycle.baseline?.hold ?? null, released);
+  // A baseline cut down to its commit tells neither which files the cycle changed nor what they held before, so the hold the
+  // cycle's last round or its prompt left carries on, rather than one made again from the files it no longer names.
+  const held = activeHold((active && cycle.baseline?.trimmed ? record.hold : cycle.baseline?.hold) ?? null, released);
   const hold = verdict.status === STATUS.verified ? null : holdOf({ ...cycle.baseline, hold: held }, result, at);
   // The latest open findings of the project, for `chalko status` and `chalko accept`.
   await state.write(FINDINGS_RECORD, {
@@ -202,6 +202,7 @@ export async function runStop({ harness, input, root, options, deps = {}, env = 
           hold,
           cycle: {
             ...cycle,
+            baseline: kept,
             rounds: round,
             lastFingerprint: result.fingerprint,
             lastStopAt: at,

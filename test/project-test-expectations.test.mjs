@@ -266,7 +266,11 @@ test('a test record holds the statements of each test file as testPieces reads t
     'cart.test.mjs': text,
   });
   const record = await recordTestExpectations(p.root, await discover(p.root));
-  assert.ok(record.files['cart.test.mjs'].tokens.length > 64);
+  const entry = record.files['cart.test.mjs'];
+  // Over 64 tokens, so each index takes two digits. A file's tokens and statements are one string each.
+  assert.equal(typeof entry.tokens, 'string');
+  assert.equal(typeof entry.pieces, 'string');
+  assert.ok(entry.tokens.length / 6 > 64);
   assert.deepEqual(recordedTestPieces(record, 'cart.test.mjs'), testPieces(text, 'cart.test.mjs'));
   assert.deepEqual(recordedTestPieces(record, 'other.test.mjs'), [], 'a file the record does not hold had none');
   assert.equal(recordedTestPieces({ ...record, format: 6 }, 'cart.test.mjs'), null, 'another format');
@@ -274,6 +278,31 @@ test('a test record holds the statements of each test file as testPieces reads t
     recordedTestPieces({ ...record, format: 7 }, 'cart.test.mjs'),
     null,
     'a format that kept each statement once',
+  );
+  const as = changes => ({ ...record, files: { 'cart.test.mjs': { ...entry, ...changes } } });
+  assert.equal(
+    recordedTestPieces(as({ tokens: entry.tokens.match(/.{6}/g), pieces: entry.pieces.split(' ') }), 'cart.test.mjs'),
+    null,
+    'a format that kept them as lists of strings',
+  );
+  assert.equal(recordedTestPieces(as({ tokens: undefined, pieces: undefined }), 'cart.test.mjs'), null, 'none kept');
+  assert.equal(recordedTestPieces(as({ tokens: entry.tokens.slice(1) }), 'cart.test.mjs'), null, 'a cut digest');
+  assert.equal(recordedTestPieces(as({ pieces: entry.pieces + ' ' }), 'cart.test.mjs'), null, 'an empty statement');
+  assert.equal(recordedTestPieces(as({ pieces: entry.pieces + ' A' }), 'cart.test.mjs'), null, 'an index cut short');
+  assert.equal(
+    recordedTestPieces(as({ pieces: entry.pieces + ' A!' }), 'cart.test.mjs'),
+    null,
+    'a digit outside base64url',
+  );
+  assert.equal(
+    recordedTestPieces(as({ pieces: entry.pieces + ' __' }), 'cart.test.mjs'),
+    null,
+    'a token the file lacks',
+  );
+  assert.deepEqual(
+    recordedTestPieces(as({ tokens: '', pieces: '' }), 'cart.test.mjs'),
+    [],
+    'a file without statements',
   );
 });
 
@@ -671,7 +700,7 @@ test('a record in an earlier format is not compared; Git gives the earlier versi
     weakened: [],
     unread: [],
   });
-  assert.equal((await recordTestExpectations(p.root, now)).format, 8);
+  assert.equal((await recordTestExpectations(p.root, now)).format, 9);
   // A 2.0.2 record (format 2) kept quotes as written, so it is not compared either.
   const older = {
     ...baseline,

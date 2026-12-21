@@ -34,7 +34,8 @@ const SKIP =
 const digest = statement => createHash('sha256').update(statement).digest('hex').slice(0, 16);
 // A token is only looked up among the tokens of the same files, so a short digest keeps the record small; two tokens that share
 // one make new code look old, which withholds evidence and never grants it.
-const tokenDigest = token => createHash('sha256').update(token).digest('base64url').slice(0, 6);
+const TOKEN_DIGEST = 6;
+const tokenDigest = token => createHash('sha256').update(token).digest('base64url').slice(0, TOKEN_DIGEST);
 
 // Where a test is declared, by its title or name: test('title', …) and it('title', …) in JavaScript, skipped ones included, def
 // test_… in Python, func Test… in Go, the fn after #[test] in Rust, and the method after @Test in Java, Kotlin and C#. A test that
@@ -795,17 +796,22 @@ export function recordedTestPieces(record, path) {
   const entry = record.files?.[path];
   if (!entry) return record.unrecorded ? null : [];
   const { tokens, pieces } = entry;
-  if (!Array.isArray(tokens) || !Array.isArray(pieces)) return null;
-  const width = indexWidth(tokens.length);
+  if (typeof tokens !== 'string' || typeof pieces !== 'string' || tokens.length % TOKEN_DIGEST) return null;
+  const count = tokens.length / TOKEN_DIGEST;
+  const width = indexWidth(count);
   const decoded = [];
-  for (const piece of pieces) {
-    if (typeof piece !== 'string' || !piece.length || piece.length % width) return null;
+  for (const piece of pieces ? pieces.split(' ') : []) {
+    if (!piece.length || piece.length % width) return null;
     const list = [];
     for (let i = 0; i < piece.length; i += width) {
       let index = 0;
-      for (let k = 0; k < width; k++) index = index * 64 + DIGITS.indexOf(piece[i + k]);
-      if (typeof tokens[index] !== 'string') return null;
-      list.push(tokens[index]);
+      for (let k = 0; k < width; k++) {
+        const digit = DIGITS.indexOf(piece[i + k]);
+        if (digit < 0) return null;
+        index = index * 64 + digit;
+      }
+      if (index >= count) return null;
+      list.push(tokens.slice(index * TOKEN_DIGEST, (index + 1) * TOKEN_DIGEST));
     }
     decoded.push(list);
   }
@@ -905,15 +911,17 @@ export function newStatements(earlier, files, elsewhere = []) {
 // Records written before literals were kept intact, before skipped assertions were told apart, before quotes were made one,
 // before an assertion held the constants it reads and ended at its own bracket, or before a test's code and the file's
 // statements, each as often as it occurs, were kept, normalize differently or lack what is compared: comparing with one would
-// report unchanged assertions or miss a removed test. A record of another format is not used, and Git gives the earlier version
-// instead.
-const RECORD_FORMAT = 8;
+// report unchanged assertions or miss a removed test. One written before a file's tokens and statements were each kept as one
+// string reads them differently. A record of another format is not used, and Git gives the earlier version instead.
+const RECORD_FORMAT = 9;
 
 /**
  * What is kept of a test file between evaluations: digests, so the record stays small. tests holds each declared test's title
- * and code, with plain, skipped and empty only when true. pieces holds the file's statements in order, a statement as often as
- * the file has it, each token as its index in tokens, the token digests (indexText). test says whether the text is a test;
- * runByCheck that a check names the file, which makes a script without test code the check itself.
+ * and code, with plain, skipped and empty only when true. tokens holds the digests of the file's tokens, one after another, and
+ * pieces the file's statements in order, a statement as often as the file has it, each token as its index in tokens
+ * (indexText), with a space between statements: one string each, rather than a list of strings, keeps a session record of a
+ * large project within its limit. test says whether the text is a test; runByCheck that a check names the file, which makes a
+ * script without test code the check itself.
  */
 const recorded = (text, path, runByCheck = new Set()) => {
   const { assertions, hidden, skips, skipped, names, tests, pieces } = readTestFile(text, path);
@@ -938,8 +946,8 @@ const recorded = (text, path, runByCheck = new Set()) => {
       ...(skipped ? { skipped } : {}),
       ...(empty ? { empty } : {}),
     })),
-    tokens: [...tokens.keys()],
-    pieces: indexed.map(piece => piece.map(n => indexText(n, width)).join('')),
+    tokens: [...tokens.keys()].join(''),
+    pieces: indexed.map(piece => piece.map(n => indexText(n, width)).join('')).join(' '),
     test: isTestFile(path, text, { runByCheck: runByCheck.has(path) }),
   };
 };
@@ -951,7 +959,7 @@ const recorded = (text, path, runByCheck = new Set()) => {
  * @param {{ files?: string[] }} manifest
  * @returns {Promise<{ format: number, files: Record<string, { assertions: string[], hidden: string[], skips: number,
  *   skipped: string[], names: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean,
- *   empty?: boolean }[], tokens: string[], pieces: string[] }>, unrecorded: number }>}
+ *   empty?: boolean }[], tokens: string, pieces: string }>, unrecorded: number }>}
  */
 export async function recordTestExpectations(root, manifest, { runByCheck = new Set() } = {}) {
   const files = {};

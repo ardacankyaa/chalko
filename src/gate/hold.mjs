@@ -63,15 +63,24 @@ export function holdOf(baseline, { findings, changed }, at) {
 export const activeHold = (hold, released) =>
   hold && !(released?.at && Date.parse(hold.since) <= Date.parse(released.at)) ? hold : null;
 
+// What a cycle's baseline keeps of the hold it took in: what holdOf reads of it. The held entries are in the baseline already,
+// and the session record keeps the hold itself, so a second copy of them would only take up room in the record.
+const heldOver = hold => {
+  const header = { ...hold };
+  for (const key of ['files', 'behavior', 'tests', 'validators', 'scripts']) delete header[key];
+  return header;
+};
+
 /**
- * The baseline for a new cycle: the project as it is, with the held files as they were before the session changed them.
+ * The baseline for a new cycle: the project as it is, with the held files as they were before the session changed them. A
+ * baseline with no file hashes, the commit alone, has no entries to replace, and keeps the hold so the cycle holds it on.
  * @param {Record<string, any>} baseline
  * @param {Record<string, any> | null} hold
  */
 export function withHold(baseline, hold) {
   if (!hold) return baseline;
-  if (hold.whole) return { ...hold.whole, source: baseline.source, hold };
-  if (!baseline.files) return baseline;
+  if (hold.whole) return { ...hold.whole, source: baseline.source, hold: heldOver(hold) };
+  if (!baseline.files) return { ...baseline, hold: heldOver(hold) };
   const held = new Set(hold.paths);
   const overlay = (map, entries) => {
     const out = { ...map };
@@ -99,6 +108,6 @@ export function withHold(baseline, hold) {
       ? { security: baseline.security.filter(key => !hold.security.includes(key)) }
       : {}),
     views,
-    hold,
+    hold: heldOver(hold),
   };
 }
