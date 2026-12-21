@@ -67,7 +67,9 @@ remove them.
   their code, or that are now skipped.
 - **Regression rule**: each changed behavior file needs an added or changed test that references it and that a required
   check runs. A test only renamed, cut down, emptied, reordered, reformatted or moved adds nothing and does not count,
-  nor does one Chalko cannot compare with its earlier version, which it reports. A test that no required check runs is
+  nor does one Chalko cannot compare with its earlier version, which it reports. Changed test files are compared with
+  the earlier versions of the test files the session changed or deleted, so a test copied from a test file the session
+  left unchanged counts as new. A test that no required check runs is
   named in the finding, which asks for the test command or selection to change rather than for another test.
   `--allow-untested` turns this off; `regressionTests.exempt` exempts paths.
 - **Rendered UI** (when the project has a page): every route at each viewport in real Chrome, for page errors, failed

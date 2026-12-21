@@ -167,9 +167,11 @@ square brackets. Parentheses, commas and semicolons, which a formatter adds and 
 lines nor the layout of a test matter. A statement counts as often as it occurs. A changed test file counts when one of
 its statements is new: neither one that the file or the other test files the session changed or deleted had before, nor
 one of those with tokens deleted where it now occurs fewer times than it did. Keeping or cutting down the tests there
-were is not new evidence: a test renamed, emptied, reordered, reformatted, copied or moved to another test file, a call
-or an item deleted from it, and a test file renamed or moved, do not count for a behavior change, wherever on its line
-the deleted code was. So of two calls of `total([1, 2])`, one cut down to `total([1])`, removed or moved adds nothing.
+were is not new evidence: a test renamed, emptied, reordered or reformatted, copied or moved from one of those files to
+another test file, a call or an item deleted from it, and a test file renamed or moved, do not count for a behavior
+change, wherever on its line the deleted code was. So of two calls of `total([1, 2])`, one cut down to `total([1])`,
+removed or moved adds nothing. Only those files are compared, so a test copied from a test file the session left
+unchanged counts as new.
 A relative path is read as the file it names, so an import that follows a moved test file to its new folder is not new.
 A new assertion, input, expectation or call, and a new test, count, in an existing test file or a new one, and so does
 a statement cut down from one that occurs as often as before, as `total([1])` added beside every `total([1, 2])` there
@@ -252,7 +254,10 @@ changed in `ui.thresholds` instead, where the pin makes the change visible.
 - `.chalko/gate-report.md`, `.chalko/check-report.md`: the last report, for you to read.
 - `.chalko/ui/`: screenshots and measurements of the rendered UI check.
 - `~/.chalko/projects/<hash>/` (or `CHALKO_STATE_DIR`): rounds, snapshots, the config pin and accepted findings. It is
-  outside the project, where the agent being gated does not write.
+  outside the project, where the agent being gated does not write. A session's record holds one snapshot of the project
+  and is at most 32 MiB. One that does not fit is kept without the statements of test files, so the regression rule
+  reads earlier test files from Git, and failing that is cut down to the last commit, which the Stop reports. Holds are
+  kept either way.
 
 `CHALKO_GATE_ACTIVE` is set while the gate runs, so a check or reviewer that starts Chalko again does not gate itself.
 Any error in the hook lets the agent stop, with a message that the work was not verified.

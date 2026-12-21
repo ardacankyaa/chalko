@@ -14,8 +14,10 @@ export const ERROR_RECORD = 'last-error';
 /** Findings a person accepted from a terminal. */
 export const ACCEPTED_RECORD = 'accepted';
 
-// A session record can hold two snapshots of the project (the cycle's baseline and the last cycle's end). At the inventory's limit of
-// 20,000 files a snapshot is about 6 MB, so this leaves room for both; the gate trims a record that still does not fit (hook.mjs).
+// A session record holds one snapshot of the project, the cycle's baseline or the last cycle's end, which a cycle that starts
+// there refers to, and the entries of the files a hold keeps. At the inventory's limit of 20,000 files a snapshot's file hashes
+// are about 6 MB, and its test record grows with the test code it reads; a record that still does not fit is written with less of
+// what the gate compares, the held files' entries kept (session-record.mjs).
 export const MAX_RECORD_BYTES = 32 * 1024 * 1024;
 const NAME = /^[a-z0-9][a-z0-9.-]{0,120}$/;
 
@@ -60,8 +62,9 @@ export async function openProjectState(root, { env = process.env } = {}) {
     async remove(name) {
       await rm(file(name), { force: true });
     },
-    async write(name, data) {
-      const text = JSON.stringify(data, null, 2) + '\n';
+    /** compact leaves out the indentation, which takes more than half of a large session record. */
+    async write(name, data, { compact = false } = {}) {
+      const text = (compact ? JSON.stringify(data) : JSON.stringify(data, null, 2)) + '\n';
       if (Buffer.byteLength(text) > MAX_RECORD_BYTES) throw Error('State record is too large: ' + name);
       await ensureRealFolder(folder);
       await atomicWrite(file(name), text);
