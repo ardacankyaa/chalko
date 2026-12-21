@@ -154,6 +154,27 @@ test('kept output ends hold their halves, and a short output is kept whole', () 
   assert.equal(long.text(), '01234\n[Chalko left out 24 bytes of output here]\nkeep me\nABCDE');
 });
 
+test('kept output ends never cut a character, whether or not output is left out', () => {
+  // ℹ is three bytes; the head's five end after the first of them.
+  const whole = boundedOutput(10);
+  for (const piece of ['abcdℹ', 'z']) whole.push(Buffer.from(piece));
+  assert.equal(whole.text(), 'abcdℹz');
+  // With output left out, the head ends before the ℹ it would cut and the tail starts after the one it would.
+  const ends = boundedOutput(10);
+  for (const piece of ['abcdℹ', 'x'.repeat(20), 'ℹend']) ends.push(Buffer.from(piece));
+  assert.equal(ends.text(), 'abcd\n[Chalko left out 26 bytes of output here]\nend');
+});
+
+test('a line to keep is kept whole when a kept end, or a chunk inside one of its characters, cuts it', () => {
+  // The head's six bytes end inside the first line to keep, a chunk inside the ℹ of the second, the tail's six inside the third.
+  const bytes = Buffer.from('a\nkeep 1\n' + 'x'.repeat(10) + '\nkeep ℹ 2\n' + 'y'.repeat(10) + '\nkeep 3\nzz');
+  const cut = bytes.indexOf('ℹ') + 1;
+  const output = boundedOutput(12, /^keep/);
+  output.push(bytes.subarray(0, cut));
+  output.push(bytes.subarray(cut));
+  assert.equal(output.text(), 'a\n\n[Chalko left out 43 bytes of output here]\nkeep 1\nkeep ℹ 2\nkeep 3\nzz');
+});
+
 test('a command passes input, reports its exit code, and a missing program is blocked', async t => {
   const root = await folder(t);
   const echo = await runCommand({

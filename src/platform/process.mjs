@@ -8,6 +8,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { promisify } from 'node:util';
 import { resolveProgram } from './program.mjs';
 
@@ -159,54 +160,98 @@ export async function killTree(pid, { since = Date.now(), exitedAt = null, platf
 // Past the limit, a check's output keeps its first and last halves and, from the part in between, the lines it was asked to
 // keep, such as a test runner's summary, up to this much. A partial line longer than this is not kept.
 const KEPT_LINE_BYTES = 64 * 1024;
+const NEWLINE = 0x0a;
+/** A UTF-8 byte that continues a character rather than starting one. */
+const continues = (/** @type {number | undefined} */ byte) => byte !== undefined && (byte & 0xc0) === 0x80;
+
+/**
+ * Where the head of an output ends, at or before byte at: never inside a character. With lines to keep, it ends where the line
+ * it would cut starts, and before the lines to keep just before that one, so that line and a run such as a test summary reach
+ * the middle whole, where the lines to keep are found. A line that starts more than KEPT_LINE_BYTES back is cut at a character.
+ * @param {Buffer} bytes
+ * @param {number} at
+ * @param {RegExp | null} keep
+ */
+function headEnd(bytes, at, keep) {
+  let end = at;
+  while (end > at - 3 && end > 0 && continues(bytes[end])) end--;
+  if (!keep) return end;
+  const low = Math.max(0, at - KEPT_LINE_BYTES);
+  const window = bytes.subarray(low, at);
+  // The start of the line the head would cut, just after a newline; with none in reach, the head ends at a character.
+  let start = window.lastIndexOf(NEWLINE) + 1;
+  if (!start) return end;
+  while (start >= 2) {
+    const before = window.lastIndexOf(NEWLINE, start - 2);
+    if (before < 0 && low > 0) break;
+    if (!keep.test(window.subarray(before + 1, start - 1).toString('utf8'))) break;
+    start = before + 1;
+  }
+  return low + start;
+}
 
 /**
  * Output collected within a byte limit by keeping its ends. A test run that prints more than the limit is not a failure, and what
- * decides how it went is at its end: the runner's summary and the last lines of its log.
+ * decides how it went is at its end: the runner's summary and the last lines of its log. The output arrives in chunks that may
+ * end inside a character, so the ends are cut at characters and the middle is decoded as one stream: a summary line is read the
+ * same however its bytes arrive.
  * @param {number} limit
  * @param {RegExp | null} keep lines of the left-out middle to keep, in order
  */
 export function boundedOutput(limit, keep = null) {
   const half = Math.max(1, Math.floor(limit / 2));
-  const head = [];
+  let head = [];
   let headSize = 0;
+  let headDone = false;
   let tail = [];
   let tailSize = 0;
   let omitted = 0;
-  let pending = '';
-  let started = false;
+  const decoder = new StringDecoder('utf8');
+  // The line of the middle being read, or null inside one that is not: the rest of a line the head cut, or one too long to keep.
+  /** @type {string | null} */
+  let pending = null;
   const kept = [];
   let keptSize = 0;
-  // The middle is read line by line as it leaves the tail. Its first piece continues the last line of the head, so it is not a line.
+  /** @param {Buffer} bytes */
   const drop = bytes => {
     omitted += bytes.length;
     if (!keep) return;
-    pending += bytes.toString('utf8');
-    const lines = pending.split('\n');
+    let text = decoder.write(bytes);
+    if (pending === null) {
+      const end = text.indexOf('\n');
+      if (end < 0) return;
+      text = text.slice(end + 1);
+      pending = '';
+    }
+    const lines = (pending + text).split('\n');
     pending = lines.pop() ?? '';
-    if (pending.length > KEPT_LINE_BYTES) pending = '';
     for (const line of lines) {
-      if (!started) {
-        started = true;
-        continue;
-      }
       if (keep.test(line) && keptSize + line.length < KEPT_LINE_BYTES) {
         kept.push(line);
         keptSize += line.length + 1;
       }
     }
+    if (pending.length > KEPT_LINE_BYTES) pending = null;
   };
   return {
+    /** @param {Buffer} data */
     push(data) {
-      if (headSize < half) {
-        const room = half - headSize;
-        head.push(data.subarray(0, room));
-        headSize += Math.min(room, data.length);
-        if (data.length <= room) return;
-        data = data.subarray(room);
+      if (!headDone) {
+        head.push(data);
+        headSize += data.length;
+        if (headSize < half) return;
+        const bytes = head.length === 1 ? head[0] : Buffer.concat(head);
+        const end = headEnd(bytes, half, keep);
+        head = [bytes.subarray(0, end)];
+        headSize = end;
+        headDone = true;
+        pending = end === 0 || bytes[end - 1] === NEWLINE ? '' : null;
+        data = bytes.subarray(end);
+        if (!data.length) return;
       }
       tail.push(data);
       tailSize += data.length;
+      if (tailSize <= half) return;
       while (tailSize > half) {
         const extra = tailSize - half;
         if (tail[0].length <= extra) {
@@ -219,20 +264,35 @@ export function boundedOutput(limit, keep = null) {
           tailSize -= extra;
         }
       }
+      // The tail starts at a character: the rest of one the cut went into follows its start into the middle.
+      for (let n = 0; n < 3 && tail.length && continues(tail[0][0]); n++) {
+        drop(tail[0].subarray(0, 1));
+        tail[0] = tail[0].subarray(1);
+        tailSize -= 1;
+        if (!tail[0].length) tail = tail.slice(1);
+      }
     },
     get omitted() {
       return omitted;
     },
     text() {
+      if (!omitted) return Buffer.concat([...head, ...tail]).toString('utf8');
       const start = Buffer.concat(head).toString('utf8');
       const end = Buffer.concat(tail).toString('utf8');
-      if (!omitted) return start + end;
+      // The line the tail starts in began in the middle: when it is one to keep, its start goes before the tail.
+      let joined = '';
+      if (keep && pending) {
+        const first = end.indexOf('\n');
+        const line = pending + (first < 0 ? end : end.slice(0, first));
+        if (keep.test(line) && keptSize + pending.length < KEPT_LINE_BYTES) joined = pending;
+      }
       return (
         start +
         '\n[Chalko left out ' +
         omitted +
         ' bytes of output here]\n' +
         kept.map(line => line + '\n').join('') +
+        joined +
         end
       );
     },

@@ -31,6 +31,11 @@
   assertions, ended Verified with `chalko check` or MCP `run_check` when that read failed. A file counts as new only when
   Git lists it as not in the commit; otherwise its earlier version is unread, and the result is Needs review with a note
   saying so. The same holds when Git cannot list the files changed or deleted since the commit.
+- A Node test summary in the part of a long check output that is left out is read even when the output arrives in chunks
+  that end inside a character. Before, a chunk that ended one or two bytes into the three-byte `ℹ` of the spec reporter
+  made that summary line unreadable, so a wrapper that printed a failing report and exited 0 could end Verified,
+  depending on how the operating system split the output. A summary that the first or last 512 KiB of the output cut is
+  also read whole now, and a character at the edge of either part is no longer replaced with `�`.
 - An assertion ends at its own semicolon or closing bracket, so a test written on one line, or two assertions on a line,
   compare the same as on lines of their own: reflowing a test is no longer reported as a changed assertion.
 

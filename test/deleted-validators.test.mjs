@@ -348,3 +348,44 @@ test('a test failure reported in the middle of a long log still fails the check'
     },
   );
 });
+
+test('a test failure left out of a long log still fails the check when its output arrives cut inside a character', async t => {
+  const p = await project(t);
+  // As above, but the runner's report is written in pieces that end one and two bytes into an ℹ, with a pause after each, so
+  // the check's output arrives in chunks cut inside those characters.
+  const WRAPPER =
+    "import { spawnSync } from 'node:child_process';\n" +
+    "import { setTimeout as sleep } from 'node:timers/promises';\n\n" +
+    "const line = 'x'.repeat(99) + '\\n';\n" +
+    'for (let i = 0; i < 6000; i++) process.stdout.write(line);\n' +
+    "const run = spawnSync(process.execPath, ['--test', 'cart-check.test.mjs'], { encoding: 'utf8' });\n" +
+    'const report = Buffer.from(run.stdout);\n' +
+    "const cuts = [report.indexOf('ℹ pass') + 1, report.indexOf('ℹ fail') + 2, report.length];\n" +
+    'let at = 0;\n' +
+    'for (const cut of cuts) {\n' +
+    '  process.stdout.write(report.subarray(at, cut));\n' +
+    '  at = cut;\n' +
+    '  await sleep(100);\n' +
+    '}\n' +
+    LOUD;
+  await mkdir(join(p.root, 'scripts'));
+  await writeFile(join(p.root, 'scripts/run-tests.mjs'), WRAPPER);
+  await writeFile(
+    join(p.root, 'cart-check.test.mjs'),
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\ntest('b', () => {\n  assert.ok(false);\n});\n",
+  );
+  await writeFile(
+    join(p.root, 'chalko.config.json'),
+    JSON.stringify({ ui: false, checks: [{ id: 'wrapped', command: [process.execPath, 'scripts/run-tests.mjs'] }] }),
+  );
+  p.git('add', '-A');
+  p.git('commit', '-qm', 'a loud wrapper');
+  const { status, result } = await runCheck(p.root, { options: OPTIONS });
+  assert.deepEqual(
+    { status, findings: result.findings.map(finding => [finding.kind, finding.detail]) },
+    {
+      status: 'Needs review',
+      findings: [['check', 'exit code 0, but its test report says 1 test: 0 passed, 1 failed']],
+    },
+  );
+});

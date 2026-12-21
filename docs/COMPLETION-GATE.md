@@ -67,7 +67,9 @@ code alone; it is never Needs review for that reason.
 
 A check's output past 1 MiB does not stop it. It runs to its end, and Chalko keeps the first and last 512 KiB and, from the
 part in between, the lines of Node's test summaries, so a long log neither fails a passing check nor hides a failure the
-runner reported.
+runner reported. A summary is read the same however the output arrives: a chunk that ends inside a character, such as the
+three-byte `ℹ` of the spec reporter, does not change it, and neither does a summary that the first or last 512 KiB
+would cut.
 
 A check whose script delegates to another command the gate cannot see through (for example a workspace task through
 `nx`) is reported as unable to run, with the reason. Configure its exact argv instead. A check whose program cannot start,
