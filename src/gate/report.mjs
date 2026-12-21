@@ -45,6 +45,21 @@ function itemText(finding) {
         '. Chalko does not trust a test the session weakened: restore what it checked and fix the product instead, or stop and explain why the test was wrong.'
       );
     case 'regression':
+      // A test that no required check is seen to run needs the check's selection changed, not another test.
+      if (finding.run === 'none')
+        return (
+          finding.title +
+          ': ' +
+          finding.detail +
+          '. Update the test command or test selection so a required check runs it.'
+        );
+      if (finding.run === 'unknown')
+        return (
+          finding.title +
+          ': ' +
+          finding.detail +
+          '. A test counts only when Chalko can read that a required check runs it: update the test command or test selection so it can.'
+        );
       return (
         finding.file +
         ' changed behavior, but no new or updated test covers it. Add or update a test that imports it and runs under a required check.'

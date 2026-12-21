@@ -228,10 +228,13 @@ function referencedFiles(texts, behavior) {
  * @returns {Promise<{ status: 'not_needed' | 'covered' | 'missing' | 'unknown', reason?: string | null, source?: string,
  *   behavior: string[], tests: string[], preserved?: string[], uncompared?: { file: string, reason: 'unread' | 'budget' }[],
  *   covered: string[], uncovered: string[], notRun?: string[], undecided?: string[], exempt: string[], layoutOnly?: string[],
- *   unrunTests?: string[], runs?: Record<string, any> }>} tests are the added or changed test files that count as evidence;
- *   preserved the changed ones that add nothing (newTests), compared only when a behavior file needs a test; uncovered files
- *   have no referencing test; notRun files have one that no required check runs; undecided files have no test that counts but
- *   one a check runs that Chalko could not compare, which uncompared names with why
+ *   unrunTests?: string[], notRunTests?: Record<string, string[]>, runs?: Record<string, any> }>} tests are the added or
+ *   changed test files that count as evidence; preserved the changed ones that add nothing (newTests), compared only when a
+ *   behavior file needs a test; uncovered files
+ *   have no referencing test; notRun files have one that no required check runs, as far as Chalko can read, and notRunTests
+ *   names those tests for each of them; runs.unknownTests says a required check's selection could not be read, so one of them
+ *   may run after all, and runs.unread says which; undecided files have no test that counts but one a check runs that Chalko
+ *   could not compare, which uncompared names with why
  */
 export async function regressionCoverage(
   root,
@@ -314,7 +317,7 @@ export async function regressionCoverage(
   const runs = entries
     ? await testRuns(root, { entries, tests: read })
     : list
-      ? { run: new Set(), opaque: [discovery], locations: [], checks: [] }
+      ? { run: new Set(), opaque: [discovery], unknownTests: true, unread: [discovery], locations: [], checks: [] }
       : null;
   const ran = t => !runs || runs.run.has(t),
     refs = p => referenced.get(p) ?? [],
@@ -325,6 +328,7 @@ export async function regressionCoverage(
     uncovered = required.filter(p => !refs(p).length),
     notRun = required.filter(p => refs(p).length && !refs(p).some(ran));
   const unrunTests = tests.filter(t => !ran(t));
+  const notRunTests = Object.fromEntries(notRun.map(p => [p, [...refs(p)].sort()]));
   return {
     status: !required.length
       ? 'not_needed'
@@ -342,9 +346,21 @@ export async function regressionCoverage(
     covered,
     uncovered,
     notRun,
+    notRunTests,
     unrunTests,
     exempt: exempted,
-    ...(runs ? { runs: { evaluated: true, opaque: runs.opaque, locations: runs.locations, checks: runs.checks } } : {}),
+    ...(runs
+      ? {
+          runs: {
+            evaluated: true,
+            opaque: runs.opaque,
+            unknownTests: runs.unknownTests,
+            unread: runs.unread,
+            locations: runs.locations,
+            checks: runs.checks,
+          },
+        }
+      : {}),
   };
 }
 /** The changed paths whose behavior text (behavior.mjs) is the same as before: from the snapshot's behavior hashes, or from the

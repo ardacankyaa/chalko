@@ -561,13 +561,32 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
           '.',
       );
     }
-    for (const path of [...(regression.uncovered ?? []), ...(regression.notRun ?? [])])
+    for (const path of regression.uncovered ?? [])
       findings.push({
         key: findingKey('regression', path),
         kind: 'regression',
         severity: 'medium',
         file: path,
         title: path + ' changed behavior without a new or updated test',
+      });
+    // A file whose test no required check runs needs the test selection changed, not another test. Where a required check's
+    // selection cannot be read, one of them may run it after all: Chalko says it cannot tell, and why.
+    const unread = regression.runs?.unknownTests ? (regression.runs.unread ?? []) : null;
+    const some = (items, join) =>
+      items.slice(0, 3).join(join) + (items.length > 3 ? ' and ' + (items.length - 3) + ' more' : '');
+    for (const path of regression.notRun ?? [])
+      findings.push({
+        key: findingKey('regression', path),
+        kind: 'regression',
+        severity: 'medium',
+        file: path,
+        title:
+          path +
+          ' has a new or updated test, but ' +
+          (unread ? 'Chalko could not tell whether a required check runs it' : 'no required check runs it'),
+        detail:
+          some(regression.notRunTests?.[path] ?? [], ', ') + (unread?.length ? ' (' + some(unread, '; ') + ')' : ''),
+        run: unread ? 'unknown' : 'none',
       });
   }
 
