@@ -119,8 +119,13 @@ export function createHandler({ project, version, env, deps = {} }) {
           ...(await sinceStart(project, base)),
           trustChecks: project.trustChecks,
           configPin,
-          // The trust was given when the server started, so that is where a person gives it; installing a hook would not.
-          options: { ...project.options, authorize: 'start chalko mcp with --trust-checks' },
+          // Trust is given when the server starts, and the flag needs the folder, so the fix is a restart; installing a hook
+          // would not authorize run_check.
+          options: {
+            ...project.options,
+            untrusted:
+              'Project checks were not run. Restart the MCP server with chalko mcp <folder> --trust-checks to authorize them.',
+          },
         },
         { env, deps },
       );

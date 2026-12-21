@@ -4,8 +4,9 @@
 
 ### Fixed
 
-- MCP `run_check` on a server started without `--trust-checks` says to start `chalko mcp` with the flag, instead of
-  telling the agent to install a hook that would not authorize it. The Stop hook keeps its own instruction.
+- MCP `run_check` on a server started without `--trust-checks` says to restart the server with
+  `chalko mcp <folder> --trust-checks`, instead of telling the agent to install a hook that would not authorize it. The
+  Stop hook keeps its own instruction.
 
 ## 2.0.4 (2026-12-21)
 

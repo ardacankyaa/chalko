@@ -382,10 +382,10 @@ async function reviews(
 
 /**
  * @param {{ root: string, baseline: Record<string, any> | null, options: { trustChecks: boolean, requireTests: boolean, maxMinutes: number,
- *   reviewer?: Record<string, any> | null, maxCalls?: number, authorize?: string }, accepted?: Set<string>, configPin?: string | null,
+ *   reviewer?: Record<string, any> | null, maxCalls?: number, untrusted?: string }, accepted?: Set<string>, configPin?: string | null,
  *   review?: Record<string, any> | null }} input
- *   options.authorize says how a person lets this way in run the checks, for the line that reports them not run; the Stop hook
- *   is the default, and MCP names its own command. configPin is the hash recorded by install-hooks (null when there is none); leave it out only when a person runs the command
+ *   options.untrusted is the line that reports the checks not run, since each way in is authorized differently; the Stop hook's
+ *   is the default, and MCP gives its own. configPin is the hash recorded by install-hooks (null when there is none); leave it out only when a person runs the command
  *   directly and the config on disk is what they mean to run. review is the review state the gate cycle keeps (the result's
  *   review): the calls made and the last answer.
  * @param {{ discoverProject?: Function, execute?: Function, ask?: Function, now?: () => number,
@@ -509,9 +509,7 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
   if (!manifest.checks.length) coverage.push('No project checks were found.');
   else if (!options.trustChecks)
     coverage.push(
-      'Project checks were not run: ' +
-        (options.authorize ?? 'install the hook with --trust-checks') +
-        ' to authorize them.',
+      options.untrusted ?? 'Project checks were not run: install the hook with --trust-checks to authorize them.',
     );
   else {
     const result = await runChecks(manifest, { deadline, execute: deps.execute ?? runCommand, now });
