@@ -202,6 +202,23 @@ test('with a folder, findings lists the last stop and run_check honors --trust-c
   assert.equal(status.result.structuredContent.last.status, 'Needs review');
 });
 
+test('run_check without --trust-checks says to restart chalko mcp with it, not to install a hook', async t => {
+  const root = await folder(t, 'untrusted');
+  const env = { ...process.env, CHALKO_STATE_DIR: join(await folder(t, 'untrusted-state'), 'chalko') };
+  await writeFile(
+    join(root, 'chalko.config.json'),
+    JSON.stringify({ ui: false, checks: [{ id: 'test', command: [process.execPath, '--test'] }] }),
+  );
+  const coverage = async values => {
+    const handler = createHandler({ project: await servedProject(root, values), version: '0', env });
+    return (await handler(JSON.parse(call(1, 'run_check')))).result.structuredContent.coverage.join('\n');
+  };
+  const untrusted = await coverage({});
+  assert.match(untrusted, /Project checks were not run: start chalko mcp with --trust-checks to authorize them\./);
+  assert.doesNotMatch(untrusted, /install the hook/);
+  assert.doesNotMatch(await coverage({ 'trust-checks': true }), /were not run/);
+});
+
 test('server.json starts the published package with chalko mcp', async () => {
   const server = JSON.parse(await readFile(new URL('../server.json', import.meta.url), 'utf8'));
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));

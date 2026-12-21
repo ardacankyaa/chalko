@@ -384,6 +384,17 @@ test('a session that edits only its own tests is not sent back for them', async 
   assert.match(report, /Project checks were not run/);
 });
 
+test('a Stop hook installed without --trust-checks says to install it with the flag', async t => {
+  const root = await project(t);
+  await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'p', scripts: { test: 'node --test' } }));
+  await pinConfig(root);
+  await runPrompt({ harness: 'claude', input: prompt(root), root: null });
+  await writeFile(join(root, 'a.test.mjs'), "import test from 'node:test';\ntest('a', () => {});\n");
+  await runStop({ harness: 'claude', input: stop(root), root: null, options: realOptions });
+  const report = await readFile(join(root, '.chalko', 'gate-report.md'), 'utf8');
+  assert.match(report, /Project checks were not run: install the hook with --trust-checks to authorize them\./);
+});
+
 const npmProject = async t => {
   const root = await project(t);
   await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'p', scripts: { test: 'node --test' } }));
