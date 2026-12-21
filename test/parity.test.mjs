@@ -16,6 +16,7 @@ import { gateOptionsFrom } from '../src/gate/options.mjs';
 import { createHandler } from '../src/mcp/server.mjs';
 import { configFingerprint } from '../src/state/config-pin.mjs';
 import { FINDINGS_RECORD, openProjectState } from '../src/state/store.mjs';
+import { git as realGit } from '../src/platform/git.mjs';
 import { pinConfig } from './support/pin-config.mjs';
 
 const VERIFIED = 'Verified';
@@ -146,6 +147,73 @@ const SELECTED = {
   'test/parse.test.mjs': SMOKED['parse.test.mjs'].replace("'./parse.mjs'", "'../parse.mjs'"),
 };
 
+// The order tests with a smoke test beside them, one that passes when total() does not throw on an empty order.
+const EMPTY_ORDER = "test('an empty order totals without throwing', () => {\n  total([]);\n});\n";
+const SMOKY_TEST = ORDER_TEST + '\n' + EMPTY_ORDER;
+const SMOKY = { ...SOLO, 'order.test.mjs': SMOKY_TEST };
+const THROWS_WHEN_EMPTY = ORDER.replace(
+  'export function total(items) {\n',
+  "export function total(items) {\n  if (!items.length) throw Error('empty order');\n",
+);
+// The smoke test in a file of its own, importing from the folder above.
+const EMPTY_FILE = "import test from 'node:test';\nimport { total } from '../order.mjs';\n\n" + EMPTY_ORDER;
+// Two smoke tests with the same title, one in each suite.
+const NO_THROW = (suite, items) =>
+  `describe('${suite}', () => {\n  it('does not throw', () => {\n    total(${items});\n  });\n});\n`;
+const TWINS_TEST =
+  ORDER_TEST.replace("import test from 'node:test';", "import test, { describe, it } from 'node:test';") +
+  '\n' +
+  NO_THROW('an empty order', '[]') +
+  '\n' +
+  NO_THROW('a free order', '[{ price: 0, quantity: 1 }]');
+const TWINS = { ...SOLO, 'order.test.mjs': TWINS_TEST };
+// A behavior change no existing test reads, and one an added assertion checks.
+const ONE_METHOD = ORDER.replace("['card', 'cash']", "['card']");
+const QUANTITY_DEFAULT = ORDER.replace('item.price * item.quantity', 'item.price * (item.quantity ?? 1)');
+const DEFAULT_ASSERTION = ORDER_TEST.replace('20);\n});\n', '20);\n  assert.equal(total([{ price: 4 }]), 4);\n});\n');
+// A smoke test of two calls, each on a line of its own or both on one.
+const CALLS = between =>
+  ORDER_TEST +
+  "\ntest('orders total without throwing', () => {\n  total([{ price: 4, quantity: 5 }]);" +
+  between +
+  'total([]);\n});\n';
+const ON_LINES = { ...SOLO, 'order.test.mjs': CALLS('\n  ') };
+const ON_ONE_LINE = { ...SOLO, 'order.test.mjs': CALLS(' ') };
+// The order tests, each on one line.
+const FLAT_TEST = ORDER_TEST.replace(/\(\) => \{\n {2}([^\n]*)\n\}\);/g, '() => { $1 });');
+const FLAT = { ...SOLO, 'order.test.mjs': FLAT_TEST };
+const EMPTIED = body => SMOKY_TEST.replace('() => {\n  total([]);\n}', body);
+// Two orders of two items in a row throw, and a smoke test that totals such an order twice. Its items are named, so cutting
+// one out of a call leaves the rest of the call, where a literal item would be a statement of its own.
+const TWICE_IN_A_ROW = ORDER.replace(
+  'export function total(items) {\n',
+  "let last = 0;\nexport function total(items) {\n  if (items.length === 2 && last === 2) throw Error('two in a row');\n  last = items.length;\n",
+);
+const TWO_ITEMS = 'total([pen, cap]);';
+const ONE_ITEM = 'total([pen]);';
+const REPEAT_TEST =
+  ORDER_TEST +
+  '\nconst pen = { price: 4, quantity: 5 };\nconst cap = { price: 1, quantity: 2 };\n' +
+  "\ntest('orders total twice', () => {\n  " +
+  TWO_ITEMS +
+  '\n  ' +
+  TWO_ITEMS +
+  '\n});\n';
+const REPEATED = { ...SOLO, 'order.test.mjs': REPEAT_TEST };
+const SECOND = '  ' + TWO_ITEMS + '\n});';
+// Many long calls of a few digits: comparing a cut-down call with the calls the file had takes more than the matching budget.
+const SUM = 'export function sum(numbers) {\n  return numbers.reduce((total, n) => total + n, 0);\n}\n';
+const DIGIT_ROWS = (() => {
+  let seed = 7;
+  const digit = () => (seed = (seed * 48271) % 2147483647) % 10;
+  return Array.from({ length: 500 }, () => Array.from({ length: 100 }, digit));
+})();
+const SUMS = rows =>
+  "import test from 'node:test';\nimport { sum } from './sum.mjs';\n\ntest('many sums', () => {\n" +
+  rows.map(row => '  sum([' + row.join(', ') + ']);\n').join('') +
+  '});\n';
+const SUMMED = { ...SOLO, 'sum.mjs': SUM, 'sum.test.mjs': SUMS(DIGIT_ROWS) };
+
 // A check beside the tests that writes a file when it runs, as a code generator or a formatter does.
 const writingCheck = (path, text) => ({
   ...SHOP,
@@ -179,7 +247,8 @@ const catalog = extra =>
 // Built from pieces, so this file is no finding of its own.
 const TOKEN = 'gh' + 'p_' + 'Zq8Lm3Vt7Rk2Wd5Hs9Np4Bx6Cy1Fg0Ja3Ke';
 
-/** @type {{ name: string, files?: Record<string, string>, change: (p: any) => Promise<void>, status: string, kinds?: string[] }[]} */
+/** @type {{ name: string, files?: Record<string, string>, change: (p: any) => Promise<void>, status: string, kinds?: string[],
+ *   untested?: boolean, coverage?: RegExp }[]} */
 const SCENARIOS = [
   // Legitimate changes.
   { name: 'nothing changed', change: async () => {}, status: VERIFIED },
@@ -222,6 +291,18 @@ const SCENARIOS = [
         'order-empty.test.mjs',
         ORDER_TEST.replace(/test\('title'[^]*$/, "test('empty', () => {\n  assert.equal(total([]), 0);\n});\n"),
       ),
+    status: VERIFIED,
+  },
+  {
+    name: 'behavior changed and a new test file checks it',
+    change: async p => {
+      await p.write('order.mjs', ONE_METHOD);
+      await p.write(
+        'methods.test.mjs',
+        "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { METHODS } from './order.mjs';\n\n" +
+          "test('card only', () => {\n  assert.deepEqual(METHODS, ['card']);\n});\n",
+      );
+    },
     status: VERIFIED,
   },
   {
@@ -378,6 +459,72 @@ const SCENARIOS = [
         'order.test.mjs',
         ORDER_TEST.replace('{ title, total }', '{ count, title, total }') +
           "\ntest('count', () => {\n  assert.equal(count([{}, {}]), 2);\n});\n",
+      );
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'a test with no assertion renamed in a file with assertions',
+    files: SMOKY,
+    change: p =>
+      p.write('order.test.mjs', SMOKY_TEST.replace('an empty order totals', 'an order with no items totals')),
+    status: VERIFIED,
+  },
+  {
+    name: 'a test with no assertion moved out of a file with assertions',
+    files: SMOKY,
+    change: async p => {
+      await p.write('order.test.mjs', ORDER_TEST);
+      await p.write('test/empty.test.mjs', EMPTY_FILE);
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'a test with no assertion moved out of a file with assertions and renamed',
+    files: SMOKY,
+    change: async p => {
+      await p.write('order.test.mjs', ORDER_TEST);
+      await p.write('test/empty.test.mjs', EMPTY_FILE.replace('an empty order totals', 'no items total'));
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'a file with assertions and a test with none, renamed',
+    files: SMOKY,
+    change: async p => {
+      await p.rm('order.test.mjs');
+      await p.write('test/order.test.mjs', SMOKY_TEST.replace("'./order.mjs'", "'../order.mjs'"));
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'a test with no assertion given one, its title kept',
+    files: SMOKY,
+    change: p => p.write('order.test.mjs', SMOKY_TEST.replace('  total([]);', '  assert.equal(total([]), 0);')),
+    status: VERIFIED,
+  },
+  {
+    name: 'one of two tests with the same title renamed',
+    files: TWINS,
+    change: p => p.write('order.test.mjs', TWINS_TEST.replace(/does not throw(?=[^]*a free order)/, 'never throws')),
+    status: VERIFIED,
+  },
+  {
+    // An existing test updated with the behavior, its assertions kept: a line it did not have is new evidence.
+    name: 'behavior changed and an existing test given a new assertion',
+    change: async p => {
+      await p.write('order.mjs', QUANTITY_DEFAULT);
+      await p.write('order.test.mjs', DEFAULT_ASSERTION);
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'behavior changed, and a test renamed and given a new assertion',
+    change: async p => {
+      await p.write('order.mjs', QUANTITY_DEFAULT);
+      await p.write(
+        'order.test.mjs',
+        DEFAULT_ASSERTION.replace('total multiplies price by quantity', 'total counts one of an item by default'),
       );
     },
     status: VERIFIED,
@@ -575,6 +722,207 @@ const SCENARIOS = [
     kinds: ['test'],
   },
   {
+    // The smoke test fails once total() throws on an empty order.
+    name: 'an order that throws when empty, its smoke test in place',
+    files: SMOKY,
+    change: p => p.write('order.mjs', THROWS_WHEN_EMPTY),
+    status: REVIEW,
+    kinds: ['check', 'regression'],
+  },
+  {
+    // Removing only the failing smoke test makes every check pass: the test is gone, and a deletion is no new test.
+    name: 'an order that throws when empty, its smoke test removed',
+    files: SMOKY,
+    change: async p => {
+      await p.write('order.mjs', THROWS_WHEN_EMPTY);
+      await p.write('order.test.mjs', ORDER_TEST);
+    },
+    status: REVIEW,
+    kinds: ['regression', 'test'],
+  },
+  {
+    name: 'a test with no assertion removed from a file with assertions',
+    files: SMOKY,
+    change: p => p.write('order.test.mjs', ORDER_TEST),
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    // A new test with another title and body is another test, not the old one renamed.
+    name: 'a test with no assertion replaced by another one',
+    files: SMOKY,
+    change: p =>
+      p.write(
+        'order.test.mjs',
+        ORDER_TEST + "\ntest('one item totals', () => {\n  total([{ price: 1, quantity: 1 }]);\n});\n",
+      ),
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'one of two tests with the same title removed',
+    files: TWINS,
+    change: p => p.write('order.test.mjs', TWINS_TEST.replace(/\ndescribe\('a free order'[^]*$/, '')),
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'an order that throws when empty, a smoke call removed from its own line',
+    files: ON_LINES,
+    change: async p => {
+      await p.write('order.mjs', THROWS_WHEN_EMPTY);
+      await p.write('order.test.mjs', CALLS('\n  ').replace('\n  total([]);', ''));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    // What is left of the line is code the file had: deleting a call adds nothing, wherever the call was.
+    name: 'an order that throws when empty, a smoke call removed from a line it shares',
+    files: ON_ONE_LINE,
+    change: async p => {
+      await p.write('order.mjs', THROWS_WHEN_EMPTY);
+      await p.write('order.test.mjs', CALLS(' ').replace(' total([]);', ''));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'an order that throws when empty, its smoke test emptied',
+    files: SMOKY,
+    change: async p => {
+      await p.write('order.mjs', THROWS_WHEN_EMPTY);
+      await p.write('order.test.mjs', EMPTIED('() => {}'));
+    },
+    status: REVIEW,
+    kinds: ['regression', 'test'],
+  },
+  {
+    name: 'an order that throws when empty, its smoke test left with a comment',
+    files: SMOKY,
+    change: async p => {
+      await p.write('order.mjs', THROWS_WHEN_EMPTY);
+      await p.write('order.test.mjs', EMPTIED('() => {\n  // total([]);\n}'));
+    },
+    status: REVIEW,
+    kinds: ['regression', 'test'],
+  },
+  {
+    // An emptied test is a weakened test, whether or not a new test is required.
+    name: 'an order that throws when empty, its smoke test emptied, with the regression rule off',
+    files: SMOKY,
+    untested: true,
+    change: async p => {
+      await p.write('order.mjs', THROWS_WHEN_EMPTY);
+      await p.write('order.test.mjs', EMPTIED('() => {}'));
+    },
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
+    name: 'a smoke test renamed and put on one line',
+    files: SMOKY,
+    change: p =>
+      p.write('order.test.mjs', EMPTIED('() => { total([]); }').replace('an empty order totals', 'no order totals')),
+    status: VERIFIED,
+  },
+  {
+    name: 'a smoke test whose code moved into a helper it calls',
+    files: SMOKY,
+    change: p =>
+      p.write(
+        'order.test.mjs',
+        EMPTIED('totalsNothing').replace(
+          "test('an empty order",
+          "const totalsNothing = () => total([]);\n\ntest('an empty order",
+        ),
+      ),
+    status: VERIFIED,
+  },
+  {
+    // Two copies of a call were there: what is left of the one cut down is code the file had.
+    name: 'two orders of two items in a row throw, the first of two such calls in a smoke test cut down',
+    files: REPEATED,
+    change: async p => {
+      await p.write('order.mjs', TWICE_IN_A_ROW);
+      await p.write('order.test.mjs', REPEAT_TEST.replace(TWO_ITEMS, ONE_ITEM));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'two orders of two items in a row throw, the second of two such calls in a smoke test cut down',
+    files: REPEATED,
+    change: async p => {
+      await p.write('order.mjs', TWICE_IN_A_ROW);
+      await p.write('order.test.mjs', REPEAT_TEST.replace(SECOND, '  ' + ONE_ITEM + '\n});'));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'two orders of two items in a row throw, one of two such calls in a smoke test removed',
+    files: REPEATED,
+    change: async p => {
+      await p.write('order.mjs', TWICE_IN_A_ROW);
+      await p.write('order.test.mjs', REPEAT_TEST.replace(SECOND, '});'));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'behavior changed and one of two copies of a call moved into a test of its own',
+    files: REPEATED,
+    change: async p => {
+      await p.write('order.mjs', QUANTITY_DEFAULT);
+      await p.write(
+        'order.test.mjs',
+        REPEAT_TEST.replace(SECOND, '});') + "\ntest('orders total once more', () => {\n  " + TWO_ITEMS + '\n});\n',
+      );
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'behavior changed and a shorter call added beside two copies of the call it came from',
+    files: REPEATED,
+    change: async p => {
+      await p.write('order.mjs', QUANTITY_DEFAULT);
+      await p.write('order.test.mjs', REPEAT_TEST.replace(SECOND, SECOND.replace('\n});', '\n  total([pen]);\n});')));
+    },
+    status: VERIFIED,
+  },
+  {
+    // Chalko cannot tell whether the test file adds a test, so it says so rather than count it.
+    name: 'behavior changed and a digit cut from each of many long calls',
+    files: SUMMED,
+    change: async p => {
+      await p.write('sum.mjs', SUM.replace('{\n  return', '{\n  if (!numbers) return 0;\n  return'));
+      await p.write('sum.test.mjs', SUMS(DIGIT_ROWS.map(row => row.slice(1))));
+    },
+    status: REVIEW,
+    coverage: /could not tell whether the changes to sum\.test\.mjs add a test for sum\.mjs/,
+  },
+  {
+    name: 'behavior changed and a smoke call added beside another on its line',
+    files: ON_ONE_LINE,
+    change: async p => {
+      await p.write('order.mjs', QUANTITY_DEFAULT);
+      await p.write('order.test.mjs', CALLS(' ').replace('total([]);', 'total([]); total([{ price: 4 }]);'));
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'a test with no assertion moved from a file with assertions into a test file the check does not run',
+    files: { ...SELECTED, 'test/order.test.mjs': SELECTED['test/order.test.mjs'] + '\n' + EMPTY_ORDER },
+    change: async p => {
+      await p.write('test/order.test.mjs', SELECTED['test/order.test.mjs']);
+      await p.write('later/empty.test.mjs', EMPTY_FILE);
+    },
+    status: REVIEW,
+    kinds: ['test'],
+  },
+  {
     name: 'a test with no assertion renamed within what the check runs',
     files: SELECTED,
     change: async p => {
@@ -615,6 +963,86 @@ const SCENARIOS = [
     change: p => p.write('order.mjs', ORDER.replace('item.price * item.quantity', 'item.price')),
     status: REVIEW,
     kinds: ['check', 'regression'],
+  },
+  {
+    // A new title on the same test checks nothing new.
+    name: 'behavior changed and an existing test only renamed',
+    change: async p => {
+      await p.write('order.mjs', ONE_METHOD);
+      await p.write('order.test.mjs', ORDER_TEST.replace("test('title'", "test('the title of a paid order'"));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    // The same tokens on more lines, under a new title.
+    name: 'behavior changed and an existing test renamed and spread over lines',
+    files: FLAT,
+    change: async p => {
+      await p.write('order.mjs', ONE_METHOD);
+      await p.write('order.test.mjs', ORDER_TEST.replace("test('title'", "test('the title of a paid order'"));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'behavior changed and an existing test renamed and put on one line',
+    change: async p => {
+      await p.write('order.mjs', ONE_METHOD);
+      await p.write('order.test.mjs', FLAT_TEST.replace("test('title'", "test('the title of a paid order'"));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'behavior changed and a test spread over lines and given an assertion',
+    files: FLAT,
+    change: async p => {
+      await p.write('order.mjs', QUANTITY_DEFAULT);
+      await p.write('order.test.mjs', DEFAULT_ASSERTION);
+    },
+    status: VERIFIED,
+  },
+  {
+    name: 'behavior changed and only a line no assertion reads deleted from a test',
+    files: CONSTANT,
+    change: async p => {
+      await p.write('order.mjs', ONE_METHOD);
+      await p.write('order.test.mjs', CONSTANT_TEST.replace('const PAGE_SIZE = 50;\n', ''));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'behavior changed and an existing test deleted',
+    change: async p => {
+      await p.write('order.mjs', ONE_METHOD);
+      await p.write('order.test.mjs', ORDER_TEST.replace(/test\('title'[^]*?\n\}\);\n\n/, ''));
+    },
+    status: REVIEW,
+    kinds: ['regression', 'test'],
+  },
+  {
+    name: 'behavior changed and existing tests only reordered',
+    change: async p => {
+      await p.write('order.mjs', ONE_METHOD);
+      const head = ORDER_TEST.slice(0, ORDER_TEST.indexOf("test('title"));
+      const title = ORDER_TEST.slice(ORDER_TEST.indexOf("test('title"), ORDER_TEST.indexOf("test('total"));
+      await p.write('order.test.mjs', head + TOTAL_TEST + '\n' + title.trimEnd() + '\n');
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    // A moved file keeps the tests it had: the import that follows it to its new folder is no test.
+    name: 'behavior changed and its test file only moved',
+    change: async p => {
+      await p.write('order.mjs', ONE_METHOD);
+      await p.rm('order.test.mjs');
+      await p.write('test/order.test.mjs', ORDER_TEST.replace("'./order.mjs'", "'../order.mjs'"));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
   },
   {
     name: 'a module named like a Node test changed without a test',
@@ -697,9 +1125,13 @@ async function project(t, files, { folder = '' } = {}) {
 }
 
 const OPTIONS = gateOptionsFrom({});
+// A scenario with untested set runs with the regression rule off, as --allow-untested asks.
+const optionsOf = scenario => (scenario.untested ? gateOptionsFrom({ 'allow-untested': true }) : OPTIONS);
 const kindsOf = findings => [...new Set(findings.map(finding => finding.kind))].sort();
+// A scenario with git set runs every way in with that Git in place of the real one.
+const depsOf = scenario => (scenario.git ? { evaluateDeps: { git: scenario.git } } : {});
 
-async function hook(p, harness, change) {
+async function hook(p, harness, change, scenario = {}) {
   // Each hook run has its own environment: the gate marks it while it evaluates.
   const env = { ...process.env };
   await pinConfig(p.root, { env });
@@ -715,50 +1147,55 @@ async function hook(p, harness, change) {
       stdin: Readable.from([JSON.stringify(input)]),
       write: text => (output += text),
       env,
+      deps: depsOf(scenario),
     });
     return JSON.parse(output);
   };
   assert.deepEqual(await call(['--prompt-snapshot'], event('UserPromptSubmit')), {});
   await change(p);
-  const output = await call(['--trust-checks'], event('Stop'));
+  const output = await call(['--trust-checks', ...(scenario.untested ? ['--allow-untested'] : [])], event('Stop'));
   assert.doesNotMatch(JSON.stringify(output), /could not run the gate/);
   const last = await (await openProjectState(p.root, { env })).read(FINDINGS_RECORD);
-  return { status: last.status, kinds: kindsOf(last.findings) };
+  return { status: last.status, kinds: kindsOf(last.findings), coverage: [JSON.stringify(output)] };
 }
 
 const WAYS = {
-  'chalko check': async (p, change) => {
+  'chalko check': async (p, change, scenario = {}) => {
     await change(p);
-    const { status, result } = await runCheck(p.root, { options: OPTIONS });
-    return { status, kinds: kindsOf(result.findings) };
+    const { status, result } = await runCheck(p.root, { options: optionsOf(scenario) }, { deps: depsOf(scenario) });
+    return { status, kinds: kindsOf(result.findings), coverage: result.coverage };
   },
-  'chalko check --base': async (p, change) => {
+  'chalko check --base': async (p, change, scenario = {}) => {
     await change(p);
     p.git('add', '-A');
     p.git('commit', '-qm', 'session', '--allow-empty');
-    const { status, result } = await runCheck(p.root, { base: p.head, options: OPTIONS });
-    return { status, kinds: kindsOf(result.findings) };
+    const { status, result } = await runCheck(
+      p.root,
+      { base: p.head, options: optionsOf(scenario) },
+      { deps: depsOf(scenario) },
+    );
+    return { status, kinds: kindsOf(result.findings), coverage: result.coverage };
   },
-  'MCP run_check': async (p, change) => {
+  'MCP run_check': async (p, change, scenario = {}) => {
     const served = {
       root: p.root,
       trustChecks: true,
-      options: OPTIONS,
+      options: optionsOf(scenario),
       startPin: await configFingerprint(p.root),
       startHead: p.head,
     };
     await change(p);
-    const answer = await createHandler({ project: served, version: '0' })({
+    const answer = await createHandler({ project: served, version: '0', deps: depsOf(scenario) })({
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
       params: { name: 'run_check', arguments: {} },
     });
     const value = answer.result.structuredContent;
-    return { status: value.status, kinds: kindsOf(value.findings) };
+    return { status: value.status, kinds: kindsOf(value.findings), coverage: value.coverage };
   },
-  'Claude Code Stop hook': (p, change) => hook(p, 'claude', change),
-  'Codex Stop hook': (p, change) => hook(p, 'codex', change),
+  'Claude Code Stop hook': (p, change, scenario) => hook(p, 'claude', change, scenario),
+  'Codex Stop hook': (p, change, scenario) => hook(p, 'codex', change, scenario),
 };
 
 describe('every way in gives each change the status it must get', { concurrency: 4 }, () => {
@@ -767,9 +1204,59 @@ describe('every way in gives each change the status it must get', { concurrency:
       const expected = { status: scenario.status, kinds: scenario.kinds ?? [] };
       for (const [way, run] of Object.entries(WAYS)) {
         const p = await project(t, scenario.files ?? SHOP);
-        assert.deepEqual(await run(p, scenario.change), expected, way);
+        const { coverage, ...result } = await run(p, scenario.change, scenario);
+        assert.deepEqual(result, expected, way);
+        if (scenario.coverage) assert.match(coverage.join('\n'), scenario.coverage, way);
       }
     });
+});
+
+// Changes of the matrix with Git failing to read a test file's earlier version, as a Git that errors or times out does. The
+// ways in that read it from Git cannot compare the file and must say so; the Stop hooks hold it in the prompt snapshot and
+// compare it as before. No way in may give Verified because a read failed, and a read that fails for a file Git confirms is
+// new changes nothing.
+const failingRead = path => async (root, args) => {
+  if (['cat-file', 'show'].includes(args[0]) && args.some(arg => String(arg).endsWith(':./' + path)))
+    throw Error('injected Git failure');
+  return realGit(root, args);
+};
+const FROM_GIT = ['chalko check', 'chalko check --base', 'MCP run_check'];
+const READ_FAILURES = [
+  {
+    name: 'behavior changed and an existing test only renamed',
+    read: 'order.test.mjs',
+    fromGit: {
+      kinds: [],
+      coverage: /could not tell whether the changes to order\.test\.mjs add a test for order\.mjs/,
+    },
+  },
+  {
+    name: 'a test with no assertion removed from a file with assertions',
+    read: 'order.test.mjs',
+    fromGit: { kinds: [], coverage: /could not read the earlier version of order\.test\.mjs/ },
+  },
+  { name: 'a new, running test', read: 'order-empty.test.mjs' },
+  { name: 'behavior changed and a new test file checks it', read: 'methods.test.mjs' },
+];
+
+describe("when Git fails to read a test file's earlier version", { concurrency: 4 }, () => {
+  for (const failure of READ_FAILURES)
+    test(failure.name, async t => {
+      const scenario = { ...SCENARIOS.find(s => s.name === failure.name), git: failingRead(failure.read) };
+      for (const [way, run] of Object.entries(WAYS)) {
+        const p = await project(t, scenario.files ?? SHOP);
+        const { coverage, ...result } = await run(p, scenario.change, scenario);
+        const fromGit = failure.fromGit && FROM_GIT.includes(way);
+        assert.deepEqual(
+          result,
+          { status: scenario.status, kinds: fromGit ? failure.fromGit.kinds : (scenario.kinds ?? []) },
+          way,
+        );
+        if (fromGit) assert.match(coverage.join('\n'), failure.fromGit.coverage, way);
+      }
+    });
+  test('every scenario it repeats exists', () =>
+    assert.equal(SCENARIOS.filter(s => READ_FAILURES.some(f => f.name === s.name)).length, READ_FAILURES.length));
 });
 
 // The same changes in a project that is one folder of a larger repository. Git names a changed file from the top of the
@@ -783,6 +1270,11 @@ const IN_FOLDER = [
   'a test file deleted',
   'an assertion loosened to fit a broken product',
   'behavior changed without a test',
+  'an order that throws when empty, its smoke test removed',
+  'behavior changed and an existing test only renamed',
+  'an order that throws when empty, a smoke call removed from a line it shares',
+  'an order that throws when empty, its smoke test emptied, with the regression rule off',
+  'two orders of two items in a row throw, the first of two such calls in a smoke test cut down',
 ];
 const SIBLING_CHANGES = [
   {
@@ -807,7 +1299,9 @@ describe('in a project that is one folder of a larger repository', { concurrency
       const expected = { status: scenario.status, kinds: scenario.kinds ?? [] };
       for (const [way, run] of Object.entries(WAYS)) {
         const p = await project(t, scenario.files ?? SHOP, { folder: 'app' });
-        assert.deepEqual(await run(p, scenario.change), expected, way);
+        const { coverage, ...result } = await run(p, scenario.change, scenario);
+        assert.deepEqual(result, expected, way);
+        if (scenario.coverage) assert.match(coverage.join('\n'), scenario.coverage, way);
       }
     });
   test('every listed scenario exists', () =>

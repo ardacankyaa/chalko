@@ -90,20 +90,26 @@ async function securityFindings(manifest, baseline, changedSet) {
 }
 
 /** Files that differ from the baseline: by content hash when the baseline has hashes, otherwise by Git against its commit. */
-function weakenedTitle({ file, removed, skipped, deleted, tests = 0 }) {
-  if (tests)
+function weakenedTitle({ file, removed, skipped, deleted, tests = 0, emptied = 0 }) {
+  const assertions = removed === 1 ? 'an assertion' : removed + ' assertions';
+  const lost = tests === 1 ? 'a test' : tests + ' tests';
+  if (deleted)
     return (
       file +
       ' existed before this session and was deleted, with ' +
-      (tests === 1 ? 'a test' : tests + ' tests') +
+      [removed && assertions, tests && lost].filter(Boolean).join(' and ') +
       ' no other test file has'
     );
-  const assertions = removed === 1 ? 'an assertion' : removed + ' assertions';
-  if (deleted)
-    return file + ' existed before this session and was deleted, with ' + assertions + ' no other test file has';
   const parts = [];
   if (removed)
     parts.push(assertions + ' from before this session ' + (removed === 1 ? 'was' : 'were') + ' removed or changed');
+  if (tests) parts.push(lost + ' from before this session ' + (tests === 1 ? 'was' : 'were') + ' removed');
+  if (emptied)
+    parts.push(
+      emptied === 1
+        ? 'a test from before this session was emptied of its code'
+        : emptied + ' tests from before this session were emptied of their code',
+    );
   if (skipped) parts.push((skipped === 1 ? 'a test is' : skipped + ' tests are') + ' newly skipped');
   return file + ': ' + parts.join(', and ');
 }
@@ -425,7 +431,13 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
 
   const inventory = await validatorInventory(manifest);
   const snapshot = baseline?.files
-    ? { files: baseline.files, behavior: baseline.behavior, validators: baseline.validators, dependencies: 1 }
+    ? {
+        files: baseline.files,
+        behavior: baseline.behavior,
+        validators: baseline.validators,
+        tests: baseline.tests ?? null,
+        dependencies: 1,
+      }
     : null;
   // The inventory lists only files on disk, and Git lists a deleted file apart from the changed ones. A snapshot holds the
   // validators it saw, so it names a deleted one itself; with Git as the only record, the deleted validators are added here.
@@ -491,6 +503,11 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
         (weakened.unread.length > 3 ? ', …' : '') +
         ', so it did not compare what those tests check.',
     );
+  if (weakened.unlisted)
+    coverage.push(
+      'Chalko could not list the files changed or deleted since the session began, so it did not compare what the tests ' +
+        'from before it check.',
+    );
 
   const security = await securityFindings(manifest, baseline, changedSet);
   findings.push(...security.found, ...security.earlier.map(finding => ({ ...finding, preexisting: true })));
@@ -528,6 +545,22 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
     );
     if (regression.status === 'unknown')
       coverage.push('The regression-test rule was not evaluated: ' + regression.reason + '.');
+    if (regression.undecided?.length) {
+      const named = paths => paths.slice(0, 3).join(', ') + (paths.length > 3 ? ', …' : '');
+      const why = new Set((regression.uncompared ?? []).map(({ reason }) => reason));
+      coverage.push(
+        'Chalko could not tell whether the changes to ' +
+          named((regression.uncompared ?? []).map(({ file }) => file)) +
+          ' add a test for ' +
+          named(regression.undecided) +
+          ': ' +
+          [
+            ...(why.has('unread') ? ['the earlier version of a test file could not be read'] : []),
+            ...(why.has('budget') ? ['comparing the test files took more than the matching budget'] : []),
+          ].join(', and ') +
+          '.',
+      );
+    }
     for (const path of [...(regression.uncovered ?? []), ...(regression.notRun ?? [])])
       findings.push({
         key: findingKey('regression', path),

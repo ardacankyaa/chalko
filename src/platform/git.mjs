@@ -50,6 +50,24 @@ export async function commitOf(root, ref, run = git) {
  */
 export const blobAt = (commit, path) => commit + ':./' + path;
 
+// Paths a single ls-tree names: few enough that the command line stays short on every platform.
+const LISTED_PER_CALL = 100;
+
+/**
+ * Which of paths are files in commit's tree, named from root as blobAt names them. A read of a file's earlier version fails
+ * both for a file that was not there and for one Git could not read; this tells the two apart, in one Git process for every
+ * LISTED_PER_CALL paths. Rejects when Git fails, so a file it cannot vouch for is never taken to be new.
+ */
+export async function presentAt(root, commit, paths, run = git) {
+  const listed = new Set();
+  for (let i = 0; i < paths.length; i += LISTED_PER_CALL)
+    for (const name of (
+      await run(root, ['ls-tree', '-z', '--name-only', commit, '--', ...paths.slice(i, i + LISTED_PER_CALL)])
+    ).split('\0'))
+      if (name) listed.add(name);
+  return new Set(paths.filter(path => listed.has(path)));
+}
+
 const sessionPaths = paths =>
   [...new Set(paths.map(path => path.replaceAll('\\', '/')).filter(path => path && sessionWork(path)))].sort();
 

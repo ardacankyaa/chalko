@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { discover } from '../src/project/discovery.mjs';
 import { installHashes } from '../src/project/validators.mjs';
 import { exemptPattern, regressionCoverage } from '../src/project/regression.mjs';
+import { recordTestExpectations } from '../src/project/test-expectations.mjs';
+import { git as realGit } from '../src/platform/git.mjs';
 
 async function gitProject(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-regression-')));
@@ -27,10 +29,23 @@ async function gitProject(t) {
   return { root, base: commit() };
 }
 
-const coverage = async (root, input) => {
+const coverage = async (root, input, run) => {
   const manifest = await discover(root);
-  return regressionCoverage(root, { manifest, hashes: installHashes(manifest), ...input });
+  return regressionCoverage(root, { manifest, hashes: installHashes(manifest), ...input }, run);
 };
+
+/** Git that fails each command whose arguments a predicate names, as a Git that errors or times out does. */
+const failingGit =
+  (...fail) =>
+  async (root, args) => {
+    if (fail.some(failing => failing(args))) throw Error('injected Git failure');
+    return realGit(root, args);
+  };
+/** A read of path's earlier version, by cat-file or show. */
+const reading = path => args =>
+  ['cat-file', 'show'].includes(args[0]) && args.some(arg => String(arg).endsWith(':./' + path));
+const listing = args => args[0] === 'ls-tree';
+const listingDeleted = args => args[0] === 'diff' && args.includes('--diff-filter=D');
 
 test('a comment or layout edit since the Git base needs no test', async t => {
   const { root, base } = await gitProject(t);
@@ -79,6 +94,440 @@ test('a test edited only in its comments is no evidence for a behavior change', 
     "import test from 'node:test';\nimport { total } from './cart.mjs';\ntest('total', () => total([1]));\n",
   );
   assert.equal((await coverage(root, { base })).status, 'covered');
+});
+
+const TESTS =
+  "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './cart.mjs';\n\n" +
+  "test('counts the items', () => {\n  assert.equal(total([1, 2]), 2);\n});\n\n" +
+  "test('an empty cart', () => {\n  assert.equal(total([]), 0);\n});\n";
+
+/** The project with its tests committed, the evidence each change gives from Git and from a prompt snapshot. */
+async function evidenceProject(t, tests = TESTS) {
+  const { root } = await gitProject(t);
+  await writeFile(join(root, 'cart.test.mjs'), tests);
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', 'tests'], {
+    cwd: root,
+  });
+  const base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root }).toString().trim();
+  const before = await discover(root);
+  const snapshot = {
+    files: installHashes(before),
+    behavior: before.behaviorHashes,
+    tests: await recordTestExpectations(root, before),
+  };
+  const reset = () => {
+    execFileSync('git', ['checkout', '-q', '--', '.'], { cwd: root });
+    execFileSync('git', ['clean', '-qfd'], { cwd: root });
+  };
+  /** The test files that count as evidence for the change, by Git and by a snapshot, and the ones that keep tests only. */
+  const evidence = async (change, recorded = snapshot, run = undefined) => {
+    await writeFile(join(root, 'cart.mjs'), 'export function total(items) {\n  return items.length + 0;\n}\n');
+    await change();
+    const results = [await coverage(root, { base }, run), await coverage(root, { base, snapshot: recorded }, run)];
+    reset();
+    return results.map(result => ({
+      status: result.status,
+      tests: result.tests,
+      preserved: result.preserved,
+      ...(result.undecided?.length ? { undecided: result.undecided, uncompared: result.uncompared } : {}),
+    }));
+  };
+  return { root, evidence, snapshot };
+}
+
+test('a test file changed only by renaming, reordering, moving or deleting tests is no evidence for a behavior change', async t => {
+  const { root, evidence } = await evidenceProject(t);
+  const none = test => [
+    { status: 'missing', tests: [], preserved: [test] },
+    { status: 'missing', tests: [], preserved: [test] },
+  ];
+  const write = text => () => writeFile(join(root, 'cart.test.mjs'), text);
+  assert.deepEqual(
+    await evidence(write(TESTS.replace("test('counts the items'", "test('counts every item'"))),
+    none('cart.test.mjs'),
+    'a title renamed',
+  );
+  assert.deepEqual(
+    await evidence(write(TESTS.replace(/\n\ntest\('an empty cart'[^]*$/, '\n'))),
+    none('cart.test.mjs'),
+    'a test deleted',
+  );
+  assert.deepEqual(
+    await evidence(write(TESTS.replace('  assert.equal(total([]), 0);\n', ''))),
+    none('cart.test.mjs'),
+    'an assertion line deleted',
+  );
+  const [head, first, second] = TESTS.split(/\n\n(?=test)/);
+  assert.deepEqual(
+    await evidence(write([head, second.trimEnd(), first].join('\n\n') + '\n')),
+    none('cart.test.mjs'),
+    'tests reordered',
+  );
+  assert.deepEqual(
+    await evidence(write(TESTS + "\ntest('counts again', () => {\n  assert.equal(total([1, 2]), 2);\n});\n")),
+    none('cart.test.mjs'),
+    'a test copied under a new title',
+  );
+  assert.deepEqual(
+    await evidence(async () => {
+      await rm(join(root, 'cart.test.mjs'));
+      await mkdir(join(root, 'test'));
+      await writeFile(join(root, 'test/cart.test.mjs'), TESTS.replace("'./cart.mjs'", "'../cart.mjs'"));
+    }),
+    none('test/cart.test.mjs'),
+    'the file moved, its import following it',
+  );
+});
+
+// A smoke test with two calls on one line, and the assertions of TESTS each on the line of its test.
+const SMOKE_TEST =
+  "import test from 'node:test';\nimport { total } from './cart.mjs';\n\n" +
+  "test('totals without throwing', () => {\n  total([1, 2]); total([]);\n});\n";
+const FLAT_TESTS = TESTS.replace(/\(\) => \{\n {2}([^\n]*)\n\}\);/g, '() => { $1 });');
+
+test('code deleted within a line, a test emptied or a title change that reflows a test is no evidence', async t => {
+  const smoke = await evidenceProject(t, SMOKE_TEST);
+  const none = [
+    { status: 'missing', tests: [], preserved: ['cart.test.mjs'] },
+    { status: 'missing', tests: [], preserved: ['cart.test.mjs'] },
+  ];
+  const write = (root, text) => () => writeFile(join(root, 'cart.test.mjs'), text);
+  for (const [name, text] of [
+    ['the second call on the line removed', SMOKE_TEST.replace(' total([]);', '')],
+    ['the first call on the line removed', SMOKE_TEST.replace('total([1, 2]); ', '')],
+    ['an item of an input removed', SMOKE_TEST.replace('[1, 2]', '[1]')],
+    ['the test emptied', SMOKE_TEST.replace('() => {\n  total([1, 2]); total([]);\n}', '() => {}')],
+    ['the test left with a comment', SMOKE_TEST.replace('total([1, 2]); total([]);', '// total([]);')],
+    [
+      'renamed, its calls put on lines of their own',
+      SMOKE_TEST.replace("'totals without throwing'", "'never throws'").replace(
+        'total([1, 2]); total([]);',
+        'total([1, 2]);\n  total([]);',
+      ),
+    ],
+    [
+      'reformatted without semicolons, in double quotes',
+      SMOKE_TEST.replace('; total', '\n  total').replaceAll(';\n', '\n').replaceAll("'", '"'),
+    ],
+  ])
+    assert.deepEqual(await smoke.evidence(write(smoke.root, text)), none, name);
+
+  const flat = await evidenceProject(t, FLAT_TESTS);
+  assert.match(FLAT_TESTS, /test\('an empty cart', \(\) => \{ assert\.equal\(total\(\[\]\), 0\); \}\);/);
+  assert.deepEqual(
+    await flat.evidence(write(flat.root, TESTS.replace("test('counts the items'", "test('counts every item'"))),
+    none,
+    'a test renamed and reflowed onto lines of its own',
+  );
+  const lines = await evidenceProject(t);
+  assert.deepEqual(
+    await lines.evidence(write(lines.root, FLAT_TESTS.replace("test('an empty cart'", "test('no items'"))),
+    none,
+    'a test renamed and reflowed onto one line',
+  );
+});
+
+test('code a test file did not have is evidence, beside other code on its line or reflowed with it', async t => {
+  const smoke = await evidenceProject(t, SMOKE_TEST);
+  const counted = [
+    { status: 'covered', tests: ['cart.test.mjs'], preserved: [] },
+    { status: 'covered', tests: ['cart.test.mjs'], preserved: [] },
+  ];
+  const write = (root, text) => () => writeFile(join(root, 'cart.test.mjs'), text);
+  for (const [name, text] of [
+    ['a call added beside the others', SMOKE_TEST.replace('total([]);', 'total([]); total([3]);')],
+    ['an input changed', SMOKE_TEST.replace('[1, 2]', '[1, 3]')],
+    // Cut down from a call that stays, it is a call with another input.
+    ['a smaller input beside the one it came from', SMOKE_TEST.replace('total([]);', 'total([]); total([1]);')],
+    [
+      'renamed and reflowed, with a new input',
+      SMOKE_TEST.replace("'totals without throwing'", "'never throws'").replace(
+        'total([1, 2]); total([]);',
+        'total([1, 2]);\n  total([]);\n  total([0]);',
+      ),
+    ],
+  ])
+    assert.deepEqual(await smoke.evidence(write(smoke.root, text)), counted, name);
+
+  // A new test of tokens the file already has, in a new order, checks a new case.
+  const tests = await evidenceProject(t);
+  assert.deepEqual(
+    await tests.evidence(
+      write(tests.root, TESTS + "\ntest('one of two', () => {\n  assert.equal(total([2]), 1);\n});\n"),
+    ),
+    counted,
+    'a new case of known tokens',
+  );
+  const flat = await evidenceProject(t, FLAT_TESTS);
+  assert.deepEqual(
+    await flat.evidence(
+      write(flat.root, TESTS.replace('total([]), 0);\n', 'total([]), 0);\n  assert.equal(total([0]), 1);\n')),
+    ),
+    counted,
+    'reflowed and given an assertion',
+  );
+});
+
+// A smoke test that makes the same call twice, and another test.
+const REPEAT_TEST =
+  "import test from 'node:test';\nimport { total } from './cart.mjs';\n\n" +
+  "test('repeat', () => {\n  total([1, 2]);\n  total([1, 2]);\n});\n\n" +
+  "test('empty', () => {\n  total([]);\n});\n";
+const OTHER_TEST = call =>
+  "import test from 'node:test';\nimport { total } from './cart.mjs';\n\ntest('again', () => {\n  " + call + '\n});\n';
+
+test('one of two copies of a statement cut down, removed, reordered or moved is no evidence', async t => {
+  const { root, evidence } = await evidenceProject(t, REPEAT_TEST);
+  const none = (...files) => [
+    { status: 'missing', tests: [], preserved: files },
+    { status: 'missing', tests: [], preserved: files },
+  ];
+  const write = text => () => writeFile(join(root, 'cart.test.mjs'), text);
+  const ONE_REMOVED = REPEAT_TEST.replace('  total([1, 2]);\n', '');
+  for (const [name, text] of [
+    ['the first of two calls cut down', REPEAT_TEST.replace('total([1, 2]);', 'total([1]);')],
+    ['the second of two calls cut down', REPEAT_TEST.replace('  total([1, 2]);\n});', '  total([1]);\n});')],
+    ['both calls cut down', REPEAT_TEST.replaceAll('[1, 2]', '[1]')],
+    [
+      'one of two calls cut down, the other put on its line',
+      REPEAT_TEST.replace('total([1, 2]);\n  total([1, 2]);', 'total([1]); total([1, 2]);'),
+    ],
+    ['one of two calls removed', ONE_REMOVED],
+    [
+      'one of two calls moved into another test',
+      ONE_REMOVED.replace('  total([]);\n', '  total([]);\n  total([1, 2]);\n'),
+    ],
+    [
+      'one of two calls moved into another test and cut down',
+      ONE_REMOVED.replace('  total([]);\n', '  total([]);\n  total([2]);\n'),
+    ],
+    [
+      'the tests reordered',
+      REPEAT_TEST.replace(/^([^]*?\n\n)(test\('repeat'[^]*?\n\n)(test\('empty'[^]*)$/, '$1$3\n$2').trimEnd() + '\n',
+    ],
+  ])
+    assert.deepEqual(await evidence(write(text)), none('cart.test.mjs'), name);
+  for (const [name, call] of [
+    ['one of two calls moved to another test file', 'total([1, 2]);'],
+    ['one of two calls cut down in another test file', 'total([1]);'],
+  ])
+    assert.deepEqual(
+      await evidence(async () => {
+        await writeFile(join(root, 'cart.test.mjs'), ONE_REMOVED);
+        await writeFile(join(root, 'other.test.mjs'), OTHER_TEST(call));
+      }),
+      none('cart.test.mjs', 'other.test.mjs'),
+      name,
+    );
+});
+
+test('a shorter call beside the calls it came from is evidence, however many copies of them stay', async t => {
+  const counted = file => [
+    { status: 'covered', tests: [file], preserved: [] },
+    { status: 'covered', tests: [file], preserved: [] },
+  ];
+  const repeat = await evidenceProject(t, REPEAT_TEST);
+  const write = (root, text) => () => writeFile(join(root, 'cart.test.mjs'), text);
+  for (const [name, text] of [
+    [
+      'a shorter call beside two that stay',
+      REPEAT_TEST.replace('  total([1, 2]);\n});', '  total([1, 2]);\n  total([1]);\n});'),
+    ],
+    [
+      'a copy and a shorter call beside two that stay',
+      REPEAT_TEST.replace('  total([1, 2]);\n});', '  total([1, 2]);\n  total([1, 2]);\n  total([1]);\n});'),
+    ],
+  ])
+    assert.deepEqual(await repeat.evidence(write(repeat.root, text)), counted('cart.test.mjs'), name);
+  assert.deepEqual(
+    await repeat.evidence(() => writeFile(join(repeat.root, 'other.test.mjs'), OTHER_TEST('total([1]);'))),
+    counted('other.test.mjs'),
+    'a shorter call in a new test file, the two it came from left where they are',
+  );
+  const ONCE = REPEAT_TEST.replace('  total([1, 2]);\n', '');
+  const once = await evidenceProject(t, ONCE);
+  assert.deepEqual(
+    await once.evidence(write(once.root, ONCE.replace('  total([1, 2]);\n', '  total([1, 2]);\n  total([1]);\n'))),
+    counted('cart.test.mjs'),
+    'a shorter call beside the one call it came from',
+  );
+});
+
+// Calls of many digits each, in a seeded order: a call cut down is found among the calls the file had only after reading many
+// others, so comparing every call of the file needs more than the matching budget.
+const DIGIT_ROWS = (() => {
+  let seed = 7;
+  const digit = () => (seed = (seed * 48271) % 2147483647) % 10;
+  return Array.from({ length: 500 }, () => Array.from({ length: 100 }, digit));
+})();
+const MANY_CALLS = rows =>
+  "import test from 'node:test';\nimport { total } from './cart.mjs';\n\ntest('many totals', () => {\n" +
+  rows.map(row => '  total([' + row.join(', ') + ']);\n').join('') +
+  '});\n';
+
+test('a test file that cannot be compared within the matching budget is no evidence, unless it has code no file had', async t => {
+  const { root, evidence } = await evidenceProject(t, MANY_CALLS(DIGIT_ROWS));
+  const write = text => () => writeFile(join(root, 'cart.test.mjs'), text);
+  const cut = DIGIT_ROWS.map(row => row.slice(1));
+  const undecided = {
+    status: 'missing',
+    tests: [],
+    preserved: [],
+    undecided: ['cart.mjs'],
+    uncompared: [{ file: 'cart.test.mjs', reason: 'budget' }],
+  };
+  assert.deepEqual(await evidence(write(MANY_CALLS(cut))), [undecided, undecided], 'a digit cut from every call');
+  const counted = { status: 'covered', tests: ['cart.test.mjs'], preserved: [] };
+  assert.deepEqual(
+    await evidence(write(MANY_CALLS([...cut, [42]]))),
+    [counted, counted],
+    'a digit cut from every call and a call of a number no call had added last',
+  );
+});
+
+test('a test file that adds code it did not have is evidence, a renamed test included', async t => {
+  const { root, evidence } = await evidenceProject(t);
+  const counted = test => [
+    { status: 'covered', tests: [test], preserved: [] },
+    { status: 'covered', tests: [test], preserved: [] },
+  ];
+  const write = text => () => writeFile(join(root, 'cart.test.mjs'), text);
+  assert.deepEqual(
+    await evidence(write(TESTS.replace('0);\n});', '0);\n  assert.equal(total([0]), 1);\n});'))),
+    counted('cart.test.mjs'),
+    'an assertion added to an existing test',
+  );
+  assert.deepEqual(
+    await evidence(write(TESTS.replace('total([1, 2]), 2', 'total([1, 2, 3]), 3'))),
+    counted('cart.test.mjs'),
+    'an input and its expectation changed',
+  );
+  assert.deepEqual(
+    await evidence(
+      write(
+        TESTS.replace("test('an empty cart'", "test('no items'").replace(
+          '0);\n});',
+          '0);\n  assert.equal(total([0]), 1);\n});',
+        ),
+      ),
+    ),
+    counted('cart.test.mjs'),
+    'a test renamed and given an assertion',
+  );
+  assert.deepEqual(
+    await evidence(async () => {
+      await rm(join(root, 'cart.test.mjs'));
+      await mkdir(join(root, 'test'));
+      await writeFile(
+        join(root, 'test/cart.test.mjs'),
+        TESTS.replace("'./cart.mjs'", "'../cart.mjs'") + "\ntest('one', () => {\n  assert.equal(total([7]), 1);\n});\n",
+      );
+    }),
+    counted('test/cart.test.mjs'),
+    'the file moved with a new test',
+  );
+  assert.deepEqual(
+    await evidence(() =>
+      writeFile(
+        join(root, 'one.test.mjs'),
+        "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './cart.mjs';\n\ntest('one', () => {\n  assert.equal(total([7]), 1);\n});\n",
+      ),
+    ),
+    counted('one.test.mjs'),
+    'a new test file',
+  );
+});
+
+test('a snapshot whose test record lacks the statements of a file reads its earlier version from Git', async t => {
+  const { root, evidence, snapshot } = await evidenceProject(t);
+  const renamed = () =>
+    writeFile(join(root, 'cart.test.mjs'), TESTS.replace("test('counts the items'", "test('counts every item'"));
+  const [, fromSnapshot] = await evidence(renamed, { ...snapshot, tests: { ...snapshot.tests, format: 6 } });
+  assert.deepEqual(fromSnapshot, { status: 'missing', tests: [], preserved: ['cart.test.mjs'] });
+  // A record of format 7 kept a statement once however many times it occurred.
+  const [, fromEarlierBuild] = await evidence(renamed, { ...snapshot, tests: { ...snapshot.tests, format: 7 } });
+  assert.deepEqual(fromEarlierBuild, { status: 'missing', tests: [], preserved: ['cart.test.mjs'] });
+});
+
+test('a test file whose earlier version Git fails to read is no evidence, while one Git confirms is new counts', async t => {
+  const { root, evidence, snapshot } = await evidenceProject(t);
+  const preserved = { status: 'missing', tests: [], preserved: ['cart.test.mjs'] };
+  const undecided = file => ({
+    status: 'missing',
+    tests: [],
+    preserved: [],
+    undecided: ['cart.mjs'],
+    uncompared: [{ file, reason: 'unread' }],
+  });
+  const renamed = () =>
+    writeFile(join(root, 'cart.test.mjs'), TESTS.replace("test('counts the items'", "test('counts every item'"));
+  assert.deepEqual(await evidence(renamed), [preserved, preserved], 'Git reads it');
+  // The snapshot holds the statements, so it needs no Git read.
+  assert.deepEqual(
+    await evidence(renamed, snapshot, failingGit(reading('cart.test.mjs'))),
+    [undecided('cart.test.mjs'), preserved],
+    'Git fails to read it',
+  );
+  assert.deepEqual(
+    await evidence(renamed, snapshot, failingGit(reading('cart.test.mjs'), listing)),
+    [undecided('cart.test.mjs'), preserved],
+    'Git fails to read it or list the commit',
+  );
+
+  const added = () =>
+    writeFile(
+      join(root, 'one.test.mjs'),
+      "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './cart.mjs';\n\ntest('one', () => {\n  assert.equal(total([7]), 1);\n});\n",
+    );
+  const counted = { status: 'covered', tests: ['one.test.mjs'], preserved: [] };
+  assert.deepEqual(await evidence(added), [counted, counted], 'a new test file');
+  assert.deepEqual(
+    await evidence(added, snapshot, failingGit(reading('one.test.mjs'))),
+    [counted, counted],
+    'a new test file whose read fails as it would anyway',
+  );
+  assert.deepEqual(
+    await evidence(added, snapshot, failingGit(reading('one.test.mjs'), listing)),
+    [undecided('one.test.mjs'), counted],
+    'a new test file Git cannot confirm is new',
+  );
+
+  // A moved file is compared with the file it came from: without that file's earlier version, its code cannot be told old.
+  const moved = async () => {
+    await rm(join(root, 'cart.test.mjs'));
+    await mkdir(join(root, 'test'));
+    await writeFile(join(root, 'test/cart.test.mjs'), TESTS.replace("'./cart.mjs'", "'../cart.mjs'"));
+  };
+  const kept = { status: 'missing', tests: [], preserved: ['test/cart.test.mjs'] };
+  assert.deepEqual(await evidence(moved), [kept, kept], 'the file moved');
+  assert.deepEqual(
+    await evidence(moved, snapshot, failingGit(reading('cart.test.mjs'))),
+    [undecided('test/cart.test.mjs'), kept],
+    'the file moved, Git failing to read where it was',
+  );
+  assert.deepEqual(
+    await evidence(moved, snapshot, failingGit(listingDeleted)),
+    [undecided('test/cart.test.mjs'), kept],
+    'the file moved, Git failing to list deleted files',
+  );
+});
+
+test('a test file whose earlier version cannot be read is no evidence, and the behavior file is undecided', async t => {
+  const { root, snapshot } = await evidenceProject(t);
+  await writeFile(join(root, 'cart.mjs'), 'export function total(items) {\n  return items.length + 0;\n}\n');
+  await writeFile(join(root, 'cart.test.mjs'), TESTS.replace('0);\n});', '0);\n  assert.equal(total([0]), 1);\n});'));
+  // No Git commit to read it from, and a record of another format.
+  const result = await coverage(root, { snapshot: { ...snapshot, tests: { ...snapshot.tests, format: 6 } } });
+  assert.deepEqual(
+    { status: result.status, tests: result.tests, undecided: result.undecided, uncompared: result.uncompared },
+    {
+      status: 'missing',
+      tests: [],
+      undecided: ['cart.mjs'],
+      uncompared: [{ file: 'cart.test.mjs', reason: 'unread' }],
+    },
+  );
+  assert.deepEqual(result.uncovered, [], 'it is not reported as having no test');
 });
 
 test('a test under checks/added counts only when a check runs it', async t => {

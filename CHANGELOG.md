@@ -7,6 +7,37 @@
 - MCP `run_check` on a server started without `--trust-checks` says to restart the server with
   `chalko mcp <folder> --trust-checks`, instead of telling the agent to install a hook that would not authorize it. The
   Stop hook keeps its own instruction.
+- A test with no assertion Chalko reads, such as a smoke test that passes when the code does not throw, is reported when
+  it is removed from a test file that keeps other tests. Before, only deleting the whole file was seen, so a product
+  broken for an empty cart with only its failing smoke test removed ended Verified. A test renamed, edited, given an
+  assertion or moved to another test file a required check runs is kept; one of two tests with the same title removed, or
+  one moved into a skipped suite or out of what the checks run, is reported. Test records from earlier versions are not
+  compared; Git gives the earlier version instead.
+- Such a test emptied of its code while keeping its title, left as `() => {}`, with only a comment, `return`, `pass` or a
+  docstring, is reported as a weakened test, with the regression rule on or off. A test that was empty already checked
+  nothing, so removing it is not reported.
+- A test file changed only by renaming, deleting, emptying, reordering, reformatting, copying or moving tests, or renamed
+  itself, no longer meets the regression rule for a behavior change: it keeps the tests there were and adds none. Test
+  files are compared as statements of tokens rather than lines, so deleting a call from a line it shares with another,
+  or a title change that makes a formatter reflow a test, is no new test. A statement counts as often as it occurs, so
+  of two calls of `total([1, 2])`, one cut down to `total([1])`, removed or moved adds nothing, while `total([1])` added
+  beside both is a new case.
+- A changed test file Chalko cannot compare with its earlier version, because that version cannot be read or the
+  comparison takes more than its matching budget, no longer counts as a new test. The result is Needs review, and Chalko
+  says it could not tell whether the changes add a test. Before, a deletion-only edit to a file of many long calls could
+  pass the budget and end Verified.
+- A Git read of a test file's earlier version that fails, as when Git errors or times out, is no longer taken to mean the
+  file is new. Before, a behavior change with only a test title renamed, or a smoke test removed from a file with
+  assertions, ended Verified with `chalko check` or MCP `run_check` when that read failed. A file counts as new only when
+  Git lists it as not in the commit; otherwise its earlier version is unread, and the result is Needs review with a note
+  saying so. The same holds when Git cannot list the files changed or deleted since the commit.
+- A Node test summary in the part of a long check output that is left out is read even when the output arrives in chunks
+  that end inside a character. Before, a chunk that ended one or two bytes into the three-byte `ℹ` of the spec reporter
+  made that summary line unreadable, so a wrapper that printed a failing report and exited 0 could end Verified,
+  depending on how the operating system split the output. A summary that the first or last 512 KiB of the output cut is
+  also read whole now, and a character at the edge of either part is no longer replaced with `�`.
+- An assertion ends at its own semicolon or closing bracket, so a test written on one line, or two assertions on a line,
+  compare the same as on lines of their own: reflowing a test is no longer reported as a changed assertion.
 
 ## 2.0.4 (2026-12-21)
 

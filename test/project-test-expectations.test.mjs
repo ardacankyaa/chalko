@@ -9,10 +9,13 @@ import { decide } from '../src/gate/decide.mjs';
 import { parseGateOptions } from '../src/gate/options.mjs';
 import { discover } from '../src/project/discovery.mjs';
 import { installHashes } from '../src/project/validators.mjs';
+import { git as realGit } from '../src/platform/git.mjs';
 import {
   declarationsOf,
   expectationsOf,
+  recordedTestPieces,
   recordTestExpectations,
+  testPieces,
   weakenedTests,
 } from '../src/project/test-expectations.mjs';
 
@@ -46,6 +49,101 @@ async function sinceCommit(p) {
     .filter(Boolean);
   return weakenedTests(p.root, { baseline: { head: p.head, files: null }, hashes: installHashes(manifest), changed });
 }
+
+/**
+ * Git that fails the commands fail names, as a Git that errors or times out does: each entry is a command and, for a read of an
+ * earlier version, the path it reads.
+ */
+const failingGit =
+  (...fail) =>
+  async (root, args) => {
+    for (const [command, path] of fail)
+      if (args[0] === command && (!path || args.some(arg => String(arg).endsWith(':./' + path))))
+        throw Error('injected ' + command + ' failure');
+    return realGit(root, args);
+  };
+
+/** sinceCommit with Git that fails as failingGit says. */
+async function sinceCommitWith(p, ...fail) {
+  const manifest = await discover(p.root);
+  const changed = execFileSync('git', ['ls-files', '--modified', '--others', '--exclude-standard'], { cwd: p.root })
+    .toString()
+    .split('\n')
+    .filter(Boolean);
+  const state = { baseline: { head: p.head, files: null }, hashes: installHashes(manifest), changed };
+  return weakenedTests(p.root, state, failingGit(...fail));
+}
+
+// A test file with an assertion and a smoke test that has none.
+const MIXED_TEST =
+  "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './cart.mjs';\n\n" +
+  "test('totals', () => {\n  assert.equal(total([1, 2]), 3);\n});\n\n" +
+  "test('an empty cart totals without throwing', () => {\n  total([]);\n});\n";
+const NO_SMOKE = MIXED_TEST.replace(/\n\ntest\('an empty cart[^]*$/, '\n');
+
+test('a test file whose earlier version Git fails to read is unread, not new, while one Git confirms new is compared', async t => {
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': MIXED_TEST,
+  });
+  await p.write('cart.test.mjs', NO_SMOKE);
+  const removed = { file: 'cart.test.mjs', removed: 0, skipped: 0, deleted: false, tests: 1 };
+  assert.deepEqual(await sinceCommitWith(p), { weakened: [removed], unread: [] }, 'Git reads it');
+  assert.deepEqual(
+    await sinceCommitWith(p, ['show', 'cart.test.mjs']),
+    { weakened: [], unread: ['cart.test.mjs'] },
+    'Git fails to read it',
+  );
+  assert.deepEqual(
+    await sinceCommitWith(p, ['show', 'cart.test.mjs'], ['ls-tree']),
+    { weakened: [], unread: ['cart.test.mjs'] },
+    'Git fails to read it or list the commit',
+  );
+
+  // A new test file is not at the commit: Git confirms it, so a skip in it is still read.
+  await p.write('cart.test.mjs', MIXED_TEST);
+  await p.write('new.test.mjs', "import test from 'node:test';\n\ntest.skip('later', () => {});\n");
+  const skip = { file: 'new.test.mjs', removed: 0, skipped: 1, deleted: false };
+  assert.deepEqual(await sinceCommitWith(p), { weakened: [skip], unread: [] }, 'a new file');
+  assert.deepEqual(
+    await sinceCommitWith(p, ['show', 'new.test.mjs']),
+    { weakened: [skip], unread: [] },
+    'a new file whose read fails as it would anyway',
+  );
+  assert.deepEqual(
+    await sinceCommitWith(p, ['show', 'new.test.mjs'], ['ls-tree']),
+    { weakened: [], unread: ['new.test.mjs'] },
+    'a new file Git cannot confirm is new is unread, not compared',
+  );
+});
+
+test('when Git cannot list what changed or was deleted since the commit, that is said, not taken as nothing', async t => {
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': MIXED_TEST,
+    'smoke.test.mjs':
+      "import test from 'node:test';\nimport { total } from './cart.mjs';\n\ntest('smoke', () => {\n  total([]);\n});\n",
+  });
+  await p.rm('smoke.test.mjs');
+  const hashes = installHashes(await discover(p.root));
+  const baseline = { head: p.head, files: null };
+  const gone = { file: 'smoke.test.mjs', removed: 0, skipped: 0, deleted: true, tests: 1 };
+  // The changed files without the deleted one, which the comparison asks Git for.
+  assert.deepEqual(await weakenedTests(p.root, { baseline, hashes, changed: [] }), { weakened: [gone], unread: [] });
+  assert.deepEqual(await weakenedTests(p.root, { baseline, hashes, changed: [] }, failingGit(['diff'])), {
+    weakened: [],
+    unread: [],
+    unlisted: true,
+  });
+  // What changed is not known at all.
+  assert.deepEqual(await weakenedTests(p.root, { baseline, hashes, changed: null }), {
+    weakened: [],
+    unread: [],
+    unlisted: true,
+  });
+});
 
 test('an assertion is the whole statement, compared without formatting, in the common test styles', () => {
   const multiLine = expectationsOf('assert.equal(\n  total([{ price: 4, quantity: 5 }]),\n  20,\n);\n');
@@ -101,6 +199,100 @@ test('an assertion is the whole statement, compared without formatting, in the c
     ).skips,
     8,
   );
+});
+
+test('an assertion ends at its own bracket, so the rest of a line or another assertion on it is not part of it', () => {
+  const lines = expectationsOf(
+    "test('a', () => {\n  assert.equal(total([]), 0);\n  assert.ok(ready);\n});\n",
+  ).assertions;
+  assert.deepEqual(lines, ['assert.equal(total([]),0)', 'assert.ok(ready)']);
+  assert.deepEqual(
+    expectationsOf("test('a', () => { assert.equal(total([]), 0); assert.ok(ready); });\n").assertions,
+    lines,
+    'a test on one line',
+  );
+  assert.deepEqual(
+    expectationsOf("test('a', () => assert.equal(total([]), 0));\n").assertions,
+    ['assert.equal(total([]),0)'],
+    'the body of an arrow',
+  );
+  assert.deepEqual(
+    expectationsOf('expect(total([]))\n  .toBe(0);\n').assertions,
+    expectationsOf('expect(total([])).toBe(0);\n').assertions,
+    'a method on the next line',
+  );
+});
+
+test('a test file is read as statements of tokens, the same however it is laid out', () => {
+  const pieces = text => testPieces(text, 'a.test.mjs');
+  const TWO = "test('totals', () => {\n  total([1, 2]);\n  total([]);\n});\n";
+  assert.equal(pieces(TWO).length, 3, 'the test call and its two calls');
+  for (const [name, text] of [
+    ['on one line', "test('totals', () => { total([1, 2]); total([]); });\n"],
+    ['without semicolons, in double quotes', 'test("totals", () => {\n  total([1, 2])\n  total([])\n})\n'],
+    [
+      'broken over lines with trailing commas',
+      "test(\n  'totals',\n  () => {\n    total([\n      1,\n      2,\n    ]);\n    total([]);\n  },\n);\n",
+    ],
+    ['under another title', TWO.replace('totals', 'never throws')],
+    ['with a comment', TWO.replace('  total([]);', '  // empty\n  total([]); // too')],
+  ])
+    assert.deepEqual(pieces(text), pieces(TWO), name);
+  assert.notDeepEqual(pieces(TWO.replace('[1, 2]', '[1, 3]')), pieces(TWO), 'another input');
+  // A line break after an operator or before a method goes on with the statement.
+  assert.deepEqual(pieces('const sum = 1 +\n  2;\n'), pieces('const sum = 1 + 2;\n'));
+  assert.deepEqual(pieces('expect(sum)\n  .toBe(3);\n'), pieces('expect(sum).toBe(3);\n'));
+  assert.deepEqual(pieces('const re = /a\\/b/;\n'), pieces('const re = /a\\/b/\n'), 'a regular expression');
+  // In Python a line break ends a statement outside brackets, and a block's header ends at its colon.
+  const PY = 'def test_totals():\n    total([1, 2])\n    total([])\n';
+  assert.equal(testPieces(PY, 'test_a.py').length, 3);
+  assert.deepEqual(
+    testPieces('def test_totals():\n    total([1, 2]); total([])\n', 'test_a.py'),
+    testPieces(PY, 'test_a.py'),
+  );
+  assert.deepEqual(
+    testPieces('def test_totals():\n    total([\n        1,\n        2,\n    ])\n    total([])\n', 'test_a.py'),
+    testPieces(PY, 'test_a.py'),
+  );
+});
+
+test('a test record holds the statements of each test file as testPieces reads them, in a file of many tokens too', async t => {
+  const many = Array.from({ length: 100 }, (_, i) => '  total([' + i + ']);').join('\n');
+  const text =
+    "import test from 'node:test';\nimport { total } from './cart.mjs';\n\ntest('many', () => {\n" + many + '\n});\n';
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': text,
+  });
+  const record = await recordTestExpectations(p.root, await discover(p.root));
+  assert.ok(record.files['cart.test.mjs'].tokens.length > 64);
+  assert.deepEqual(recordedTestPieces(record, 'cart.test.mjs'), testPieces(text, 'cart.test.mjs'));
+  assert.deepEqual(recordedTestPieces(record, 'other.test.mjs'), [], 'a file the record does not hold had none');
+  assert.equal(recordedTestPieces({ ...record, format: 6 }, 'cart.test.mjs'), null, 'another format');
+  assert.equal(
+    recordedTestPieces({ ...record, format: 7 }, 'cart.test.mjs'),
+    null,
+    'a format that kept each statement once',
+  );
+});
+
+test('a test file is read with each statement as many times as it occurs, in a record too', async t => {
+  const ONCE =
+    "import test from 'node:test';\nimport { total } from './cart.mjs';\n\ntest('repeat', () => {\n  total([1, 2]);\n});\n";
+  const TWICE = ONCE.replace('  total([1, 2]);\n', '  total([1, 2]);\n  total([1, 2]);\n');
+  const once = testPieces(ONCE, 'cart.test.mjs');
+  const twice = testPieces(TWICE, 'cart.test.mjs');
+  const call = testPieces('total([1, 2]);\n', 'cart.test.mjs')[0];
+  assert.deepEqual(twice, [...once, call]);
+  assert.equal(twice.filter(piece => piece.join() === call.join()).length, 2);
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': TWICE,
+  });
+  const record = await recordTestExpectations(p.root, await discover(p.root));
+  assert.deepEqual(recordedTestPieces(record, 'cart.test.mjs'), twice);
 });
 
 test('a changed or removed assertion in a test from before the session is reported; new tests and new assertions are not', async t => {
@@ -479,7 +671,7 @@ test('a record in an earlier format is not compared; Git gives the earlier versi
     weakened: [],
     unread: [],
   });
-  assert.equal((await recordTestExpectations(p.root, now)).format, 6);
+  assert.equal((await recordTestExpectations(p.root, now)).format, 8);
   // A 2.0.2 record (format 2) kept quotes as written, so it is not compared either.
   const older = {
     ...baseline,
@@ -490,6 +682,19 @@ test('a record in an earlier format is not compared; Git gives the earlier versi
     },
   };
   assert.deepEqual((await weakenedTests(p.root, { baseline: older, hashes, changed: ['cart.test.mjs'] })).weakened, []);
+  // A 2.0.4 record (format 6) kept a test's title but not its code, nor the file's lines.
+  const titled = {
+    ...baseline,
+    tests: {
+      format: 6,
+      files: { 'cart.test.mjs': { assertions: ['0123456789abcdef'], hidden: [], skips: 0, declared: [] } },
+      unrecorded: 0,
+    },
+  };
+  assert.deepEqual(
+    (await weakenedTests(p.root, { baseline: titled, hashes, changed: ['cart.test.mjs'] })).weakened,
+    [],
+  );
 });
 
 /** What the Stop hook compares: the record taken at the prompt, and the project now. */
@@ -814,4 +1019,324 @@ test('test declarations are read by title or name in each language, and not from
   assert.deepEqual(declarationsOf('func TestParse(t *testing.T) {\n\tParse("{}")\n}\n', 'a_test.go'), ['TestParse']);
   assert.deepEqual(declarationsOf('#[test]\nfn parses() {\n    parse("{}");\n}\n', 'tests/a.rs'), ['parses']);
   assert.deepEqual(declarationsOf('@Test\npublic void parses() {\n  parse("{}");\n}\n', 'ATest.java'), ['parses']);
+  // A skipped test is declared too, and a test call written in a string is not one.
+  assert.deepEqual(
+    declarationsOf("test.skip('later', () => {});\nxit('never', () => {});\nconst s = \"test('in a string', f)\";\n"),
+    ['later', 'never'],
+  );
+});
+
+// A smoke test beside an assertion: it passes when total() does not throw on an empty cart.
+const SMOKE = "test('an empty cart totals without throwing', () => {\n  total([]);\n});\n";
+const SMOKY = CART_TEST + '\n' + SMOKE;
+
+test('a test with no assertion removed from a file that keeps its other tests is reported', async t => {
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': SMOKY,
+  });
+  const baseline = await promptBaseline(p);
+  const both = async () => ({ git: (await sinceCommit(p)).weakened, stop: await sincePrompt(p, baseline) });
+  const lost = [{ file: 'cart.test.mjs', removed: 0, skipped: 0, deleted: false, tests: 1 }];
+
+  await p.write('cart.test.mjs', CART_TEST);
+  assert.deepEqual(await both(), { git: lost, stop: lost }, 'the smoke test removed');
+
+  // Another test in its place, with another title and body, is a new test and not the old one renamed.
+  await p.write(
+    'cart.test.mjs',
+    CART_TEST + "\ntest('one item', () => {\n  total([{ price: 1, quantity: 1 }]);\n});\n",
+  );
+  assert.deepEqual(await both(), { git: lost, stop: lost }, 'replaced');
+
+  // Skipped where it is: one finding, the new skip.
+  await p.write('cart.test.mjs', CART_TEST + '\n' + SMOKE.replace("test('", "test.skip('"));
+  const skipped = [{ file: 'cart.test.mjs', removed: 0, skipped: 1, deleted: false }];
+  assert.deepEqual(await both(), { git: skipped, stop: skipped }, 'skipped in place');
+
+  // The whole file deleted: its assertion and its smoke test are both gone.
+  await p.rm('cart.test.mjs');
+  const gone = [{ file: 'cart.test.mjs', removed: 1, skipped: 0, deleted: true, tests: 1 }];
+  assert.deepEqual(await both(), { git: gone, stop: gone }, 'deleted');
+});
+
+test('a test with no assertion moved into a suite that was already skipped no longer runs', async t => {
+  const LATER = "\ndescribe.skip('later', () => {\n  test('placeholder', () => {});\n});\n";
+  const head = CART_TEST.replace("import test from 'node:test';", "import test, { describe } from 'node:test';");
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': head + '\n' + SMOKE + LATER,
+  });
+  const baseline = await promptBaseline(p);
+  await p.write(
+    'cart.test.mjs',
+    head + LATER.replace('\n});', '\n  ' + SMOKE.replaceAll('\n', '\n  ').trimEnd() + '\n});'),
+  );
+  const lost = [{ file: 'cart.test.mjs', removed: 0, skipped: 0, deleted: false, tests: 1 }];
+  assert.deepEqual(
+    { git: (await sinceCommit(p)).weakened, stop: await sincePrompt(p, baseline) },
+    { git: lost, stop: lost },
+  );
+});
+
+test('a test with no assertion renamed, edited, given an assertion or moved is kept', async t => {
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': SMOKY,
+    'other.test.mjs': "import test from 'node:test';\n\ntest('other', () => {});\n",
+  });
+  const baseline = await promptBaseline(p);
+  const kept = async (name, change) => {
+    await change();
+    assert.deepEqual(
+      { git: (await sinceCommit(p)).weakened, stop: await sincePrompt(p, baseline) },
+      { git: [], stop: [] },
+      name,
+    );
+    execFileSync('git', ['checkout', '-q', '--', '.'], { cwd: p.root });
+    execFileSync('git', ['clean', '-qfd'], { cwd: p.root });
+  };
+  await kept('title renamed', () => p.write('cart.test.mjs', SMOKY.replace('an empty cart totals', 'no items total')));
+  await kept('body edited, title kept', () =>
+    p.write('cart.test.mjs', SMOKY.replace('total([]);', 'total([], { tax: 0 });')),
+  );
+  await kept('given an assertion', () =>
+    p.write('cart.test.mjs', SMOKY.replace('  total([]);', '  assert.equal(total([]), 0);')),
+  );
+  await kept('reformatted', () =>
+    p.write(
+      'cart.test.mjs',
+      SMOKY.replace(
+        "test('an empty cart totals without throwing', () => {",
+        'test(\n  "an empty cart totals without throwing",\n  () => {',
+      ),
+    ),
+  );
+  await kept('moved to a new file', async () => {
+    await p.write('cart.test.mjs', CART_TEST);
+    await p.write(
+      'test/empty.test.mjs',
+      "import test from 'node:test';\nimport { total } from '../cart.mjs';\n\n" + SMOKE,
+    );
+  });
+  await kept('moved to a new file and renamed', async () => {
+    await p.write('cart.test.mjs', CART_TEST);
+    await p.write(
+      'test/empty.test.mjs',
+      "import test from 'node:test';\nimport { total } from '../cart.mjs';\n\n" +
+        SMOKE.replace('an empty cart', 'no cart'),
+    );
+  });
+  await kept('moved into another existing test file', async () => {
+    await p.write('cart.test.mjs', CART_TEST);
+    await p.write(
+      'other.test.mjs',
+      "import test from 'node:test';\nimport { total } from './cart.mjs';\n\ntest('other', () => {});\n\n" + SMOKE,
+    );
+  });
+  await kept('the file renamed', async () => {
+    await p.rm('cart.test.mjs');
+    await p.write('test/cart.test.mjs', SMOKY.replace("'./cart.mjs'", "'../cart.mjs'"));
+  });
+});
+
+test('a test with no assertion emptied of its code is reported, its title kept or not', async t => {
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': SMOKY,
+  });
+  const baseline = await promptBaseline(p);
+  const both = async () => ({ git: (await sinceCommit(p)).weakened, stop: await sincePrompt(p, baseline) });
+  const emptied = [{ file: 'cart.test.mjs', removed: 0, skipped: 0, deleted: false, emptied: 1 }];
+  const callback = "test('an empty cart totals without throwing', () => {\n  total([]);\n});";
+  for (const [name, now] of [
+    ['an empty body', "test('an empty cart totals without throwing', () => {});"],
+    ['a body left with a comment', "test('an empty cart totals without throwing', () => {\n  // total([]);\n});"],
+    ['a body left with return', "test('an empty cart totals without throwing', () => {\n  return;\n});"],
+    ['a body that is undefined', "test('an empty cart totals without throwing', () => undefined);"],
+    ['an empty function', "test('an empty cart totals without throwing', async function () {});"],
+    ['no function at all', "test('an empty cart totals without throwing');"],
+  ]) {
+    await p.write('cart.test.mjs', SMOKY.replace(callback, now));
+    assert.deepEqual(await both(), { git: emptied, stop: emptied }, name);
+  }
+  // Renamed as well, it is another test, and the old one is gone.
+  await p.write('cart.test.mjs', SMOKY.replace(callback, "test('no items', () => {});"));
+  const lost = [{ file: 'cart.test.mjs', removed: 0, skipped: 0, deleted: false, tests: 1 }];
+  assert.deepEqual(await both(), { git: lost, stop: lost }, 'renamed and emptied');
+  // An empty test elsewhere with its title does not stand in for it.
+  await p.write('cart.test.mjs', CART_TEST);
+  await p.write(
+    'empty.test.mjs',
+    "import test from 'node:test';\n\ntest('an empty cart totals without throwing', () => {});\n",
+  );
+  assert.deepEqual(await both(), { git: lost, stop: lost }, 'moved and emptied');
+});
+
+test('a test with no assertion reformatted, moved into a helper or emptied after its code moved is not emptied', async t => {
+  const EMPTY = "test('a placeholder', () => {});\n";
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': SMOKY + '\n' + EMPTY,
+  });
+  const baseline = await promptBaseline(p);
+  const kept = async (name, change) => {
+    await change();
+    assert.deepEqual(
+      { git: (await sinceCommit(p)).weakened, stop: await sincePrompt(p, baseline) },
+      { git: [], stop: [] },
+      name,
+    );
+    execFileSync('git', ['checkout', '-q', '--', '.'], { cwd: p.root });
+    execFileSync('git', ['clean', '-qfd'], { cwd: p.root });
+  };
+  const callback = '() => {\n  total([]);\n}';
+  await kept('its code on one line', () =>
+    p.write('cart.test.mjs', (SMOKY + '\n' + EMPTY).replace(callback, '() => { total([]); }')),
+  );
+  await kept('its code in a helper it calls', () =>
+    p.write(
+      'cart.test.mjs',
+      (SMOKY + '\n' + EMPTY)
+        .replace(callback, 'totalsNothing')
+        .replace("test('an empty cart", "const totalsNothing = () => total([]);\n\ntest('an empty cart"),
+    ),
+  );
+  await kept('its code moved to a test of its title in another file', async () => {
+    await p.write('cart.test.mjs', (SMOKY + '\n' + EMPTY).replace(callback, '() => {}'));
+    await p.write('empty.test.mjs', "import test from 'node:test';\nimport { total } from './cart.mjs';\n\n" + SMOKE);
+  });
+  // A test that was empty already checked nothing: removing it removes nothing.
+  await kept('a test that was empty removed', () => p.write('cart.test.mjs', SMOKY));
+});
+
+test('a test with no assertion emptied is reported in Go and Python files too', async t => {
+  const GO = 'package cart\n\nimport "testing"\n\nfunc TestEmpty(t *testing.T) {\n\tTotal([]Item{})\n}\n';
+  const PY = 'from cart import total\n\n\ndef test_empty():\n    """Totals an empty cart."""\n    total([])\n';
+  const p = await project(t, { 'cart.go': 'package cart\n', 'cart_test.go': GO, 'cart.py': '', 'test_cart.py': PY });
+  const emptied = file => [{ file, removed: 0, skipped: 0, deleted: false, emptied: 1 }];
+  await p.write('cart_test.go', GO.replace('\tTotal([]Item{})\n', ''));
+  await p.write('test_cart.py', PY.replace('    total([])\n', ''));
+  assert.deepEqual(
+    (await sinceCommit(p)).weakened,
+    [...emptied('cart_test.go'), ...emptied('test_cart.py')],
+    'a docstring left',
+  );
+  await p.write('test_cart.py', PY.replace('    total([])\n', '    pass\n'));
+  assert.deepEqual((await sinceCommit(p)).weakened, [...emptied('cart_test.go'), ...emptied('test_cart.py')], 'pass');
+});
+
+test('tests with the same title are counted, so one of them removed is reported', async t => {
+  const suite = (name, items) =>
+    `describe('${name}', () => {\n  it('does not throw', () => {\n    total(${items});\n  });\n});\n`;
+  const TWINS =
+    "import { describe, it } from 'node:test';\nimport { total } from './cart.mjs';\n\n" +
+    suite('empty', '[]') +
+    '\n' +
+    suite('free', '[{ price: 0, quantity: 1 }]');
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': TWINS,
+  });
+  assert.deepEqual(declarationsOf(TWINS, 'cart.test.mjs'), ['does not throw', 'does not throw']);
+  const baseline = await promptBaseline(p);
+  const both = async () => ({ git: (await sinceCommit(p)).weakened, stop: await sincePrompt(p, baseline) });
+
+  await p.write('cart.test.mjs', TWINS.replace(/\ndescribe\('free'[^]*$/, ''));
+  const lost = [{ file: 'cart.test.mjs', removed: 0, skipped: 0, deleted: false, tests: 1 }];
+  assert.deepEqual(await both(), { git: lost, stop: lost }, 'one of the two removed');
+
+  // The same title on the other one does not keep it: its body is not the removed test's.
+  await p.write('cart.test.mjs', TWINS.replace(/\ndescribe\('empty'[^]*?\n\}\);\n/, ''));
+  assert.deepEqual(await both(), { git: lost, stop: lost }, 'the other removed');
+
+  await p.write(
+    'cart.test.mjs',
+    TWINS.replace("it('does not throw', () => {\n    total([]);", "it('never throws', () => {\n    total([]);"),
+  );
+  assert.deepEqual(await both(), { git: [], stop: [] }, 'one renamed');
+
+  await p.write('cart.test.mjs', TWINS.replace(/\ndescribe\('free'[^]*$/, ''));
+  await p.write(
+    'test/free.test.mjs',
+    "import { describe, it } from 'node:test';\nimport { total } from '../cart.mjs';\n\n" +
+      suite('free', '[{ price: 0, quantity: 1 }]'),
+  );
+  assert.deepEqual(await both(), { git: [], stop: [] }, 'one moved');
+});
+
+test('a test with no assertion moved out of what the checks run is reported; where the selection is unknown it is kept', async t => {
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': SMOKY,
+  });
+  await p.write('cart.test.mjs', CART_TEST);
+  await p.write('empty.test.mjs', "import test from 'node:test';\nimport { total } from './cart.mjs';\n\n" + SMOKE);
+  const manifest = await discover(p.root);
+  const hashes = installHashes(manifest);
+  const check = command => [{ id: 'test', required: true, command, cwd: '', files: [], scripts: [] }];
+  const weakened = async entries =>
+    (
+      await weakenedTests(p.root, {
+        baseline: { head: p.head, files: null },
+        hashes,
+        changed: ['cart.test.mjs', 'empty.test.mjs'],
+        entries,
+      })
+    ).weakened;
+  assert.deepEqual(await weakened(check(['node', '--test', 'cart.test.mjs'])), [
+    { file: 'cart.test.mjs', removed: 0, skipped: 0, deleted: false, tests: 1 },
+  ]);
+  assert.deepEqual(await weakened(check(['node', '--test', 'cart.test.mjs', 'empty.test.mjs'])), []);
+  assert.deepEqual(await weakened(check(['node', '--test'])), []);
+  assert.deepEqual(await weakened(check(['make', 'test'])), []);
+});
+
+test('a weakened test file names what it lost', async t => {
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': SMOKY,
+  });
+  const gate = parseGateOptions(['--harness', 'claude', '--allow-untested']).options;
+  const baseline = await captureBaseline(p.root);
+  const titles = async () =>
+    (await evaluate({ root: p.root, baseline, options: { ...gate, trustChecks: false } })).findings
+      .filter(finding => finding.kind === 'test')
+      .map(finding => finding.title);
+  await p.write('cart.test.mjs', CART_TEST);
+  assert.deepEqual(await titles(), ['cart.test.mjs: a test from before this session was removed']);
+  await p.write('cart.test.mjs', CART_TEST.replace(', 20);', ', 4);'));
+  assert.deepEqual(await titles(), [
+    'cart.test.mjs: an assertion from before this session was removed or changed, and a test from before this session was removed',
+  ]);
+  await p.rm('cart.test.mjs');
+  assert.deepEqual(await titles(), [
+    'cart.test.mjs existed before this session and was deleted, with an assertion and a test no other test file has',
+  ]);
+  await p.write('cart.test.mjs', SMOKY.replace('() => {\n  total([]);\n}', '() => {}'));
+  assert.deepEqual(await titles(), ['cart.test.mjs: a test from before this session was emptied of its code']);
+});
+
+test('a test with no assertion Chalko reads is followed in Go and Python files too', async t => {
+  const GO =
+    'package cart\n\nimport "testing"\n\nfunc TestTotal(t *testing.T) {\n\tif Total(nil) != 0 {\n\t\tt.Fatal("not zero")\n\t}\n}\n\n' +
+    'func TestEmpty(t *testing.T) {\n\tTotal([]Item{})\n}\n';
+  const PY =
+    'from cart import total\n\n\ndef test_total():\n    assert total([]) == 0\n\n\ndef test_empty():\n    total([])\n';
+  const p = await project(t, { 'cart.go': 'package cart\n', 'cart_test.go': GO, 'cart.py': '', 'test_cart.py': PY });
+  const lost = file => [{ file, removed: 0, skipped: 0, deleted: false, tests: 1 }];
+  await p.write('cart_test.go', GO.replace(/\n\nfunc TestEmpty[^]*$/, '\n'));
+  await p.write('test_cart.py', PY.replace(/\n\n\ndef test_empty[^]*$/, '\n'));
+  assert.deepEqual((await sinceCommit(p)).weakened, [...lost('cart_test.go'), ...lost('test_cart.py')]);
+  await p.write('cart_test.go', GO.replace('TestEmpty', 'TestNoItems'));
+  await p.write('test_cart.py', PY.replace('def test_empty', 'def test_no_items'));
+  assert.deepEqual((await sinceCommit(p)).weakened, [], 'renamed');
 });

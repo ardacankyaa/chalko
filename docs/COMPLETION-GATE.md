@@ -33,7 +33,7 @@ so an agent's own commits stay in; a `base` it passes must be that commit or an 
 | Config pin        | `chalko.config.json` no longer matches the hash `install-hooks` recorded (Blocked)                              |
 | Project checks    | a required check exits non-zero, times out or cannot run, reports a failed test, or passes with no test passing |
 | Validators        | the session edited a validator: a check script, criteria file, tool config or dependency file                   |
-| Existing tests    | a test from before the session lost an assertion, gained a skip, or was deleted without a move                  |
+| Existing tests    | a test from before the session lost an assertion, gained a skip, was emptied, or was removed without a move     |
 | Regression rule   | a changed behavior file has no added or changed test that references it and a check runs                        |
 | Rendered UI       | a measured problem is over its threshold, an assertion or a journey fails                                       |
 | Security          | a key, token, hidden character or unpinned MCP server is in what the project would commit                       |
@@ -67,7 +67,9 @@ code alone; it is never Needs review for that reason.
 
 A check's output past 1 MiB does not stop it. It runs to its end, and Chalko keeps the first and last 512 KiB and, from the
 part in between, the lines of Node's test summaries, so a long log neither fails a passing check nor hides a failure the
-runner reported.
+runner reported. A summary is read the same however the output arrives: a chunk that ends inside a character, such as the
+three-byte `ℹ` of the spec reporter, does not change it, and neither does a summary that the first or last 512 KiB
+would cut.
 
 A check whose script delegates to another command the gate cannot see through (for example a workspace task through
 `nx`) is reported as unable to run, with the reason. Configure its exact argv instead. A check whose program cannot start,
@@ -94,18 +96,27 @@ could make failing work pass:
 Test files are not validators: the regression rule needs the agent to add and update tests. Instead, the gate compares
 each test file that existed before the session with its earlier version. An assertion is a statement that starts with a
 common assertion call (`assert…`, `expect(…)`, `self.assert…`, `t.is(…)`, `require.X(…)`, `.should` and others), read to
-its closing bracket and compared without whitespace outside literals, so reformatting is not a change. In JavaScript,
-TypeScript and Python, `'a'` and `"a"` are the same literal. Commented-out assertions count as removed, and so does an
-existing assertion whose expected value changed: the gate cannot tell an update from a loosening, so a person decides. An
+its own semicolon or closing bracket, or at the end of its line unless a method goes on on the next, and compared
+without whitespace outside literals, so reformatting is not a change: a test written on one line, and two assertions on a
+line, read as on lines of their own. In JavaScript, TypeScript and Python, `'a'` and `"a"` are the same literal.
+Commented-out assertions count as removed, and so does an existing assertion whose expected value changed: the gate
+cannot tell an update from a loosening, so a person decides. An
 assertion that reads a constant of its file, as `assert.equal(total, EXPECTED)` beside `const EXPECTED = 20`, holds that
 constant's value, so turning it into `4` is a change too. Only a name defined once in the file with a literal value counts:
 a number, string, boolean, null, or a list or object of those. A setup value, such as `const cart = makeCart()`, can
 change without the assertions that read it counting as changed. New
 test files and new tests are fine, and so is an assertion moved to another test file a required check runs. One moved
 into a test file the checks leave out, as `node --test cart.test.mjs` leaves out `total.test.mjs`, no longer runs and
-counts as removed. A test file with no assertion Chalko reads, such as a smoke test that passes when the code does not
-throw, is followed by its tests' names: deleting it is reported unless the same tests are declared in another changed test
-file a required check runs. Where a check may run tests in a way Chalko cannot read, such as a test wrapper script or `make test`,
+counts as removed. A test with no assertion Chalko reads, such as a smoke test that passes when the code does not throw,
+is followed by its declaration, in a file that keeps other tests as in one deleted. Removing it is reported unless a test
+with its title or its code is still in the file, or is new in another changed test file a required check runs. A test
+keeps its title when its code is edited and its code when it is renamed, comments and layout aside; one whose title and
+code both change reads as a test removed and another added. Tests with the same title are counted, so removing one of
+two is reported. One moved into a skipped suite no longer runs and counts as removed; one skipped where it is counts as
+newly skipped. One that keeps its title but no longer runs any code is reported as emptied: its body left empty, with
+only a comment, or with nothing but `return`, `pass`, `undefined`, `null` or a docstring, or a test call left with only its
+title. A test that was empty before checked nothing, so removing it is not reported, and an empty test does not stand in
+for one moved from another file. A test whose code moved into a helper it calls still runs it. Where a check may run tests in a way Chalko cannot read, such as a test wrapper script or `make test`,
 any test file counts as run. A check that runs no tests does not count: `node --check`, or a script that, with the local
 scripts it imports or names, names no test runner, package-manager test script or test file, such as a build script.
 
@@ -137,6 +148,35 @@ Each behavior file changed in the session needs an added or changed test that re
 A reference is a resolved import, the file's path in the test text, a Python module import, a Go test in the same
 package, or for Java, Kotlin, C#, Swift, Rust, Ruby and PHP the file's name as a whole word. It is evidence the test
 exercises the file, not proof.
+
+A test file counts only when it adds to what the tests check. Chalko reads each test file, its comments and its test, suite
+and subtest titles aside, as statements of tokens: a statement ends at a semicolon, at a brace, and at a line break
+between a name, literal or closing bracket and a name or literal that starts the next line, outside parentheses and
+square brackets. Parentheses, commas and semicolons, which a formatter adds and drops, are not tokens, so neither the
+lines nor the layout of a test matter. A statement counts as often as it occurs. A changed test file counts when one of
+its statements is new: neither one that the file or the other test files the session changed or deleted had before, nor
+one of those with tokens deleted where it now occurs fewer times than it did. Keeping or cutting down the tests there
+were is not new evidence: a test renamed, emptied, reordered, reformatted, copied or moved to another test file, a call
+or an item deleted from it, and a test file renamed or moved, do not count for a behavior change, wherever on its line
+the deleted code was. So of two calls of `total([1, 2])`, one cut down to `total([1])`, removed or moved adds nothing.
+A relative path is read as the file it names, so an import that follows a moved test file to its new folder is not new.
+A new assertion, input, expectation or call, and a new test, count, in an existing test file or a new one, and so does
+a statement cut down from one that occurs as often as before, as `total([1])` added beside every `total([1, 2])` there
+was is.
+
+A changed test file Chalko cannot compare with its earlier version is not evidence either: one whose earlier version it
+cannot read, one too large to read now, or one whose comparison takes more than the matching budget, which a file of
+many long statements that share their tokens can. A statement with a token none of the earlier statements has is new at
+once, so a file that has one still counts. A behavior file whose only test is one of these is undecided: Chalko says it
+could not tell, and the result is Needs review without a regression finding.
+
+A test file is new, with nothing before it to compare, only when the prompt snapshot did not hold it or Git lists it as
+not in the session's commit. A read of an earlier version that fails, as when Git errors or times out, is a version
+Chalko could not read, not a new file. For the regression rule that test file is uncompared, and so is a test file that
+adds code while the earlier version of another changed or deleted test file, or the list of deleted test files, is
+missing, since its code may have come from there. For the tests from before the session, Chalko says it could not read
+the earlier version, or could not list what changed or was deleted since the commit. Either way the result is Needs
+review, never Verified on account of a read that failed.
 
 A change to layout alone is not behavior and needs no test: comments, blank lines, spacing between tokens, line breaks
 where the language goes on across them, and in JavaScript, TypeScript and Python the choice of quotes. In JavaScript and
