@@ -8,6 +8,7 @@ import { discover } from '../src/project/discovery.mjs';
 import { installHashes } from '../src/project/validators.mjs';
 import { exemptPattern, regressionCoverage } from '../src/project/regression.mjs';
 import { recordTestExpectations } from '../src/project/test-expectations.mjs';
+import { git as realGit } from '../src/platform/git.mjs';
 
 async function gitProject(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-regression-')));
@@ -28,10 +29,23 @@ async function gitProject(t) {
   return { root, base: commit() };
 }
 
-const coverage = async (root, input) => {
+const coverage = async (root, input, run) => {
   const manifest = await discover(root);
-  return regressionCoverage(root, { manifest, hashes: installHashes(manifest), ...input });
+  return regressionCoverage(root, { manifest, hashes: installHashes(manifest), ...input }, run);
 };
+
+/** Git that fails each command whose arguments a predicate names, as a Git that errors or times out does. */
+const failingGit =
+  (...fail) =>
+  async (root, args) => {
+    if (fail.some(failing => failing(args))) throw Error('injected Git failure');
+    return realGit(root, args);
+  };
+/** A read of path's earlier version, by cat-file or show. */
+const reading = path => args =>
+  ['cat-file', 'show'].includes(args[0]) && args.some(arg => String(arg).endsWith(':./' + path));
+const listing = args => args[0] === 'ls-tree';
+const listingDeleted = args => args[0] === 'diff' && args.includes('--diff-filter=D');
 
 test('a comment or layout edit since the Git base needs no test', async t => {
   const { root, base } = await gitProject(t);
@@ -106,10 +120,10 @@ async function evidenceProject(t, tests = TESTS) {
     execFileSync('git', ['clean', '-qfd'], { cwd: root });
   };
   /** The test files that count as evidence for the change, by Git and by a snapshot, and the ones that keep tests only. */
-  const evidence = async (change, recorded = snapshot) => {
+  const evidence = async (change, recorded = snapshot, run = undefined) => {
     await writeFile(join(root, 'cart.mjs'), 'export function total(items) {\n  return items.length + 0;\n}\n');
     await change();
-    const results = [await coverage(root, { base }), await coverage(root, { base, snapshot: recorded })];
+    const results = [await coverage(root, { base }, run), await coverage(root, { base, snapshot: recorded }, run)];
     reset();
     return results.map(result => ({
       status: result.status,
@@ -433,6 +447,69 @@ test('a snapshot whose test record lacks the statements of a file reads its earl
   // A record of format 7 kept a statement once however many times it occurred.
   const [, fromEarlierBuild] = await evidence(renamed, { ...snapshot, tests: { ...snapshot.tests, format: 7 } });
   assert.deepEqual(fromEarlierBuild, { status: 'missing', tests: [], preserved: ['cart.test.mjs'] });
+});
+
+test('a test file whose earlier version Git fails to read is no evidence, while one Git confirms is new counts', async t => {
+  const { root, evidence, snapshot } = await evidenceProject(t);
+  const preserved = { status: 'missing', tests: [], preserved: ['cart.test.mjs'] };
+  const undecided = file => ({
+    status: 'missing',
+    tests: [],
+    preserved: [],
+    undecided: ['cart.mjs'],
+    uncompared: [{ file, reason: 'unread' }],
+  });
+  const renamed = () =>
+    writeFile(join(root, 'cart.test.mjs'), TESTS.replace("test('counts the items'", "test('counts every item'"));
+  assert.deepEqual(await evidence(renamed), [preserved, preserved], 'Git reads it');
+  // The snapshot holds the statements, so it needs no Git read.
+  assert.deepEqual(
+    await evidence(renamed, snapshot, failingGit(reading('cart.test.mjs'))),
+    [undecided('cart.test.mjs'), preserved],
+    'Git fails to read it',
+  );
+  assert.deepEqual(
+    await evidence(renamed, snapshot, failingGit(reading('cart.test.mjs'), listing)),
+    [undecided('cart.test.mjs'), preserved],
+    'Git fails to read it or list the commit',
+  );
+
+  const added = () =>
+    writeFile(
+      join(root, 'one.test.mjs'),
+      "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './cart.mjs';\n\ntest('one', () => {\n  assert.equal(total([7]), 1);\n});\n",
+    );
+  const counted = { status: 'covered', tests: ['one.test.mjs'], preserved: [] };
+  assert.deepEqual(await evidence(added), [counted, counted], 'a new test file');
+  assert.deepEqual(
+    await evidence(added, snapshot, failingGit(reading('one.test.mjs'))),
+    [counted, counted],
+    'a new test file whose read fails as it would anyway',
+  );
+  assert.deepEqual(
+    await evidence(added, snapshot, failingGit(reading('one.test.mjs'), listing)),
+    [undecided('one.test.mjs'), counted],
+    'a new test file Git cannot confirm is new',
+  );
+
+  // A moved file is compared with the file it came from: without that file's earlier version, its code cannot be told old.
+  const moved = async () => {
+    await rm(join(root, 'cart.test.mjs'));
+    await mkdir(join(root, 'test'));
+    await writeFile(join(root, 'test/cart.test.mjs'), TESTS.replace("'./cart.mjs'", "'../cart.mjs'"));
+  };
+  const kept = { status: 'missing', tests: [], preserved: ['test/cart.test.mjs'] };
+  assert.deepEqual(await evidence(moved), [kept, kept], 'the file moved');
+  assert.deepEqual(
+    await evidence(moved, snapshot, failingGit(reading('cart.test.mjs'))),
+    [undecided('test/cart.test.mjs'), kept],
+    'the file moved, Git failing to read where it was',
+  );
+  assert.deepEqual(
+    await evidence(moved, snapshot, failingGit(listingDeleted)),
+    [undecided('test/cart.test.mjs'), kept],
+    'the file moved, Git failing to list deleted files',
+  );
 });
 
 test('a test file whose earlier version cannot be read is no evidence, and the behavior file is undecided', async t => {

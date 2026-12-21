@@ -26,6 +26,11 @@
   comparison takes more than its matching budget, no longer counts as a new test. The result is Needs review, and Chalko
   says it could not tell whether the changes add a test. Before, a deletion-only edit to a file of many long calls could
   pass the budget and end Verified.
+- A Git read of a test file's earlier version that fails, as when Git errors or times out, is no longer taken to mean the
+  file is new. Before, a behavior change with only a test title renamed, or a smoke test removed from a file with
+  assertions, ended Verified with `chalko check` or MCP `run_check` when that read failed. A file counts as new only when
+  Git lists it as not in the commit; otherwise its earlier version is unread, and the result is Needs review with a note
+  saying so. The same holds when Git cannot list the files changed or deleted since the commit.
 - An assertion ends at its own semicolon or closing bracket, so a test written on one line, or two assertions on a line,
   compare the same as on lines of their own: reflowing a test is no longer reported as a changed assertion.
 

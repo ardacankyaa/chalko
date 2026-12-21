@@ -168,6 +168,14 @@ many long statements that share their tokens can. A statement with a token none 
 once, so a file that has one still counts. A behavior file whose only test is one of these is undecided: Chalko says it
 could not tell, and the result is Needs review without a regression finding.
 
+A test file is new, with nothing before it to compare, only when the prompt snapshot did not hold it or Git lists it as
+not in the session's commit. A read of an earlier version that fails, as when Git errors or times out, is a version
+Chalko could not read, not a new file. For the regression rule that test file is uncompared, and so is a test file that
+adds code while the earlier version of another changed or deleted test file, or the list of deleted test files, is
+missing, since its code may have come from there. For the tests from before the session, Chalko says it could not read
+the earlier version, or could not list what changed or was deleted since the commit. Either way the result is Needs
+review, never Verified on account of a read that failed.
+
 A change to layout alone is not behavior and needs no test: comments, blank lines, spacing between tokens, line breaks
 where the language goes on across them, and in JavaScript, TypeScript and Python the choice of quotes. In JavaScript and
 TypeScript a trailing comma (`['a', 'b',]`, `[{ a: 1 },]`, `f(a,)`) and the brackets of `(x) => x` are layout too, while an

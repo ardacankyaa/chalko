@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { closingQuote, doubleQuoted, rawPrefix } from './behavior.mjs';
 import { readProjectFile } from '../platform/files.mjs';
-import { blobAt, deletedSince, git } from '../platform/git.mjs';
+import { blobAt, deletedSince, git, presentAt } from '../platform/git.mjs';
 import { isTestFile, TEST_FILE } from './test-files.mjs';
 import { testRuns } from './test-runs.mjs';
 
@@ -1062,7 +1062,8 @@ function testPool() {
  *   (protection.mjs checkEntries), whose test selection decides whether a test file runs
  * @param {(cwd: string, args: string[]) => Promise<string>} [run] runs Git
  * @returns {Promise<{ weakened: { file: string, removed: number, skipped: number, deleted: boolean, tests?: number,
- *   emptied?: number }[], unread: string[] }>} unread names files whose earlier version could not be read; tests counts the
+ *   emptied?: number }[], unread: string[], unlisted?: boolean }>} unread names files whose earlier version could not be read,
+ *   and unlisted says Git could not list the files changed or deleted since the commit, so none was compared; tests counts the
  *   tests with no assertion Chalko reads that ran code before and are now neither in the file nor moved to another, emptied
  *   those still there that run no code, and each is there only when it is not zero
  */
@@ -1078,8 +1079,11 @@ export async function weakenedTests(
     candidates = Object.keys(baseline.files).filter(
       path => TEST_FILE.test(path) && baseline.files[path] !== hashes[path],
     );
-  else if (head && changed) {
-    const deleted = await deletedSince(root, head, run).catch(() => []);
+  else if (head) {
+    // Without the files that changed, or those deleted, since the commit, the test files to compare are not known: none is
+    // taken to be unchanged on that account.
+    const deleted = changed ? await deletedSince(root, head, run).catch(() => null) : null;
+    if (!deleted) return { weakened: [], unread: [], unlisted: true };
     candidates = [...new Set([...changed, ...deleted])].filter(path => TEST_FILE.test(path));
   }
   // A test file new in the session is read even when no earlier one changed: a skip in it hides a test all the same.
@@ -1088,6 +1092,7 @@ export async function weakenedTests(
 
   const unread = [];
   const before = new Map();
+  const failed = [];
   for (const path of candidates) {
     // An entry a hold carried from an earlier format lacks the tests it declared, so Git gives that version too.
     if (Array.isArray(record?.[path]?.tests)) before.set(path, record[path]);
@@ -1095,8 +1100,17 @@ export async function weakenedTests(
       // Not in the record (or no record): the version at the session's commit, if the file was there.
       const text = await run(root, ['show', blobAt(head, path)]).catch(() => null);
       if (text !== null) before.set(path, recorded(text, path, runByCheck));
-      else if (record && baseline?.tests?.unrecorded) unread.push(path);
+      // A record of every test file at the prompt that lacks this one says it was no test then.
+      else if (!(record && !baseline?.tests?.unrecorded && !record[path])) failed.push(path);
     } else unread.push(path);
+  }
+  // A read that fails is a file new since the commit only when Git lists it so; one Git could not read was there and is unread.
+  // A file the snapshot held was there at the prompt, so its version then is unread whatever the commit had.
+  if (failed.length) {
+    const present = baseline?.files
+      ? new Set(failed)
+      : await presentAt(root, head, failed, run).catch(() => new Set(failed));
+    unread.push(...failed.filter(path => present.has(path)));
   }
 
   // An assertion moved to another changed or new test file is kept.

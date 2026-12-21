@@ -503,6 +503,11 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
         (weakened.unread.length > 3 ? ', …' : '') +
         ', so it did not compare what those tests check.',
     );
+  if (weakened.unlisted)
+    coverage.push(
+      'Chalko could not list the files changed or deleted since the session began, so it did not compare what the tests ' +
+        'from before it check.',
+    );
 
   const security = await securityFindings(manifest, baseline, changedSet);
   findings.push(...security.found, ...security.earlier.map(finding => ({ ...finding, preexisting: true })));

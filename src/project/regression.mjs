@@ -4,7 +4,7 @@
 // evidence; nor is one Chalko could not compare with its earlier version, which leaves the rule undecided rather than met.
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
-import { blobAt, changedSince, deletedSince, git } from '../platform/git.mjs';
+import { blobAt, changedSince, deletedSince, git, presentAt } from '../platform/git.mjs';
 import { behaviorHash } from './behavior.mjs';
 import { CONFIG_FILE, readConfig } from './config.mjs';
 import { checkEntries, checkTargetFiles } from './protection.mjs';
@@ -117,8 +117,8 @@ async function readTests(root, tests) {
   }
   return texts;
 }
-/** A file's text at base, each path read once and at most MAX_BASE_READS in all: null when it is not there, undefined past the
- * limit. */
+/** A file's text at base, each path read once and at most MAX_BASE_READS in all: null when Git did not give it, which a file
+ * not there and a read that failed both give (presentAt tells them apart), and undefined past the limit. */
 function baseTexts(root, base, run) {
   const read = new Map();
   return path => {
@@ -141,7 +141,10 @@ function baseTexts(root, base, run) {
  * relative path is read as the file it names, so an import that follows a moved file is the same statement. A test renamed,
  * emptied, cut down, reordered, reformatted, copied or moved, and a test file renamed, add nothing. A file whose earlier version
  * cannot be read, that is too large to read now, or whose comparison passes the matching budget is uncompared, with why: it is
- * no evidence, and the rule is not met on its account.
+ * no evidence, and the rule is not met on its account. A file is new only when the snapshot did not hold it or Git lists it as
+ * not at base: a read that failed is a version that cannot be read. Without every earlier version, or without the list of
+ * deleted test files, a file that adds code may have it from one Chalko could not read, so it is uncompared too; one that
+ * adds nothing still adds nothing.
  * @returns {Promise<{ adding: string[], preserved: string[], uncompared: { file: string, reason: 'unread' | 'budget' }[] }>}
  */
 async function newTests(root, tests, texts, { snapshot, base, hashes, run, earlier }) {
@@ -150,19 +153,25 @@ async function newTests(root, tests, texts, { snapshot, base, hashes, run, earli
     ? Object.keys(files).filter(path => TEST_FILE.test(path) && isSnapshotPath(path) && !Object.hasOwn(hashes, path))
     : await deletedSince(root, base, run).then(
         list => list.filter(path => TEST_FILE.test(path)),
-        () => [],
+        () => null,
       );
-  /** The statements a file had when the session started: none when it is new, null when they cannot be read. */
-  const piecesBefore = async path => {
-    if (files && !Object.hasOwn(files, path)) return [];
-    const kept = recordedTestPieces(snapshot?.tests, path);
-    if (kept) return kept;
-    const text = await earlier(path);
-    if (typeof text === 'string') return testPieces(text, path);
-    return text === null && !files ? [] : null;
-  };
+  // The statements each file had when the session started: none when it is new, null when they cannot be read.
   const own = new Map();
-  for (const path of new Set([...tests, ...deleted])) own.set(path, await piecesBefore(path));
+  const read = new Map();
+  for (const path of new Set([...tests, ...(deleted ?? [])])) {
+    const kept = files && !Object.hasOwn(files, path) ? [] : recordedTestPieces(snapshot?.tests, path);
+    if (kept) own.set(path, kept);
+    else read.set(path, await earlier(path));
+  }
+  // A file the snapshot held was there at the prompt, whatever Git says of the commit before it.
+  const failed = files ? [] : [...read].filter(([, text]) => text === null).map(([path]) => path);
+  const present = failed.length ? await presentAt(root, base, failed, run).catch(() => new Set(failed)) : new Set();
+  for (const [path, text] of read)
+    own.set(
+      path,
+      typeof text === 'string' ? testPieces(text, path) : failed.includes(path) && !present.has(path) ? [] : null,
+    );
+  const incomplete = deleted === null || [...own.values()].includes(null);
   const now = new Map(
     tests.filter(path => typeof texts.get(path) === 'string').map(path => [path, testPieces(texts.get(path), path)]),
   );
@@ -180,6 +189,7 @@ async function newTests(root, tests, texts, { snapshot, base, hashes, run, earli
   for (const path of tests) {
     if (own.get(path) === null || !now.has(path)) uncompared.push({ file: path, reason: 'unread' });
     else if (verdict.get(path) === null) uncompared.push({ file: path, reason: 'budget' });
+    else if (verdict.get(path) && incomplete) uncompared.push({ file: path, reason: 'unread' });
     else (verdict.get(path) ? adding : preserved).push(path);
   }
   return { adding, preserved, uncompared };

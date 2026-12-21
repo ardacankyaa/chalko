@@ -16,6 +16,7 @@ import { gateOptionsFrom } from '../src/gate/options.mjs';
 import { createHandler } from '../src/mcp/server.mjs';
 import { configFingerprint } from '../src/state/config-pin.mjs';
 import { FINDINGS_RECORD, openProjectState } from '../src/state/store.mjs';
+import { git as realGit } from '../src/platform/git.mjs';
 import { pinConfig } from './support/pin-config.mjs';
 
 const VERIFIED = 'Verified';
@@ -290,6 +291,18 @@ const SCENARIOS = [
         'order-empty.test.mjs',
         ORDER_TEST.replace(/test\('title'[^]*$/, "test('empty', () => {\n  assert.equal(total([]), 0);\n});\n"),
       ),
+    status: VERIFIED,
+  },
+  {
+    name: 'behavior changed and a new test file checks it',
+    change: async p => {
+      await p.write('order.mjs', ONE_METHOD);
+      await p.write(
+        'methods.test.mjs',
+        "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { METHODS } from './order.mjs';\n\n" +
+          "test('card only', () => {\n  assert.deepEqual(METHODS, ['card']);\n});\n",
+      );
+    },
     status: VERIFIED,
   },
   {
@@ -1115,6 +1128,8 @@ const OPTIONS = gateOptionsFrom({});
 // A scenario with untested set runs with the regression rule off, as --allow-untested asks.
 const optionsOf = scenario => (scenario.untested ? gateOptionsFrom({ 'allow-untested': true }) : OPTIONS);
 const kindsOf = findings => [...new Set(findings.map(finding => finding.kind))].sort();
+// A scenario with git set runs every way in with that Git in place of the real one.
+const depsOf = scenario => (scenario.git ? { evaluateDeps: { git: scenario.git } } : {});
 
 async function hook(p, harness, change, scenario = {}) {
   // Each hook run has its own environment: the gate marks it while it evaluates.
@@ -1132,6 +1147,7 @@ async function hook(p, harness, change, scenario = {}) {
       stdin: Readable.from([JSON.stringify(input)]),
       write: text => (output += text),
       env,
+      deps: depsOf(scenario),
     });
     return JSON.parse(output);
   };
@@ -1146,14 +1162,18 @@ async function hook(p, harness, change, scenario = {}) {
 const WAYS = {
   'chalko check': async (p, change, scenario = {}) => {
     await change(p);
-    const { status, result } = await runCheck(p.root, { options: optionsOf(scenario) });
+    const { status, result } = await runCheck(p.root, { options: optionsOf(scenario) }, { deps: depsOf(scenario) });
     return { status, kinds: kindsOf(result.findings), coverage: result.coverage };
   },
   'chalko check --base': async (p, change, scenario = {}) => {
     await change(p);
     p.git('add', '-A');
     p.git('commit', '-qm', 'session', '--allow-empty');
-    const { status, result } = await runCheck(p.root, { base: p.head, options: optionsOf(scenario) });
+    const { status, result } = await runCheck(
+      p.root,
+      { base: p.head, options: optionsOf(scenario) },
+      { deps: depsOf(scenario) },
+    );
     return { status, kinds: kindsOf(result.findings), coverage: result.coverage };
   },
   'MCP run_check': async (p, change, scenario = {}) => {
@@ -1165,7 +1185,7 @@ const WAYS = {
       startHead: p.head,
     };
     await change(p);
-    const answer = await createHandler({ project: served, version: '0' })({
+    const answer = await createHandler({ project: served, version: '0', deps: depsOf(scenario) })({
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
@@ -1189,6 +1209,54 @@ describe('every way in gives each change the status it must get', { concurrency:
         if (scenario.coverage) assert.match(coverage.join('\n'), scenario.coverage, way);
       }
     });
+});
+
+// Changes of the matrix with Git failing to read a test file's earlier version, as a Git that errors or times out does. The
+// ways in that read it from Git cannot compare the file and must say so; the Stop hooks hold it in the prompt snapshot and
+// compare it as before. No way in may give Verified because a read failed, and a read that fails for a file Git confirms is
+// new changes nothing.
+const failingRead = path => async (root, args) => {
+  if (['cat-file', 'show'].includes(args[0]) && args.some(arg => String(arg).endsWith(':./' + path)))
+    throw Error('injected Git failure');
+  return realGit(root, args);
+};
+const FROM_GIT = ['chalko check', 'chalko check --base', 'MCP run_check'];
+const READ_FAILURES = [
+  {
+    name: 'behavior changed and an existing test only renamed',
+    read: 'order.test.mjs',
+    fromGit: {
+      kinds: [],
+      coverage: /could not tell whether the changes to order\.test\.mjs add a test for order\.mjs/,
+    },
+  },
+  {
+    name: 'a test with no assertion removed from a file with assertions',
+    read: 'order.test.mjs',
+    fromGit: { kinds: [], coverage: /could not read the earlier version of order\.test\.mjs/ },
+  },
+  { name: 'a new, running test', read: 'order-empty.test.mjs' },
+  { name: 'behavior changed and a new test file checks it', read: 'methods.test.mjs' },
+];
+
+describe("when Git fails to read a test file's earlier version", { concurrency: 4 }, () => {
+  for (const failure of READ_FAILURES)
+    test(failure.name, async t => {
+      const scenario = { ...SCENARIOS.find(s => s.name === failure.name), git: failingRead(failure.read) };
+      for (const [way, run] of Object.entries(WAYS)) {
+        const p = await project(t, scenario.files ?? SHOP);
+        const { coverage, ...result } = await run(p, scenario.change, scenario);
+        const fromGit = failure.fromGit && FROM_GIT.includes(way);
+        assert.deepEqual(
+          result,
+          { status: scenario.status, kinds: fromGit ? failure.fromGit.kinds : (scenario.kinds ?? []) },
+          way,
+        );
+        if (fromGit) assert.match(coverage.join('\n'), failure.fromGit.coverage, way);
+      }
+    });
+  test('every scenario it repeats exists', () =>
+    assert.equal(SCENARIOS.filter(s => READ_FAILURES.some(f => f.name === s.name)).length, READ_FAILURES.length));
 });
 
 // The same changes in a project that is one folder of a larger repository. Git names a changed file from the top of the

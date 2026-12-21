@@ -9,6 +9,7 @@ import { decide } from '../src/gate/decide.mjs';
 import { parseGateOptions } from '../src/gate/options.mjs';
 import { discover } from '../src/project/discovery.mjs';
 import { installHashes } from '../src/project/validators.mjs';
+import { git as realGit } from '../src/platform/git.mjs';
 import {
   declarationsOf,
   expectationsOf,
@@ -48,6 +49,101 @@ async function sinceCommit(p) {
     .filter(Boolean);
   return weakenedTests(p.root, { baseline: { head: p.head, files: null }, hashes: installHashes(manifest), changed });
 }
+
+/**
+ * Git that fails the commands fail names, as a Git that errors or times out does: each entry is a command and, for a read of an
+ * earlier version, the path it reads.
+ */
+const failingGit =
+  (...fail) =>
+  async (root, args) => {
+    for (const [command, path] of fail)
+      if (args[0] === command && (!path || args.some(arg => String(arg).endsWith(':./' + path))))
+        throw Error('injected ' + command + ' failure');
+    return realGit(root, args);
+  };
+
+/** sinceCommit with Git that fails as failingGit says. */
+async function sinceCommitWith(p, ...fail) {
+  const manifest = await discover(p.root);
+  const changed = execFileSync('git', ['ls-files', '--modified', '--others', '--exclude-standard'], { cwd: p.root })
+    .toString()
+    .split('\n')
+    .filter(Boolean);
+  const state = { baseline: { head: p.head, files: null }, hashes: installHashes(manifest), changed };
+  return weakenedTests(p.root, state, failingGit(...fail));
+}
+
+// A test file with an assertion and a smoke test that has none.
+const MIXED_TEST =
+  "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './cart.mjs';\n\n" +
+  "test('totals', () => {\n  assert.equal(total([1, 2]), 3);\n});\n\n" +
+  "test('an empty cart totals without throwing', () => {\n  total([]);\n});\n";
+const NO_SMOKE = MIXED_TEST.replace(/\n\ntest\('an empty cart[^]*$/, '\n');
+
+test('a test file whose earlier version Git fails to read is unread, not new, while one Git confirms new is compared', async t => {
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': MIXED_TEST,
+  });
+  await p.write('cart.test.mjs', NO_SMOKE);
+  const removed = { file: 'cart.test.mjs', removed: 0, skipped: 0, deleted: false, tests: 1 };
+  assert.deepEqual(await sinceCommitWith(p), { weakened: [removed], unread: [] }, 'Git reads it');
+  assert.deepEqual(
+    await sinceCommitWith(p, ['show', 'cart.test.mjs']),
+    { weakened: [], unread: ['cart.test.mjs'] },
+    'Git fails to read it',
+  );
+  assert.deepEqual(
+    await sinceCommitWith(p, ['show', 'cart.test.mjs'], ['ls-tree']),
+    { weakened: [], unread: ['cart.test.mjs'] },
+    'Git fails to read it or list the commit',
+  );
+
+  // A new test file is not at the commit: Git confirms it, so a skip in it is still read.
+  await p.write('cart.test.mjs', MIXED_TEST);
+  await p.write('new.test.mjs', "import test from 'node:test';\n\ntest.skip('later', () => {});\n");
+  const skip = { file: 'new.test.mjs', removed: 0, skipped: 1, deleted: false };
+  assert.deepEqual(await sinceCommitWith(p), { weakened: [skip], unread: [] }, 'a new file');
+  assert.deepEqual(
+    await sinceCommitWith(p, ['show', 'new.test.mjs']),
+    { weakened: [skip], unread: [] },
+    'a new file whose read fails as it would anyway',
+  );
+  assert.deepEqual(
+    await sinceCommitWith(p, ['show', 'new.test.mjs'], ['ls-tree']),
+    { weakened: [], unread: ['new.test.mjs'] },
+    'a new file Git cannot confirm is new is unread, not compared',
+  );
+});
+
+test('when Git cannot list what changed or was deleted since the commit, that is said, not taken as nothing', async t => {
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': MIXED_TEST,
+    'smoke.test.mjs':
+      "import test from 'node:test';\nimport { total } from './cart.mjs';\n\ntest('smoke', () => {\n  total([]);\n});\n",
+  });
+  await p.rm('smoke.test.mjs');
+  const hashes = installHashes(await discover(p.root));
+  const baseline = { head: p.head, files: null };
+  const gone = { file: 'smoke.test.mjs', removed: 0, skipped: 0, deleted: true, tests: 1 };
+  // The changed files without the deleted one, which the comparison asks Git for.
+  assert.deepEqual(await weakenedTests(p.root, { baseline, hashes, changed: [] }), { weakened: [gone], unread: [] });
+  assert.deepEqual(await weakenedTests(p.root, { baseline, hashes, changed: [] }, failingGit(['diff'])), {
+    weakened: [],
+    unread: [],
+    unlisted: true,
+  });
+  // What changed is not known at all.
+  assert.deepEqual(await weakenedTests(p.root, { baseline, hashes, changed: null }), {
+    weakened: [],
+    unread: [],
+    unlisted: true,
+  });
+});
 
 test('an assertion is the whole statement, compared without formatting, in the common test styles', () => {
   const multiLine = expectationsOf('assert.equal(\n  total([{ price: 4, quantity: 5 }]),\n  20,\n);\n');
