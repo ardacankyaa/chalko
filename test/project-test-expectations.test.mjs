@@ -174,6 +174,29 @@ test('a test record holds the statements of each test file as testPieces reads t
   assert.deepEqual(recordedTestPieces(record, 'cart.test.mjs'), testPieces(text, 'cart.test.mjs'));
   assert.deepEqual(recordedTestPieces(record, 'other.test.mjs'), [], 'a file the record does not hold had none');
   assert.equal(recordedTestPieces({ ...record, format: 6 }, 'cart.test.mjs'), null, 'another format');
+  assert.equal(
+    recordedTestPieces({ ...record, format: 7 }, 'cart.test.mjs'),
+    null,
+    'a format that kept each statement once',
+  );
+});
+
+test('a test file is read with each statement as many times as it occurs, in a record too', async t => {
+  const ONCE =
+    "import test from 'node:test';\nimport { total } from './cart.mjs';\n\ntest('repeat', () => {\n  total([1, 2]);\n});\n";
+  const TWICE = ONCE.replace('  total([1, 2]);\n', '  total([1, 2]);\n  total([1, 2]);\n');
+  const once = testPieces(ONCE, 'cart.test.mjs');
+  const twice = testPieces(TWICE, 'cart.test.mjs');
+  const call = testPieces('total([1, 2]);\n', 'cart.test.mjs')[0];
+  assert.deepEqual(twice, [...once, call]);
+  assert.equal(twice.filter(piece => piece.join() === call.join()).length, 2);
+  const p = await project(t, {
+    'package.json': '{"scripts":{"test":"node --test"}}',
+    'cart.mjs': CART,
+    'cart.test.mjs': TWICE,
+  });
+  const record = await recordTestExpectations(p.root, await discover(p.root));
+  assert.deepEqual(recordedTestPieces(record, 'cart.test.mjs'), twice);
 });
 
 test('a changed or removed assertion in a test from before the session is reported; new tests and new assertions are not', async t => {
@@ -552,7 +575,7 @@ test('a record in an earlier format is not compared; Git gives the earlier versi
     weakened: [],
     unread: [],
   });
-  assert.equal((await recordTestExpectations(p.root, now)).format, 7);
+  assert.equal((await recordTestExpectations(p.root, now)).format, 8);
   // A 2.0.2 record (format 2) kept quotes as written, so it is not compared either.
   const older = {
     ...baseline,

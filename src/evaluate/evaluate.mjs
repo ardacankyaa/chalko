@@ -540,6 +540,22 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
     );
     if (regression.status === 'unknown')
       coverage.push('The regression-test rule was not evaluated: ' + regression.reason + '.');
+    if (regression.undecided?.length) {
+      const named = paths => paths.slice(0, 3).join(', ') + (paths.length > 3 ? ', …' : '');
+      const why = new Set((regression.uncompared ?? []).map(({ reason }) => reason));
+      coverage.push(
+        'Chalko could not tell whether the changes to ' +
+          named((regression.uncompared ?? []).map(({ file }) => file)) +
+          ' add a test for ' +
+          named(regression.undecided) +
+          ': ' +
+          [
+            ...(why.has('unread') ? ['the earlier version of a test file could not be read'] : []),
+            ...(why.has('budget') ? ['comparing the test files took more than the matching budget'] : []),
+          ].join(', and ') +
+          '.',
+      );
+    }
     for (const path of [...(regression.uncovered ?? []), ...(regression.notRun ?? [])])
       findings.push({
         key: findingKey('regression', path),

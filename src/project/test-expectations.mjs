@@ -679,16 +679,19 @@ function regexEnd(code, i) {
   return -1;
 }
 
-/** The distinct statements of a test file with its comments gone and its titles blanked, each as its tokens. */
+/**
+ * The statements of a test file with its comments gone and its titles blanked, each as its tokens and as many times as the file
+ * has it: two calls of total([1, 2]) are two statements, so one of them cut down is told from one added.
+ */
 function piecesOf(titleless, path, quotes) {
   const { slashes, hashOnly } = syntaxOf(path);
-  const found = new Map();
+  const found = [];
   let piece = [];
   const stack = [];
   let previous = null;
   let broken = false;
   const flush = () => {
-    if (piece.length && !found.has(piece.join('\0'))) found.set(piece.join('\0'), piece);
+    if (piece.length) found.push(piece);
     piece = [];
   };
   const inCall = () => stack.at(-1) === '(' || stack.at(-1) === '[';
@@ -774,12 +777,12 @@ function piecesOf(titleless, path, quotes) {
     } else if (token !== ',') piece.push(token);
   }
   flush();
-  return [...found.values()];
+  return found;
 }
 
 /**
- * The statements of a test file that regressionCoverage compares, each as its tokens digested: a changed test file adds to what
- * the tests check when it has a statement that is not old code (statementPool).
+ * The statements of a test file that regressionCoverage compares, each as its tokens digested and as often as it occurs: a
+ * changed test file adds to what the tests check when it has a statement that is not old code (newStatements).
  */
 export const testPieces = (text, path = '') => readTestFile(text, path).pieces.map(piece => piece.map(tokenDigest));
 
@@ -823,66 +826,94 @@ const indexText = (index, width) => {
   return text;
 };
 
-// How many tokens matching may read for one evaluation: past it, a statement is counted as new, as it was before statements
-// were compared.
+// How many tokens matching may read for one evaluation. Past it, Chalko cannot tell whether a statement it has not found is new,
+// and a file with no other new statement is neither evidence nor counted as adding nothing.
 const MAX_MATCH_STEPS = 4_000_000;
 
 /**
- * Asks of a statement in a changed test file whether it is old code: a statement one of the session's earlier test files had,
- * copied or not, or one of those with tokens deleted when that statement is gone from the files now, as an edit leaves it. So
- * total([2]) is old where total([2]); total([]) lost a call and total([1]) where total([1, 2]) lost an item, but a total([])
- * added beside a total([1]) that stays is a new case. A statement is looked for among those that hold its rarest token, so most
- * are found or ruled out at once.
- * @param {string[][]} earlier the statements of the session's earlier test files
- * @param {string[][]} current the statements of its changed test files now
+ * Tells of each changed test file whether it adds code: true when one of its statements is not old code, false when none is,
+ * and null when Chalko could not tell within MAX_MATCH_STEPS. Old code is a statement the session's earlier test files had,
+ * copied or not, or one of those with tokens deleted where it occurs fewer times now than it did, as an edit leaves it. Each
+ * statement counts as often as it occurs. So total([2]) is old where total([2]); total([]) lost a call, and total([1]) is old
+ * where total([1, 2]) lost an item, or where one of two total([1, 2]) did; but a total([1]) added beside every total([1, 2])
+ * there was is a new case. A statement with a token that none of the statements occurring fewer times holds is new at once, so
+ * every file is first told by those; the rest are looked for among the statements that hold their rarest token.
+ * @param {string[][]} earlier the statements of the session's earlier test files, each as often as it occurs
+ * @param {string[][][]} files the statements of each changed test file to tell now
+ * @param {string[][]} [elsewhere] the statements of the session's other changed test files now, which are there but not told
+ * @returns {(boolean | null)[]}
  */
-export function statementPool(earlier, current) {
+export function newStatements(earlier, files, elsewhere = []) {
   const key = piece => piece.join(' ');
-  const exact = new Set(earlier.map(key));
-  const present = new Set(current.map(key));
-  const gone = [
-    ...new Map(earlier.filter(piece => !present.has(key(piece))).map(piece => [key(piece), piece])).values(),
-  ];
+  const counts = pieces => {
+    const count = new Map();
+    for (const piece of pieces) count.set(key(piece), (count.get(key(piece)) ?? 0) + 1);
+    return count;
+  };
+  const before = counts(earlier);
+  const now = counts([...files.flat(), ...elsewhere]);
+  const fewer = [...new Map(earlier.map(piece => [key(piece), piece])).values()].filter(
+    piece => before.get(key(piece)) > (now.get(key(piece)) ?? 0),
+  );
   const holding = new Map();
-  gone.forEach((piece, n) => {
+  fewer.forEach((piece, n) => {
     for (const token of new Set(piece)) {
       if (!holding.has(token)) holding.set(token, []);
       holding.get(token).push(n);
     }
   });
+  /** true for old code, false for new, undefined when it takes a search */
+  const quick = piece => {
+    if (!piece.length || before.has(key(piece))) return true;
+    return piece.every(token => holding.has(token)) ? undefined : false;
+  };
   let steps = 0;
-  /** @param {string[]} piece */
-  return piece => {
-    if (!piece.length || exact.has(key(piece))) return true;
-    let rarest = null;
+  /** Whether a statement is one that occurs fewer times now with tokens deleted: null past the budget. */
+  const search = piece => {
+    let rarest = [];
     for (const token of new Set(piece)) {
-      const list = holding.get(token);
-      if (!list) return false;
-      if (!rarest || list.length < rarest.length) rarest = list;
+      const list = holding.get(token) ?? [];
+      if (!rarest.length || list.length < rarest.length) rarest = list;
     }
-    for (const n of rarest ?? []) {
-      const before = gone[n];
-      if (before.length <= piece.length) continue;
-      steps += before.length;
-      if (steps > MAX_MATCH_STEPS) return false;
+    for (const n of rarest) {
+      const whole = fewer[n];
+      if (whole.length <= piece.length) continue;
+      steps += whole.length;
+      if (steps > MAX_MATCH_STEPS) return null;
       let at = 0;
-      for (const token of before) if (token === piece[at] && ++at === piece.length) return true;
+      for (const token of whole) if (token === piece[at] && ++at === piece.length) return true;
     }
     return false;
   };
+  const searched = new Map();
+  return files
+    .map(pieces => (pieces.some(piece => quick(piece) === false) ? true : undefined))
+    .map((verdict, i) => {
+      if (verdict) return true;
+      let unsure = false;
+      for (const piece of files[i]) {
+        if (quick(piece) !== undefined) continue;
+        if (!searched.has(key(piece))) searched.set(key(piece), search(piece));
+        const old = searched.get(key(piece));
+        if (old === false) return true;
+        if (old === null) unsure = true;
+      }
+      return unsure ? null : false;
+    });
 }
 
 // Records written before literals were kept intact, before skipped assertions were told apart, before quotes were made one,
 // before an assertion held the constants it reads and ended at its own bracket, or before a test's code and the file's
-// statements were kept, normalize differently or lack what is compared: comparing with one would report unchanged assertions or
-// miss a removed test. A record of another format is not used, and Git gives the earlier version instead.
-const RECORD_FORMAT = 7;
+// statements, each as often as it occurs, were kept, normalize differently or lack what is compared: comparing with one would
+// report unchanged assertions or miss a removed test. A record of another format is not used, and Git gives the earlier version
+// instead.
+const RECORD_FORMAT = 8;
 
 /**
  * What is kept of a test file between evaluations: digests, so the record stays small. tests holds each declared test's title
- * and code, with plain, skipped and empty only when true. pieces holds the file's statements, each token as its index in
- * tokens, the token digests (indexText). test says whether the text is a test; runByCheck that a check names the file, which
- * makes a script without test code the check itself.
+ * and code, with plain, skipped and empty only when true. pieces holds the file's statements in order, a statement as often as
+ * the file has it, each token as its index in tokens, the token digests (indexText). test says whether the text is a test;
+ * runByCheck that a check names the file, which makes a script without test code the check itself.
  */
 const recorded = (text, path, runByCheck = new Set()) => {
   const { assertions, hidden, skips, skipped, names, tests, pieces } = readTestFile(text, path);

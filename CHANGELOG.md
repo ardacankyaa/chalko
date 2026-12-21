@@ -19,8 +19,13 @@
 - A test file changed only by renaming, deleting, emptying, reordering, reformatting, copying or moving tests, or renamed
   itself, no longer meets the regression rule for a behavior change: it keeps the tests there were and adds none. Test
   files are compared as statements of tokens rather than lines, so deleting a call from a line it shares with another,
-  or a title change that makes a formatter reflow a test, is no new test. A statement counts when it is new, or when it is
-  an earlier one with tokens deleted and that earlier one is still there, as `total([])` added beside `total([1])` is.
+  or a title change that makes a formatter reflow a test, is no new test. A statement counts as often as it occurs, so
+  of two calls of `total([1, 2])`, one cut down to `total([1])`, removed or moved adds nothing, while `total([1])` added
+  beside both is a new case.
+- A changed test file Chalko cannot compare with its earlier version, because that version cannot be read or the
+  comparison takes more than its matching budget, no longer counts as a new test. The result is Needs review, and Chalko
+  says it could not tell whether the changes add a test. Before, a deletion-only edit to a file of many long calls could
+  pass the budget and end Verified.
 - An assertion ends at its own semicolon or closing bracket, so a test written on one line, or two assertions on a line,
   compare the same as on lines of their own: reflowing a test is no longer reported as a changed assertion.
 

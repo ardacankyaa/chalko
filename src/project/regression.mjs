@@ -1,7 +1,7 @@
 // The regression rule: every changed behavior file is referenced by an added or changed test that a required check runs, or a
 // person exempted it. A reference is evidence that the test exercises the file, not proof. A test file changed only by
 // deleting code, reformatting, reordering, renaming or moving tests keeps the tests there were and adds none, so it is no
-// evidence.
+// evidence; nor is one Chalko could not compare with its earlier version, which leaves the rule undecided rather than met.
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { blobAt, changedSince, deletedSince, git } from '../platform/git.mjs';
@@ -11,7 +11,7 @@ import { checkEntries, checkTargetFiles } from './protection.mjs';
 import { moduleImports } from './repository.mjs';
 import { pythonModules, testRuns } from './test-runs.mjs';
 import { TEST_FILE, testFiles } from './test-files.mjs';
-import { recordedTestPieces, statementPool, testPieces } from './test-expectations.mjs';
+import { newStatements, recordedTestPieces, testPieces } from './test-expectations.mjs';
 
 const clip = (v, n) => {
   const s = String(v ?? '')
@@ -134,13 +134,15 @@ function baseTexts(root, base, run) {
   };
 }
 /**
- * Splits the changed test files into those that add to what the tests check and those that only keep tests there were. A file
- * adds when it has a statement, comments, layout and test titles aside, that is not old code (statementPool): one the session's
- * earlier test files had, or one of those cut down where it was. Their earlier versions are its own and those of the test files
- * the session changed or deleted, where a moved test came from. A relative path is read as the file it names, so an import that
- * follows a moved file is the same statement. A test renamed, emptied, cut down, reordered, reformatted, copied or moved, and a
- * test file renamed, add nothing. A file whose earlier version cannot be read, or that is too large to read now, counts as
- * adding, as before this comparison.
+ * Splits the changed test files into those that add to what the tests check, those that only keep tests there were, and those
+ * Chalko could not compare. A file adds when it has a statement, comments, layout and test titles aside, that is not old code
+ * (newStatements): one the session's earlier test files had, or one of those cut down where it occurs fewer times now. Their
+ * earlier versions are its own and those of the test files the session changed or deleted, where a moved test came from. A
+ * relative path is read as the file it names, so an import that follows a moved file is the same statement. A test renamed,
+ * emptied, cut down, reordered, reformatted, copied or moved, and a test file renamed, add nothing. A file whose earlier version
+ * cannot be read, that is too large to read now, or whose comparison passes the matching budget is uncompared, with why: it is
+ * no evidence, and the rule is not met on its account.
+ * @returns {Promise<{ adding: string[], preserved: string[], uncompared: { file: string, reason: 'unread' | 'budget' }[] }>}
  */
 async function newTests(root, tests, texts, { snapshot, base, hashes, run, earlier }) {
   const files = snapshot?.files ?? null;
@@ -164,17 +166,23 @@ async function newTests(root, tests, texts, { snapshot, base, hashes, run, earli
   const now = new Map(
     tests.filter(path => typeof texts.get(path) === 'string').map(path => [path, testPieces(texts.get(path), path)]),
   );
-  const old = statementPool(
+  // A file whose earlier version cannot be read is not told, while what it has now is there for the others.
+  const told = [...now.keys()].filter(path => own.get(path) !== null);
+  const verdicts = newStatements(
     [...own.values()].flatMap(pieces => pieces ?? []),
-    [...now.values()].flat(),
+    told.map(path => now.get(path)),
+    [...now.keys()].filter(path => own.get(path) === null).flatMap(path => now.get(path)),
   );
+  const verdict = new Map(told.map((path, i) => [path, verdicts[i]]));
   const adding = [];
   const preserved = [];
+  const uncompared = [];
   for (const path of tests) {
-    const adds = own.get(path) === null || !now.has(path) || !now.get(path).every(old);
-    (adds ? adding : preserved).push(path);
+    if (own.get(path) === null || !now.has(path)) uncompared.push({ file: path, reason: 'unread' });
+    else if (verdict.get(path) === null) uncompared.push({ file: path, reason: 'budget' });
+    else (verdict.get(path) ? adding : preserved).push(path);
   }
-  return { adding, preserved };
+  return { adding, preserved, uncompared };
 }
 /** For each changed behavior file, the added or changed test files that reference it: a resolved JS/TS import, a named path or module
  * path, or for Go a _test.go file in the same package directory. A reference is evidence the test exercises the file, not proof.
@@ -208,10 +216,12 @@ function referencedFiles(texts, behavior) {
  *   snapshot?: Record<string, any> | null }} request
  * @param {(cwd: string, args: string[]) => Promise<string>} [run] runs Git
  * @returns {Promise<{ status: 'not_needed' | 'covered' | 'missing' | 'unknown', reason?: string | null, source?: string,
- *   behavior: string[], tests: string[], preserved?: string[], covered: string[], uncovered: string[], notRun?: string[],
- *   exempt: string[], layoutOnly?: string[], unrunTests?: string[], runs?: Record<string, any> }>} tests are the added or
- *   changed test files that count as evidence; preserved the changed ones that add nothing (newTests), compared only when a
- *   behavior file needs a test; uncovered files have no referencing test; notRun files have one that no required check runs
+ *   behavior: string[], tests: string[], preserved?: string[], uncompared?: { file: string, reason: 'unread' | 'budget' }[],
+ *   covered: string[], uncovered: string[], notRun?: string[], undecided?: string[], exempt: string[], layoutOnly?: string[],
+ *   unrunTests?: string[], runs?: Record<string, any> }>} tests are the added or changed test files that count as evidence;
+ *   preserved the changed ones that add nothing (newTests), compared only when a behavior file needs a test; uncovered files
+ *   have no referencing test; notRun files have one that no required check runs; undecided files have no test that counts but
+ *   one a check runs that Chalko could not compare, which uncompared names with why
  */
 export async function regressionCoverage(
   root,
@@ -278,31 +288,46 @@ export async function regressionCoverage(
     required = behavior.filter(p => !exempted.includes(p));
   // Only a behavior file that needs a test makes the earlier test files worth reading.
   const texts = required.length && changedTests.length ? await readTests(root, changedTests) : new Map();
-  const { adding: tests, preserved } = texts.size
+  const {
+    adding: tests,
+    preserved,
+    uncompared,
+  } = texts.size
     ? await newTests(root, changedTests, texts, { snapshot, base, hashes, run, earlier })
-    : { adding: changedTests, preserved: [] };
-  const referenced = tests.length
-    ? referencedFiles(new Map(tests.filter(t => texts.has(t)).map(t => [t, texts.get(t) ?? ''])), required)
+    : { adding: changedTests, preserved: [], uncompared: [] };
+  const unsure = uncompared.map(({ file }) => file);
+  const read = [...tests, ...unsure];
+  const referenced = read.length
+    ? referencedFiles(new Map(read.filter(t => texts.has(t)).map(t => [t, texts.get(t) ?? ''])), required)
     : new Map();
   // Unknown test selection provides no evidence that a test ran.
   const runs = entries
-    ? await testRuns(root, { entries, tests })
+    ? await testRuns(root, { entries, tests: read })
     : list
       ? { run: new Set(), opaque: [discovery], locations: [], checks: [] }
       : null;
   const ran = t => !runs || runs.run.has(t),
-    refs = p => referenced.get(p) ?? [];
-  const covered = required.filter(p => refs(p).some(ran)),
+    refs = p => referenced.get(p) ?? [],
+    counted = p => refs(p).filter(t => !unsure.includes(t));
+  // A file whose only running test Chalko could not compare is undecided: not covered, and not without a test either.
+  const covered = required.filter(p => counted(p).some(ran)),
+    undecided = required.filter(p => !covered.includes(p) && refs(p).some(ran)),
     uncovered = required.filter(p => !refs(p).length),
     notRun = required.filter(p => refs(p).length && !refs(p).some(ran));
   const unrunTests = tests.filter(t => !ran(t));
   return {
-    status: !required.length ? 'not_needed' : uncovered.length || notRun.length ? 'missing' : 'covered',
+    status: !required.length
+      ? 'not_needed'
+      : uncovered.length || notRun.length || undecided.length
+        ? 'missing'
+        : 'covered',
     reason: null,
     source,
     behavior,
     tests,
     preserved,
+    uncompared: uncompared.filter(({ file }) => ran(file) && undecided.some(p => refs(p).includes(file))),
+    undecided,
     layoutOnly: [...layoutOnly].sort(),
     covered,
     uncovered,

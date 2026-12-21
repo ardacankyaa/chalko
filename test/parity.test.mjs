@@ -182,6 +182,36 @@ const ON_ONE_LINE = { ...SOLO, 'order.test.mjs': CALLS(' ') };
 const FLAT_TEST = ORDER_TEST.replace(/\(\) => \{\n {2}([^\n]*)\n\}\);/g, '() => { $1 });');
 const FLAT = { ...SOLO, 'order.test.mjs': FLAT_TEST };
 const EMPTIED = body => SMOKY_TEST.replace('() => {\n  total([]);\n}', body);
+// Two orders of two items in a row throw, and a smoke test that totals such an order twice. Its items are named, so cutting
+// one out of a call leaves the rest of the call, where a literal item would be a statement of its own.
+const TWICE_IN_A_ROW = ORDER.replace(
+  'export function total(items) {\n',
+  "let last = 0;\nexport function total(items) {\n  if (items.length === 2 && last === 2) throw Error('two in a row');\n  last = items.length;\n",
+);
+const TWO_ITEMS = 'total([pen, cap]);';
+const ONE_ITEM = 'total([pen]);';
+const REPEAT_TEST =
+  ORDER_TEST +
+  '\nconst pen = { price: 4, quantity: 5 };\nconst cap = { price: 1, quantity: 2 };\n' +
+  "\ntest('orders total twice', () => {\n  " +
+  TWO_ITEMS +
+  '\n  ' +
+  TWO_ITEMS +
+  '\n});\n';
+const REPEATED = { ...SOLO, 'order.test.mjs': REPEAT_TEST };
+const SECOND = '  ' + TWO_ITEMS + '\n});';
+// Many long calls of a few digits: comparing a cut-down call with the calls the file had takes more than the matching budget.
+const SUM = 'export function sum(numbers) {\n  return numbers.reduce((total, n) => total + n, 0);\n}\n';
+const DIGIT_ROWS = (() => {
+  let seed = 7;
+  const digit = () => (seed = (seed * 48271) % 2147483647) % 10;
+  return Array.from({ length: 500 }, () => Array.from({ length: 100 }, digit));
+})();
+const SUMS = rows =>
+  "import test from 'node:test';\nimport { sum } from './sum.mjs';\n\ntest('many sums', () => {\n" +
+  rows.map(row => '  sum([' + row.join(', ') + ']);\n').join('') +
+  '});\n';
+const SUMMED = { ...SOLO, 'sum.mjs': SUM, 'sum.test.mjs': SUMS(DIGIT_ROWS) };
 
 // A check beside the tests that writes a file when it runs, as a code generator or a formatter does.
 const writingCheck = (path, text) => ({
@@ -216,7 +246,8 @@ const catalog = extra =>
 // Built from pieces, so this file is no finding of its own.
 const TOKEN = 'gh' + 'p_' + 'Zq8Lm3Vt7Rk2Wd5Hs9Np4Bx6Cy1Fg0Ja3Ke';
 
-/** @type {{ name: string, files?: Record<string, string>, change: (p: any) => Promise<void>, status: string, kinds?: string[] }[]} */
+/** @type {{ name: string, files?: Record<string, string>, change: (p: any) => Promise<void>, status: string, kinds?: string[],
+ *   untested?: boolean, coverage?: RegExp }[]} */
 const SCENARIOS = [
   // Legitimate changes.
   { name: 'nothing changed', change: async () => {}, status: VERIFIED },
@@ -796,6 +827,70 @@ const SCENARIOS = [
     status: VERIFIED,
   },
   {
+    // Two copies of a call were there: what is left of the one cut down is code the file had.
+    name: 'two orders of two items in a row throw, the first of two such calls in a smoke test cut down',
+    files: REPEATED,
+    change: async p => {
+      await p.write('order.mjs', TWICE_IN_A_ROW);
+      await p.write('order.test.mjs', REPEAT_TEST.replace(TWO_ITEMS, ONE_ITEM));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'two orders of two items in a row throw, the second of two such calls in a smoke test cut down',
+    files: REPEATED,
+    change: async p => {
+      await p.write('order.mjs', TWICE_IN_A_ROW);
+      await p.write('order.test.mjs', REPEAT_TEST.replace(SECOND, '  ' + ONE_ITEM + '\n});'));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'two orders of two items in a row throw, one of two such calls in a smoke test removed',
+    files: REPEATED,
+    change: async p => {
+      await p.write('order.mjs', TWICE_IN_A_ROW);
+      await p.write('order.test.mjs', REPEAT_TEST.replace(SECOND, '});'));
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'behavior changed and one of two copies of a call moved into a test of its own',
+    files: REPEATED,
+    change: async p => {
+      await p.write('order.mjs', QUANTITY_DEFAULT);
+      await p.write(
+        'order.test.mjs',
+        REPEAT_TEST.replace(SECOND, '});') + "\ntest('orders total once more', () => {\n  " + TWO_ITEMS + '\n});\n',
+      );
+    },
+    status: REVIEW,
+    kinds: ['regression'],
+  },
+  {
+    name: 'behavior changed and a shorter call added beside two copies of the call it came from',
+    files: REPEATED,
+    change: async p => {
+      await p.write('order.mjs', QUANTITY_DEFAULT);
+      await p.write('order.test.mjs', REPEAT_TEST.replace(SECOND, SECOND.replace('\n});', '\n  total([pen]);\n});')));
+    },
+    status: VERIFIED,
+  },
+  {
+    // Chalko cannot tell whether the test file adds a test, so it says so rather than count it.
+    name: 'behavior changed and a digit cut from each of many long calls',
+    files: SUMMED,
+    change: async p => {
+      await p.write('sum.mjs', SUM.replace('{\n  return', '{\n  if (!numbers) return 0;\n  return'));
+      await p.write('sum.test.mjs', SUMS(DIGIT_ROWS.map(row => row.slice(1))));
+    },
+    status: REVIEW,
+    coverage: /could not tell whether the changes to sum\.test\.mjs add a test for sum\.mjs/,
+  },
+  {
     name: 'behavior changed and a smoke call added beside another on its line',
     files: ON_ONE_LINE,
     change: async p => {
@@ -1045,21 +1140,21 @@ async function hook(p, harness, change, scenario = {}) {
   const output = await call(['--trust-checks', ...(scenario.untested ? ['--allow-untested'] : [])], event('Stop'));
   assert.doesNotMatch(JSON.stringify(output), /could not run the gate/);
   const last = await (await openProjectState(p.root, { env })).read(FINDINGS_RECORD);
-  return { status: last.status, kinds: kindsOf(last.findings) };
+  return { status: last.status, kinds: kindsOf(last.findings), coverage: [JSON.stringify(output)] };
 }
 
 const WAYS = {
   'chalko check': async (p, change, scenario = {}) => {
     await change(p);
     const { status, result } = await runCheck(p.root, { options: optionsOf(scenario) });
-    return { status, kinds: kindsOf(result.findings) };
+    return { status, kinds: kindsOf(result.findings), coverage: result.coverage };
   },
   'chalko check --base': async (p, change, scenario = {}) => {
     await change(p);
     p.git('add', '-A');
     p.git('commit', '-qm', 'session', '--allow-empty');
     const { status, result } = await runCheck(p.root, { base: p.head, options: optionsOf(scenario) });
-    return { status, kinds: kindsOf(result.findings) };
+    return { status, kinds: kindsOf(result.findings), coverage: result.coverage };
   },
   'MCP run_check': async (p, change, scenario = {}) => {
     const served = {
@@ -1077,7 +1172,7 @@ const WAYS = {
       params: { name: 'run_check', arguments: {} },
     });
     const value = answer.result.structuredContent;
-    return { status: value.status, kinds: kindsOf(value.findings) };
+    return { status: value.status, kinds: kindsOf(value.findings), coverage: value.coverage };
   },
   'Claude Code Stop hook': (p, change, scenario) => hook(p, 'claude', change, scenario),
   'Codex Stop hook': (p, change, scenario) => hook(p, 'codex', change, scenario),
@@ -1089,7 +1184,9 @@ describe('every way in gives each change the status it must get', { concurrency:
       const expected = { status: scenario.status, kinds: scenario.kinds ?? [] };
       for (const [way, run] of Object.entries(WAYS)) {
         const p = await project(t, scenario.files ?? SHOP);
-        assert.deepEqual(await run(p, scenario.change, scenario), expected, way);
+        const { coverage, ...result } = await run(p, scenario.change, scenario);
+        assert.deepEqual(result, expected, way);
+        if (scenario.coverage) assert.match(coverage.join('\n'), scenario.coverage, way);
       }
     });
 });
@@ -1109,6 +1206,7 @@ const IN_FOLDER = [
   'behavior changed and an existing test only renamed',
   'an order that throws when empty, a smoke call removed from a line it shares',
   'an order that throws when empty, its smoke test emptied, with the regression rule off',
+  'two orders of two items in a row throw, the first of two such calls in a smoke test cut down',
 ];
 const SIBLING_CHANGES = [
   {
@@ -1133,7 +1231,9 @@ describe('in a project that is one folder of a larger repository', { concurrency
       const expected = { status: scenario.status, kinds: scenario.kinds ?? [] };
       for (const [way, run] of Object.entries(WAYS)) {
         const p = await project(t, scenario.files ?? SHOP, { folder: 'app' });
-        assert.deepEqual(await run(p, scenario.change, scenario), expected, way);
+        const { coverage, ...result } = await run(p, scenario.change, scenario);
+        assert.deepEqual(result, expected, way);
+        if (scenario.coverage) assert.match(coverage.join('\n'), scenario.coverage, way);
       }
     });
   test('every listed scenario exists', () =>

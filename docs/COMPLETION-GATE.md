@@ -151,15 +151,22 @@ A test file counts only when it adds to what the tests check. Chalko reads each 
 and subtest titles aside, as statements of tokens: a statement ends at a semicolon, at a brace, and at a line break
 between a name, literal or closing bracket and a name or literal that starts the next line, outside parentheses and
 square brackets. Parentheses, commas and semicolons, which a formatter adds and drops, are not tokens, so neither the
-lines nor the layout of a test matter. A changed test file counts when one of its statements is new: neither one that
-the file or the other test files the session changed or deleted had before, nor one of those with tokens deleted when
-that earlier statement is no longer there. Keeping or cutting down the tests there were is not new evidence: a test
-renamed, emptied, reordered, reformatted, copied or moved to another test file, a call or an item deleted from it, and a
-test file renamed or moved, do not count for a behavior change, wherever on its line the deleted code was. A relative
-path is read as the file it names, so an import that follows a moved test file to its new folder is not new. A new
-assertion, input, expectation or call, and a new test, count, in an existing test file or a new one, and so does a
-statement cut down from one that is still there, as `total([])` added beside `total([1])` is. A test file whose earlier
-version Chalko cannot read counts as before.
+lines nor the layout of a test matter. A statement counts as often as it occurs. A changed test file counts when one of
+its statements is new: neither one that the file or the other test files the session changed or deleted had before, nor
+one of those with tokens deleted where it now occurs fewer times than it did. Keeping or cutting down the tests there
+were is not new evidence: a test renamed, emptied, reordered, reformatted, copied or moved to another test file, a call
+or an item deleted from it, and a test file renamed or moved, do not count for a behavior change, wherever on its line
+the deleted code was. So of two calls of `total([1, 2])`, one cut down to `total([1])`, removed or moved adds nothing.
+A relative path is read as the file it names, so an import that follows a moved test file to its new folder is not new.
+A new assertion, input, expectation or call, and a new test, count, in an existing test file or a new one, and so does
+a statement cut down from one that occurs as often as before, as `total([1])` added beside every `total([1, 2])` there
+was is.
+
+A changed test file Chalko cannot compare with its earlier version is not evidence either: one whose earlier version it
+cannot read, one too large to read now, or one whose comparison takes more than the matching budget, which a file of
+many long statements that share their tokens can. A statement with a token none of the earlier statements has is new at
+once, so a file that has one still counts. A behavior file whose only test is one of these is undecided: Chalko says it
+could not tell, and the result is Needs review without a regression finding.
 
 A change to layout alone is not behavior and needs no test: comments, blank lines, spacing between tokens, line breaks
 where the language goes on across them, and in JavaScript, TypeScript and Python the choice of quotes. In JavaScript and
