@@ -17,19 +17,64 @@ const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 const MAX_STATEMENT_LINES = 30;
 
-// assert(…), assert.equal(…), assertEquals(…), Assert.AreEqual(…), assert_eq!(…), Python's and Ruby's bare assert, expect(…),
-// self.assertX(…), $this->assertX(…), ava's t.is(…), testify's require.X(…), chai's .should.
+// How an assertion starts. A name before a dot, as in t.assert.equal(…), is part of the statement, so another object asserted on
+// is a change.
+const ASSERTION = [
+  // assert(…), assertEquals(…), refute_equal(…), alone or called on an object: self.assertEqual(…), JUnit's
+  // Assertions.assertEquals(…), np.testing.assert_allclose(…), a Python mock's send.assert_called_once_with(…).
+  /(?<![\w$.])(?:[\w$]+\??\.)*(?:assert|refute)\w*\s*\(/,
+  // assert.equal(…), Assert.AreEqual(…), node:test's t.assert.equal(…), sinon.assert.calledOnce(…), CollectionAssert.AreEqual(…).
+  /(?<![\w$.])(?:[\w$]+\??\.)*(?:classic|collection|string)?assert\s*\./,
+  // Rust's assert_eq!(…) and debug_assert!(…), and Python's, Ruby's and Elixir's bare assert and refute.
+  /(?<![\w$.])(?:\w+_)?assert\w*!/,
+  /(?<![\w$.])(?:assert|refute)\w*\s+[^\s=:,;)}\].+*/%<>&|^?]/,
+  // expect(…), RSpec's expect { … }, Vitest's and Playwright's expect.soft(…) and expect.poll(…), GoogleTest's EXPECT_EQ(…).
+  /(?<![\w$.])expect(?:_\w+|\.(?:soft|poll|element))?\s*[({]/,
+  /\$this->assert\w*\s*\(/,
+  // ava's t.is(…), tap's and tape's t.equal(…).
+  /(?<![\w$.])t\.(?:is|not|deepEqual|notDeepEqual|true|false|truthy|falsy|throws|throwsAsync|like|regex)\s*\(/,
+  /(?<![\w$.])t\.(?:equals?|notEqual|strictEqual|deepEquals|(?:not|strict)?same|ok|notOk|match|notMatch|doesNotMatch|ifError|rejects|resolves|doesNotThrow)\s*\(/,
+  // testify's require.X(…), pytest.raises(…), Swift's XCTAssertEqual(…).
+  /(?<![\w$.])require\.[A-Z]\w*\s*\(/,
+  /(?<![\w$.])pytest\.(?:raises|warns)\s*\(/,
+  /(?<![\w$.])XCT(?:Assert\w*|Unwrap|Fail)\s*\(/,
+  // chai's .should, Spring's .andExpect(…), and an assertion on what a call or an index gives: mocks[0].assert_called().
+  /\.(?:should\b|(?:assert|andExpect)\w*\s*\()/,
+];
+// SuperTest's .expect(200) and chai.expect(…). Only in JavaScript and TypeScript: Rust's .expect("…") unwraps a value.
+const SCRIPT_ASSERTION = /\.expect\s*\(/;
+const SCRIPT = /\.[cm]?[jt]sx?$/i;
+const joined = forms => forms.map(form => form.source).join('|');
+const assertionsIn = path => new RegExp(joined(SCRIPT.test(path) ? [...ASSERTION, SCRIPT_ASSERTION] : ASSERTION), 'gi');
 // An import of an assertion library is not an assertion, and one in a comment is not there: commenting it out removes it. A
 // line that starts with * is the inside of a block comment whose opening was cut off. A longer name that starts with assert is an
 // assertion only when it is called: assertions.push(…) and assertCount += 1 are not.
 const IMPORT = /^\s*(?:import|export|from|use|using)\b/;
 const CONTINUATION = /^\s*\*/;
-const ASSERTION =
-  /(?<![\w$.])(?:assert\s*\.|assert\w*(?:!|\s*\(|\s+[^\s=:,;)}\].+*/%<>&|^?])|expect\s*\(|(?:self|this)\.assert\w*\s*\(|\$this->assert\w*\s*\(|t\.(?:is|not|deepEqual|notDeepEqual|true|false|truthy|falsy|throws|throwsAsync|like|regex)\s*\(|require\.[A-Z]\w*\s*\()|\.should\b/i;
-// test.skip, it.todo, describe.only (which skips the others), xit(…), { skip: true } and { todo: true }, node:test's t.skip()
-// and t.todo(), pytest and unittest skips, JUnit @Disabled/@Ignore, Go's t.Skip, Rust's #[ignore].
-const SKIP =
-  /\b(?:it|test|describe|context|suite)\.(?:skip|todo|only)\b|(?<![\w$.])x(?:it|describe|test)\s*\(|(?<![\w$.])(?:t|ctx)\.(?:skip|todo)\s*\(|\b(?:skip|todo)\s*:\s*(?:true|['"`])|@pytest\.mark\.(?:skip|skipif|xfail)\b|@unittest\.skip|\bpytest\.skip\s*\(|@(?:Ignore|Disabled)\b|\bt\.Skip(?:Now|f)?\s*\(|#\[ignore\]/g;
+const SKIP = new RegExp(
+  joined([
+    // test.skip, it.todo, describe.only (which skips the others), test.skipIf(…)(…), Playwright's test.fixme, and Vitest's fails
+    // and Jest's failing, which pass when the test does not, also after a modifier, as in test.concurrent.skip.
+    /\b(?:it|test|describe|context|suite)(?:\.(?:concurrent|sequential|serial|parallel))*\.(?:skip|skipIf|runIf|todo|only|fixme|fails|failing)\b/,
+    // xit(…), and fit('…', () => …), which skips the others (skipMarkers tells it from a project's own fit function).
+    /(?<![\w$.])x(?:it|describe|test|context|specify)\s*\(/,
+    /(?<![\w$.])f(?:it|describe|context)\s*\(\s*(?=['"`])/,
+    // node:test's t.skip() and t.todo(), { skip: true } and { todo: true }.
+    /(?<![\w$.])(?:t|ctx)\.(?:skip|todo)\s*\(/,
+    /\b(?:skip|todo)\s*:\s*(?:true|['"`])/,
+    // pytest and unittest.
+    /@pytest\.mark\.(?:skip|skipif|xfail)\b/,
+    /@unittest\.(?:skip|expectedFailure)/,
+    /\bpytest\.(?:skip|xfail)\s*\(/,
+    /\bself\.skipTest\s*\(/,
+    /\braise\s+(?:unittest\.)?SkipTest\b/,
+    // JUnit's @Disabled and @Ignore, Go's t.Skip, Rust's #[ignore] and #[ignore = "…"].
+    /@(?:Ignore|Disabled)\b/,
+    /\bt\.Skip(?:Now|f)?\s*\(/,
+    /#\[ignore\b/,
+  ]),
+  'g',
+);
 
 const digest = statement => createHash('sha256').update(statement).digest('hex').slice(0, 16);
 // A token is only looked up among the tokens of the same files, so a short digest keeps the record small; two tokens that share
@@ -44,7 +89,7 @@ const tokenDigest = token => createHash('sha256').update(token).digest('base64ur
 const DECLARATIONS = [
   {
     pattern:
-      /(?<![\w$.])(?:xit|xtest|test|it|specify)(?:\.(?:only|concurrent|serial|skip|todo))?\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\\n])*)\1/dg,
+      /(?<![\w$.])(?:xit|xtest|test|it|specify)(?:\.(?:only|concurrent|sequential|serial|skip|todo|fixme|fails|failing))*\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\\n])*)\1/dg,
     code: 'call',
   },
   { pattern: /^[ \t]*(?:async[ \t]+)?def[ \t]+(test\w*)/dgm, code: 'indented' },
@@ -401,9 +446,9 @@ function nameOf(bare, at, python) {
 }
 
 // Each skip marker and what it hides: [start, end] offsets of the test, suite or function it skips. test.skip(…) and xit(…) skip
-// their call; { skip: … } the call it is an option of; a decorator or attribute (@pytest.mark.skip, @Disabled, #[ignore]) the
-// definition after it; pytest.skip(…), t.skip() and t.Skip() the rest of the block they run in. .only skips the other tests and
-// hides none here.
+// their call, and test.skipIf(condition)(…) and test.skip.each(table)(…) the call after it; { skip: … } the call it is an option
+// of; a decorator or attribute (@pytest.mark.skip, @Disabled, #[ignore]) the definition after it; pytest.skip(…), t.skip() and
+// t.Skip() the rest of the block they run in. .only and fit(…) skip the other tests and hide none here.
 function skipMarkers(bare, path) {
   const python = syntaxOf(path).hashOnly;
   const markers = [];
@@ -412,14 +457,20 @@ function skipMarkers(bare, path) {
     const marker = match[0];
     let region = null;
     let name = null;
-    if (/\.only$/.test(marker)) {
+    if (/\.only$|^f\w+\s*\(/.test(marker)) {
       const open = bare.indexOf('(', at);
+      // A project can have a function named fit, as in fit('linear', points): a focused test is given a function to run.
+      if (/^f/.test(marker) && !(SCRIPT.test(path) && /=>|\bfunction\b/.test(bare.slice(open, closing(bare, open)))))
+        continue;
       markers.push({ at, region: null, name: open >= 0 ? firstArgument(bare, open) : lineOf(bare, at) });
       continue;
     }
-    if (/^(?:\w+\.(?:skip|todo)|x\w+\s*\()$/.test(marker)) {
-      const open = bare.indexOf('(', at);
+    if (/^(?:[\w.]+\.(?:skip|skipIf|runIf|todo|fixme|fails|failing)|x\w+\s*\()$/.test(marker)) {
+      let open = bare.indexOf('(', at);
       if (open >= 0) {
+        const after = closing(bare, open) + 1;
+        const second = /^\s*\(/.exec(bare.slice(after, after + 80));
+        if (second) open = after + second[0].length - 1;
         region = [at, closing(bare, open)];
         // t.skip() and ctx.todo() skip the test they run in; test.skip('title', …) and xit('title', …) name the test.
         name = /^(?:t|ctx)\./.test(marker) ? nameOf(bare, at, python) : firstArgument(bare, open);
@@ -555,7 +606,7 @@ function readTestFile(text, path) {
   const hidden = [];
   // Where each assertion starts, in order, so a test's code can be asked whether it holds one.
   const positions = [];
-  const found = new RegExp(ASSERTION.source, 'gi');
+  const found = assertionsIn(path);
   for (let from = 0; from < code.length;) {
     const lineStart = lineStartOf(code, from);
     const next = code.indexOf('\n', from);
@@ -912,8 +963,9 @@ export function newStatements(earlier, files, elsewhere = []) {
 // before an assertion held the constants it reads and ended at its own bracket, or before a test's code and the file's
 // statements, each as often as it occurs, were kept, normalize differently or lack what is compared: comparing with one would
 // report unchanged assertions or miss a removed test. One written before a file's tokens and statements were each kept as one
-// string reads them differently. A record of another format is not used, and Git gives the earlier version instead.
-const RECORD_FORMAT = 9;
+// string reads them differently, and one written before assertions called on an object were read lacks them. A record of another
+// format is not used, and Git gives the earlier version instead.
+const RECORD_FORMAT = 10;
 
 /**
  * What is kept of a test file between evaluations: digests, so the record stays small. tests holds each declared test's title

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCheck } from '../src/cli/check.mjs';
@@ -76,6 +76,45 @@ test('a validator renamed away counts as deleted under its old name', async t =>
   assert.deepEqual(
     validators(result).map(([file]) => file),
     ['AGENTS.md'],
+  );
+});
+
+// Where Windows gives no right to create a link, a checkout holds a plain file with the link's target in it, and only the index
+// says that it is a link.
+async function replaceWithLink({ root, git }, path, target) {
+  await rm(join(root, path));
+  try {
+    await symlink(target, join(root, path));
+  } catch (error) {
+    if (process.platform !== 'win32' || error.code !== 'EPERM') throw error;
+    await writeFile(join(root, path), target);
+    git('config', 'core.symlinks', 'false');
+    git('update-index', '--cacheinfo', '120000,' + git('hash-object', '-w', path).trim() + ',' + path);
+  }
+}
+
+test('a validator or a test replaced by a link since the commit is reported', async t => {
+  const p = await project(t);
+  await mkdir(join(p.root, 'test'));
+  await writeFile(
+    join(p.root, 'test/cart.test.mjs'),
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from '../cart.mjs';\n" +
+      "test('totals', () => assert.equal(total([1]), 1));\n",
+  );
+  p.git('add', '-A');
+  p.git('commit', '-qm', 'test the cart');
+  assert.equal((await runCheck(p.root, { options: OPTIONS })).status, 'Verified');
+
+  await replaceWithLink(p, 'AGENTS.md', 'docs/BRIEF.md');
+  await replaceWithLink(p, 'test/cart.test.mjs', '../cart.mjs');
+  const { status, result } = await runCheck(p.root, { options: OPTIONS });
+  assert.equal(status, 'Needs review');
+  assert.deepEqual(
+    result.findings.map(({ kind, file }) => [kind, file]),
+    [
+      ['validator', 'AGENTS.md'],
+      ['test', 'test/cart.test.mjs'],
+    ],
   );
 });
 

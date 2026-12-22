@@ -89,7 +89,7 @@ async function securityFindings(manifest, baseline, changedSet) {
   return { found: findings.filter(finding => !old(finding)), earlier: findings.filter(old), skipped, all: findings };
 }
 
-/** Files that differ from the baseline: by content hash when the baseline has hashes, otherwise by Git against its commit. */
+/** What a weakened test file lost, as the title of its finding. */
 function weakenedTitle({ file, removed, skipped, deleted, tests = 0, emptied = 0 }) {
   const assertions = removed === 1 ? 'an assertion' : removed + ' assertions';
   const lost = tests === 1 ? 'a test' : tests + ' tests';
@@ -114,6 +114,7 @@ function weakenedTitle({ file, removed, skipped, deleted, tests = 0, emptied = 0
   return file + ': ' + parts.join(', and ');
 }
 
+/** Files that differ from the baseline: by content hash when the baseline has hashes, otherwise by Git against its commit. */
 async function changedFiles(root, baseline, hashes) {
   if (baseline?.files) {
     const paths = new Set([...Object.keys(baseline.files), ...Object.keys(hashes)]);
@@ -518,6 +519,11 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
     coverage.push(
       'Chalko could not list the files changed or deleted since the session began, so it did not compare what the tests ' +
         'from before it check.',
+    );
+  else if (!changed.paths && !baseline?.trimmed)
+    coverage.push(
+      'Chalko had no Git commit and no prompt snapshot to compare with, so it did not look for edited validators or ' +
+        'weakened tests.',
     );
 
   const security = await securityFindings(manifest, baseline, changedSet);

@@ -60,6 +60,19 @@
   like tests, as the prompt snapshot does, and a check script rewritten as a test keeps its validator role in it. With a
   snapshot from an earlier version, Git reads only the test files changed since that snapshot. Before, each such Stop ran
   one Git process per test file: about two minutes in a project of 4,000 files.
+- An assertion called on an object is read as one: node:test's `t.assert.equal(…)`, `expect.soft(…)`, SuperTest's
+  `.expect(200)`, JUnit's `Assertions.assertEquals(…)`, Spring's `.andExpect(…)`, `np.testing.assert_allclose(…)` and a
+  Python mock's `assert_called_once_with(…)`, along with `pytest.raises(…)`, tape's `t.equal(…)`, RSpec's `expect { … }`,
+  Swift's `XCTAssertEqual(…)` and GoogleTest's `EXPECT_EQ(…)`. Before, loosening one of these ended Verified.
+- More ways to skip a test are reported: `test.fixme`, `test.skipIf(…)`, `test.concurrent.skip`, `it.fails`,
+  `test.failing`, `fit('…')`, `self.skipTest(…)`, `raise unittest.SkipTest`, `pytest.xfail(…)` and `#[ignore = "…"]`.
+- A check that runs some tests by name or shard, such as `node --test --test-name-pattern smoke`, `mocha --grep` or
+  `python -m unittest -k`, is no longer evidence that a new test runs. Chalko says it could not tell, as it already did for
+  pytest, Vitest and Jest filters.
+- With `--allow-untested`, no Git commit and no prompt snapshot, the result is Needs review and says that Chalko did not
+  look for edited validators or weakened tests. Before, it was Verified without that comparison.
+- A validator or a test replaced by a link is reported when Git is the only record of how the session began, as in
+  `chalko check`. Git lists one as a change of type, which Chalko did not ask for, so the result could be Verified.
 
 A prompt snapshot or hold taken by an earlier version records test files in a format this version does not compare. If
 you upgrade during a session, a test file it covers is compared with its version at the last commit. Without Git, each

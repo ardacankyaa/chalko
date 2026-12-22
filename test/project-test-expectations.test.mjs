@@ -201,6 +201,69 @@ test('an assertion is the whole statement, compared without formatting, in the c
   );
 });
 
+test('an assertion called on an object is one, with the object in its statement', () => {
+  for (const [line, path, statement = line] of [
+    ['t.assert.equal(total(items), 20)', 'cart.test.mjs'],
+    ['sinon.assert.calledOnce(save)', 'cart.test.mjs'],
+    ['expect.soft(total(items)).toBe(20)', 'cart.test.ts'],
+    ['expect.poll(() => total(items)).toBe(20)', 'cart.test.ts'],
+    ['t.equal(total(items), 20)', 'cart.test.js'],
+    ['chai.expect(total(items)).to.equal(20)', 'cart.test.js', '.expect(total(items)).to.equal(20)'],
+    ["request(app).get('/cart').expect(200)", 'cart.test.js', '.expect(200)'],
+    ['Assertions.assertEquals(20, cart.total())', 'src/test/java/CartTest.java'],
+    [
+      'mvc.perform(get("/cart")).andExpect(status().isOk())',
+      'src/test/java/CartTest.java',
+      '.andExpect(status().isOk())',
+    ],
+    ['CollectionAssert.AreEqual(expected, cart.Items)', 'tests/CartTests.cs'],
+    ['send.assert_called_once_with(20)', 'test_cart.py'],
+    ['sends[0].assert_called_once_with(20)', 'test_cart.py', '.assert_called_once_with(20)'],
+    ['np.testing.assert_allclose(total(items), 20)', 'test_cart.py'],
+    ['pytest.raises(ValueError, total, None)', 'test_cart.py'],
+    ['refute_equal 4, cart.total', 'test/cart_test.rb'],
+    ['expect { cart.pay }.to raise_error(ArgumentError)', 'spec/cart_spec.rb'],
+    ['debug_assert_eq!(total(&items), 20)', 'tests/cart.rs'],
+    ['XCTAssertEqual(cart.total, 20)', 'Tests/CartTests.swift'],
+    ['EXPECT_EQ(20, total(items))', 'tests/cart_test.cc'],
+  ])
+    assert.deepEqual(expectationsOf('  ' + line + '\n', path).assertions, [statement.replace(/\s/g, '')], line);
+  // Rust's expect unwraps a value, and a name that only holds the word asserts nothing.
+  for (const [line, path] of [
+    ['let cart = load().expect("the cart loads");', 'tests/cart.rs'],
+    ['this.assertions.push(line);', 'cart.test.mjs'],
+    ['expect.extend(matchers);', 'cart.test.mjs'],
+  ])
+    assert.deepEqual(expectationsOf(line + '\n', path).assertions, [], line);
+});
+
+test('a loosened assertion called on an object is reported', async t => {
+  const own = CART_TEST.replace('() =>', 't =>').replace('assert.equal(total', 't.assert.equal(total');
+  const python = 'def test_send(send):\n    pay(send, 20)\n    send.assert_called_once_with(20)\n';
+  const p = await project(t, { 'cart.mjs': CART, 'cart.test.mjs': own, 'tests/test_pay.py': python });
+  await p.write('cart.test.mjs', own.replace(', 20);', ', 4);'));
+  await p.write('tests/test_pay.py', python.replace('with(20)', 'with(4)'));
+  const lost = { removed: 1, skipped: 0, deleted: false };
+  assert.deepEqual((await sinceCommit(p)).weakened, [
+    { file: 'cart.test.mjs', ...lost },
+    { file: 'tests/test_pay.py', ...lost },
+  ]);
+});
+
+test('without a commit or a snapshot to compare with, a check says it did not look for weakened tests', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-expectations-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, 'cart.mjs'), CART);
+  await writeFile(join(root, 'cart.test.mjs'), CART_TEST);
+  await writeFile(join(root, 'package.json'), '{"type":"module","scripts":{"test":"node --test"}}');
+  const { options } = parseGateOptions(['--harness', 'claude', '--trust-checks', '--allow-untested']);
+  const execute = async () => ({ status: 'passed', exitCode: 0, output: '', reason: null });
+  const result = await evaluate({ root, baseline: { head: null, files: null, validators: [] }, options }, { execute });
+  assert.deepEqual(result.findings, []);
+  assert.match(result.coverage.join('\n'), /did not look for edited validators or weakened tests/);
+  assert.equal(decide(result, { rounds: 0, lastFingerprint: null }, options).status, 'Needs review');
+});
+
 test('an assertion ends at its own bracket, so the rest of a line or another assertion on it is not part of it', () => {
   const lines = expectationsOf(
     "test('a', () => {\n  assert.equal(total([]), 0);\n  assert.ok(ready);\n});\n",
@@ -583,6 +646,40 @@ test('an assertion inside a skipped test is hidden, in each skip style', () => {
   );
 });
 
+test('a skip is read after a modifier, with a condition, and in the forms other runners use', () => {
+  const body = "('a', () => {\n  assert.equal(a, 1);\n});\n";
+  for (const call of [
+    'test.fixme',
+    'test.concurrent.skip',
+    'test.describe.serial.skip',
+    'test.skipIf(slow)',
+    'it.runIf(fast)',
+    'it.fails',
+    'test.failing',
+    'test.skip.each([1, 2])',
+    'xcontext',
+  ]) {
+    const { assertions, hidden, skips, names } = expectationsOf(call + body, 'cart.test.ts');
+    assert.deepEqual({ assertions, hidden, skips }, { assertions: [], hidden: ['assert.equal(a,1)'], skips: 1 }, call);
+    assert.deepEqual(names, ['"a"'], call);
+  }
+  // fit and fdescribe skip the other tests, as .only does; a function of the project named fit skips nothing.
+  for (const call of ['fit', 'fdescribe', 'test.concurrent.only'])
+    assert.equal(expectationsOf(call + body, 'cart.test.ts').skips, 1, call);
+  assert.equal(expectationsOf("const line = fit('linear', points);\n", 'cart.test.ts').skips, 0);
+  assert.equal(expectationsOf("model = fit('ols', lambda x: x)\n", 'test_model.py').skips, 0);
+  for (const line of ["self.skipTest('later')", "raise unittest.SkipTest('later')", "pytest.xfail('later')"]) {
+    const { assertions, hidden, skips } = expectationsOf(
+      'def test_a(self):\n    ' + line + '\n    assert a == 1\n\ndef test_b(self):\n    assert b == 2\n',
+      'test_cart.py',
+    );
+    assert.deepEqual({ assertions, hidden, skips }, { assertions: ['assertb==2'], hidden: ['asserta==1'], skips: 1 });
+  }
+  const rust = '#[test]\n#[ignore = "slow"]\nfn adds() {\n    assert_eq!(total(), 20);\n}\n';
+  assert.equal(expectationsOf(rust, 'tests/cart.rs').skips, 1);
+  assert.deepEqual(declarationsOf("test.fixme('a', f);\nit.concurrent.skip('b', f);\n"), ['a', 'b']);
+});
+
 test('a test moved into a skipped test, in a new file or an existing one, is not kept', async t => {
   const SKIPPED =
     "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\ntest.skip('later', () => {\n  assert.ok(true);\n});\n";
@@ -700,7 +797,7 @@ test('a record in an earlier format is not compared; Git gives the earlier versi
     weakened: [],
     unread: [],
   });
-  assert.equal((await recordTestExpectations(p.root, now)).format, 9);
+  assert.equal((await recordTestExpectations(p.root, now)).format, 10);
   // A 2.0.2 record (format 2) kept quotes as written, so it is not compared either.
   const older = {
     ...baseline,
@@ -723,6 +820,16 @@ test('a record in an earlier format is not compared; Git gives the earlier versi
   assert.deepEqual(
     (await weakenedTests(p.root, { baseline: titled, hashes, changed: ['cart.test.mjs'] })).weakened,
     [],
+  );
+  // A format 9 record lacks the assertions called on an object, so a loosened one is found in the version Git gives.
+  const recordNow = await recordTestExpectations(p.root, manifest);
+  const blind = { ...recordNow.files['cart.test.mjs'], assertions: [] };
+  const unqualified = { ...baseline, tests: { format: 9, files: { 'cart.test.mjs': blind }, unrecorded: 0 } };
+  await p.write('cart.test.mjs', CART_TEST.replace(', 20);', ', 4);'));
+  const loosened = installHashes(await discover(p.root));
+  assert.deepEqual(
+    (await weakenedTests(p.root, { baseline: unqualified, hashes: loosened, changed: ['cart.test.mjs'] })).weakened,
+    [{ file: 'cart.test.mjs', removed: 1, skipped: 0, deleted: false }],
   );
 });
 
