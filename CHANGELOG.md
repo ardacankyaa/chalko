@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.5 (2026-12-22)
+## 2.0.5 (2026-12-23)
 
 More edits that make tests check less are reported, in more languages and test frameworks, and what Chalko could not read,
 compare or measure is named instead of passing. A project that was Verified with 2.0.4 can be Needs review with this

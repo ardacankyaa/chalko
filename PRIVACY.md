@@ -1,6 +1,6 @@
 # Chalko privacy policy
 
-Effective 22 December 2026
+Effective 23 December 2026
 
 Chalko runs on your machine or in your CI. It has no account, no hosted service and no telemetry.
 
