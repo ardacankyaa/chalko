@@ -68,7 +68,9 @@ A check with the `id` of a discovered one replaces it.
 
 A viewport under 768 px wide is mobile. Every threshold above its default is listed under the UI check in the gate and
 check reports, `chalko check --json` and MCP `run_check`, even when the check passes, so a loosened check is never
-silent. Coverage limits, such as a page longer than its screenshot, are listed the same way.
+silent. Coverage limits, such as a page longer than its screenshot, are listed the same way. A part of a page that was
+not measured, though a threshold needed it, is more than a note: the result is at most Needs review (see
+[Rendered UI](COMPLETION-GATE.md#rendered-ui)).
 
 ### Thresholds
 

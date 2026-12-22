@@ -7,6 +7,11 @@
 - MCP `run_check` on a server started without `--trust-checks` says to restart the server with
   `chalko mcp <folder> --trust-checks`, instead of telling the agent to install a hook that would not authorize it. The
   Stop hook keeps its own instruction.
+- The rendered UI check measures up to 10,000 controls and 50,000 pieces of text on a page, and tries focus on every
+  control it measures, for up to 5 seconds a view and 2 minutes a check. Before, it stopped at 400 controls, 3,000 pieces of text and 100
+  focused controls and did not say so: a page of 101 buttons ended Verified when the last one showed no focus indicator.
+  A page past the new limits is at most Needs review, and the result names the view and the part left unmeasured, unless
+  the thresholds that part decides are `null`. A report with more than three coverage limits says how many more there are.
 - A test with no assertion Chalko reads, such as a smoke test that passes when the code does not throw, is reported when
   it is removed from a test file that keeps other tests. Before, only deleting the whole file was seen, so a product
   broken for an empty cart with only its failing smoke test removed ended Verified. A test renamed, edited, given an

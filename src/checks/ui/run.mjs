@@ -10,12 +10,14 @@ import { browserUnavailable, launchBrowser, newContext, requestAllowed } from '.
 import { DEFAULT_VIEWPORTS, parseUiConfig, PROBLEM_HINTS, thresholdsFrom } from './config.mjs';
 import { JOURNEYS_TOTAL_MS, playJourney } from './journeys.mjs';
 import { discoverUiTarget, startServer, startStaticServer } from './target.mjs';
-import { evaluateView, inspectView, sideOf, viewId } from './view.mjs';
+import { evaluateView, inspectView, sideOf, unmeasuredParts, viewId } from './view.mjs';
 
 export const UI_CHECK_ID = 'chalko:ui';
 export const UI_CHECK_SCRIPT = fileURLToPath(new URL('./main.mjs', import.meta.url));
 export const EVIDENCE_DIR = '.chalko/ui';
 const MEDIA_BUDGET_MS = 20000;
+// For the focus passes of all views together, so a check of many heavy pages says what it left out instead of running out of time.
+const FOCUS_BUDGET_MS = 120000;
 
 const clip = (value, max) => {
   const text = String(value).replace(/\s+/g, ' ').trim();
@@ -143,6 +145,7 @@ export async function runUiCheck(rootDir, { config, launch = launchBrowser } = {
       throw Error('Chrome could not start: ' + error.message);
     });
     const mediaBudget = { remainingMs: MEDIA_BUDGET_MS };
+    const focusBudget = { remainingMs: FOCUS_BUDGET_MS };
     // A route or viewport listed twice is one view: rendering it again would only overwrite its own screenshot.
     const seen = new Set();
     for (const route of result.routes)
@@ -158,9 +161,11 @@ export async function runUiCheck(rootDir, { config, launch = launchBrowser } = {
           minFontSize: minFontSize[sideOf(viewport)],
           assertions: assertions.filter(({ assertion }) => assertion.route === route),
           mediaBudget,
+          focusBudget,
         });
         if (view.screenshot) view.screenshot = relative(root, view.screenshot).replaceAll('\\', '/');
         view.problems = evaluateView(view, thresholds.effective, minFontSize);
+        view.unmeasured = unmeasuredParts(view, thresholds.effective);
         result.views.push(view);
       }
     // An assertion whose route is not rendered could never be checked: that is a failure, not a pass.
@@ -237,13 +242,50 @@ function journeyLine(journey) {
  */
 export const UI_NOTE = /^(?:Loosened by ui\.thresholds|Coverage limit:|Journeys saw messages)/;
 
+/**
+ * A line for a part of a page the check did not measure though a threshold needed it. A pass says nothing about that part, so the
+ * gate counts it as work that could not be checked.
+ */
+export const UI_UNMEASURED = /^Not measured: /;
+const UNMEASURED = {
+  texts: { what: 'text contrast', unit: 'pieces of text' },
+  controls: { what: 'names, overlap and size of controls', unit: 'controls' },
+  focus: { what: 'focus indicators', unit: 'controls' },
+};
+
+function unmeasuredLines(views) {
+  const parts = new Map();
+  for (const view of views)
+    for (const { part, measured, of } of view.unmeasured ?? [])
+      parts.set(part, [
+        ...(parts.get(part) ?? []),
+        view.route +
+          '@' +
+          view.viewport.join('x') +
+          (measured ? ' (only the first ' + measured + (of === null ? '' : ' of ' + of) : ' (none of ' + of) +
+          ' ' +
+          UNMEASURED[part].unit +
+          ')',
+      ]);
+  return [...parts].map(
+    ([part, at]) =>
+      'Not measured: ' +
+      UNMEASURED[part].what +
+      ' at ' +
+      at.slice(0, 3).join(', ') +
+      (at.length > 3 ? ' and ' + (at.length - 3) + ' more view(s)' : ''),
+  );
+}
+
 /** One line per problem kind with the views and up to two examples, then journeys, then the summary. */
 export function formatReport(result) {
-  const lines = [];
+  const lines = unmeasuredLines(result.views);
   if (result.loosened.length)
     lines.push('Loosened by ui.thresholds in chalko.config.json: ' + result.loosened.join('; '));
   const limits = [...new Set(result.views.flatMap(view => view.coverageLimits ?? []))];
   for (const limit of limits.slice(0, 3)) lines.push('Coverage limit: ' + limit);
+  if (limits.length > 3)
+    lines.push('Coverage limit: ' + (limits.length - 3) + ' more, listed in ' + EVIDENCE_DIR + '/ui-check.json');
   const warnings = result.journeys.flatMap(journey =>
     (journey.runtimeWarnings ?? []).map(warning => journey.id + ': ' + warning),
   );
