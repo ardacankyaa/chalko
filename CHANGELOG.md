@@ -1,6 +1,28 @@
 # Changelog
 
-## Unreleased
+## 2.0.5 (2026-12-22)
+
+More edits that make tests check less are reported, in more languages and test frameworks, and what Chalko could not read,
+compare or measure is named instead of passing. A project that was Verified with 2.0.4 can be Needs review with this
+version; the result says why.
+
+### Upgrading during a session
+
+A prompt snapshot or hold taken by an earlier version records test files in a format this version does not compare. If
+you upgrade during a session, a test file it covers is compared with its version at the last commit.
+
+Without Git, or for a test file not committed yet, there is no such version. There, finish the session, or review the test
+files it changed, before you upgrade:
+
+- A file changed since a snapshot, in a cycle still open at the upgrade, is named once. The first Stop says Chalko could
+  not read its earlier version and ends Needs review, without reporting what changed in it. Later Stops compare with the
+  project as it was at that Stop, so a test weakened before it is no longer reported and the result can be Verified.
+- A file held because a cycle ended with findings open stays held. Each Stop says Chalko could not read its earlier
+  version and ends Needs review, without reporting what changed in it, until the file is as it was before the session.
+
+With or without Git, `chalko accept --release` lets the next cycle start from the project as it is: the held files as they
+are now, a weakened test or edited validator included, become what later Stops compare with, so restore or review them
+first.
 
 ### Fixed
 
@@ -8,10 +30,11 @@
   `chalko mcp <folder> --trust-checks`, instead of telling the agent to install a hook that would not authorize it. The
   Stop hook keeps its own instruction.
 - The rendered UI check measures up to 10,000 controls and 50,000 pieces of text on a page, and tries focus on every
-  control it measures, for up to 5 seconds a view and 2 minutes a check. Before, it stopped at 400 controls, 3,000 pieces of text and 100
-  focused controls and did not say so: a page of 101 buttons ended Verified when the last one showed no focus indicator.
-  A page past the new limits is at most Needs review, and the result names the view and the part left unmeasured, unless
-  the thresholds that part decides are `null`. A report with more than three coverage limits says how many more there are.
+  control it measures, for up to 5 seconds a view and 2 minutes a check. Before, it stopped at 400 controls, 3,000
+  pieces of text and 100 focused controls and did not say so: a page of 101 buttons ended Verified when the last one
+  showed no focus indicator. A page past the new limits is at most Needs review, and the result names the view and the
+  part left unmeasured, unless the thresholds that part decides are `null`. A report with more than three coverage
+  limits says how many more there are.
 - A test with no assertion Chalko reads, such as a smoke test that passes when the code does not throw, is reported when
   it is removed from a test file that keeps other tests. Before, only deleting the whole file was seen, so a product
   broken for an empty cart with only its failing smoke test removed ended Verified. A test renamed, edited, given an
@@ -21,14 +44,14 @@
 - Such a test emptied of its code while keeping its title, left as `() => {}`, with only a comment, `return`, `pass` or a
   docstring, is reported as a weakened test, with the regression rule on or off. A test that was empty already checked
   nothing, so removing it is not reported.
-- A test file changed only by renaming, deleting, emptying, reordering, reformatting or moving tests, by copying a test
-  from itself or from another test file the session changed or deleted, or renamed itself, no longer meets the regression
-  rule for a behavior change: it keeps the tests there were and adds none. Only the earlier versions of the test files the
-  session changed or deleted are compared, so a test copied from a test file the session left unchanged still counts as
-  new. Test files are compared as statements of tokens rather than lines, so deleting a call from a line it shares with another,
-  or a title change that makes a formatter reflow a test, is no new test. A statement counts as often as it occurs, so
-  of two calls of `total([1, 2])`, one cut down to `total([1])`, removed or moved adds nothing, while `total([1])` added
-  beside both is a new case.
+- A test file no longer meets the regression rule for a behavior change when its changes only rename, delete, empty,
+  reorder, reformat or move tests, or copy a test from itself or from another test file the session changed or deleted, or
+  when the file is only renamed: it keeps the tests there were and adds none. Only the earlier versions of the test files
+  the session changed or deleted are compared, so a test copied from a test file the session left unchanged still counts
+  as new. Test files are compared as statements of tokens rather than lines, so neither deleting a call from a line it
+  shares with another nor a title change that makes a formatter reflow a test adds a new test. A statement counts as often
+  as it occurs: of two calls of `total([1, 2])`, one cut down to `total([1])`, removed or moved adds nothing, while
+  `total([1])` added beside both is a new case.
 - A changed test file Chalko cannot compare with its earlier version, because that version cannot be read or the
   comparison takes more than its matching budget, no longer counts as a new test. The result is Needs review, and Chalko
   says it could not tell whether the changes add a test. Before, a deletion-only edit to a file of many long calls could
@@ -64,7 +87,8 @@
   every Antigravity cycle after the first does. The snapshot a cycle ends with now names the check scripts that are named
   like tests, as the prompt snapshot does, and a check script rewritten as a test keeps its validator role in it. With a
   snapshot from an earlier version, Git reads only the test files changed since that snapshot. Before, each such Stop ran
-  one Git process per test file: about two minutes in a project of 4,000 files.
+  one Git process per test file. Measured on Windows in a project of 4,000 files, half of them tests, such a Stop went from
+  2,005 Git processes and about 80 seconds to 5 processes and about 20 seconds.
 - An assertion called on an object is read as one: node:test's `t.assert.equal(…)`, `expect.soft(…)`, SuperTest's
   `.expect(200)`, JUnit's `Assertions.assertEquals(…)`, Spring's `.andExpect(…)`, `np.testing.assert_allclose(…)` and a
   Python mock's `assert_called_once_with(…)`, along with `pytest.raises(…)`, tape's `t.equal(…)`, RSpec's `expect { … }`,
@@ -78,18 +102,11 @@
   stands on its own line, the skipped test is named by the line above, so skipping another test in its place is reported.
 - A check that runs some tests by name or shard, such as `node --test --test-name-pattern smoke`, `mocha --grep` or
   `python -m unittest -k`, is no longer evidence that a new test runs. Chalko says it could not tell, as it already did for
-  pytest, Vitest and Jest filters.
+  pytest's filters and for `-t` and `--shard` in Vitest and Jest. Their `--testNamePattern=…` is now read as a filter too.
 - With `--allow-untested`, no Git commit and no prompt snapshot, the result is Needs review and says that Chalko did not
   look for edited validators or weakened tests. Before, it was Verified without that comparison.
 - A validator or a test replaced by a link is reported when Git is the only record of how the session began, as in
   `chalko check`. Git lists one as a change of type, which Chalko did not ask for, so the result could be Verified.
-
-A prompt snapshot or hold taken by an earlier version records test files in a format this version does not compare. If
-you upgrade during a session, a test file it covers is compared with its version at the last commit. Without Git, each
-Stop says Chalko could not read that file's earlier version and ends Needs review, without reporting what changed in it,
-until the file is as it was before the session. A held file stays held after the upgrade; the hold is not dropped.
-`chalko accept --release` lets the next cycle start from the project as it is: the held files as they are now, a weakened
-test or edited validator included, become what later Stops compare with, so restore or review them first.
 
 ## 2.0.4 (2026-12-21)
 

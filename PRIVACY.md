@@ -1,6 +1,6 @@
 # Chalko privacy policy
 
-Effective 17 December 2026
+Effective 22 December 2026
 
 Chalko runs on your machine or in your CI. It has no account, no hosted service and no telemetry.
 
@@ -11,8 +11,8 @@ writes:
 
 - reports in the project's `.chalko/` folder: `gate-report.md`, `check-report.md`, and screenshots and measurements in
   `.chalko/ui/`;
-- gate state in `~/.chalko/projects/<hash>/`, or under `CHALKO_STATE_DIR`: rounds, file hashes, digests of test
-  assertions, the config pin, the last findings and accepted findings with their reasons.
+- gate state in `~/.chalko/projects/<hash>/`, or under `CHALKO_STATE_DIR`: rounds, file hashes, digests of the
+  assertions, titles and code of test files, the config pin, the last findings and accepted findings with their reasons.
 
 Reports can contain paths, check output and short source excerpts. Findings name the file and line of a secret, never
 the secret itself.
