@@ -95,8 +95,12 @@ const SKIP = [
 const CSHARP = /\.cs$/i;
 // Words that skip a test in C# and mean something else elsewhere, as Skip(…) does on a list.
 const CSHARP_SKIP = [
-  // xUnit's [Fact(Skip = "…")], and NUnit's and MSTest's [Ignore] and [Explicit], alone or beside others: [Test, Ignore("…")].
-  /\[[^[\]{};]{0,300}?\bSkip\s*=(?!=)/,
+  // xUnit's [Fact(Skip = "…")]. Without a reason, Skip = null, the test runs.
+  /\[[^[\]{};]{0,300}?\bSkip\s*=(?!=)(?!\s*null\s*[,)])/,
+  // xUnit's [Fact(Explicit = true)], also on a theory or its data: such a test runs only when explicit tests are asked for.
+  // Explicit has to be an argument of that attribute, since other attributes can have one that skips nothing.
+  /(?<![\w)])\[[^[\]{};]{0,300}?(?:Fact|Theory|Data)(?:Attribute)?\s*(?:<[^()[\]{};]{0,100}>\s*)?\((?:[^()[\]{};]|\([^()[\]{};]{0,100}\)){0,300}?\bExplicit\s*=(?!=)(?!\s*false\s*[,)])/,
+  // NUnit's and MSTest's [Ignore] and [Explicit], alone or beside others: [Test, Ignore("…")].
   /(?<![\w)])\[(?:[^[\]{};]{0,300}?[,.])?\s*(?:Ignore|Explicit)\s*[(,\]]/,
   // Inside the test: Assert.Ignore(…), Assert.Inconclusive(…), xUnit's Assert.Skip(…), Assume.That(…) and Skip.If(…).
   /\bAssert\.(?:Ignore|Inconclusive|Skip\w*)\s*\(/,

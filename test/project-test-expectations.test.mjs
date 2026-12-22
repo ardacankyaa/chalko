@@ -737,6 +737,16 @@ test('a skip is read in the words of each language', () => {
   for (const [path, source] of [
     ['OrderTests.cs', xunit('[Fact(Skip = "later")]')],
     ['OrderTests.cs', xunit('[Theory(DisplayName = "two [2]", Skip = Reasons.Later)]')],
+    ['OrderTests.cs', xunit('[Fact(Skip = null, DisplayName = "two"), Trait("kind", "slow"), Retry(Skip = "later")]')],
+    ['OrderTests.cs', xunit('[Fact(Explicit = true)]')],
+    [
+      'OrderTests.cs',
+      xunit('[Theory(\n        DisplayName = "two (2)",\n        Explicit = true,\n        Timeout = 5)]'),
+    ],
+    ['OrderTests.cs', xunit('[Trait("kind", "slow"), Xunit.FactAttribute(Skip = null, Explicit = true)]')],
+    ['OrderTests.cs', xunit('[Fact(Explicit = false, Skip = "later")]')],
+    ['OrderTests.cs', xunit('[Theory]\n    [ClassData<Rows>(Explicit = true)]')],
+    ['OrderTests.cs', xunit('[Theory]\n    [MemberData(nameof(Rows), Explicit = true)]')],
     ['OrderTests.cs', xunit('[Test, Ignore("later")]')],
     ['OrderTests.cs', xunit('[TestMethod]\n    [Ignore]')],
     ['OrderTests.cs', xunit('[Test][Explicit]')],
@@ -804,6 +814,14 @@ test('the words that skip a test in one language skip nothing where they mean so
     ['OrderTests.cs', 'var rest = items.Skip(1).ToList();'],
     ['OrderTests.cs', 'var options = new ImportOptions { Skip = "header" };'],
     ['OrderTests.cs', 'var kept = modes[Ignore];'],
+    ['OrderTests.cs', xunit('[Fact(Skip = null)]')],
+    ['OrderTests.cs', xunit('[Theory(DisplayName = "Skip = later", Skip = null, Timeout = 5)]')],
+    ['OrderTests.cs', xunit('[Fact(Explicit = false)]')],
+    ['OrderTests.cs', xunit('[Fact(Explicit=false, Skip=null), Trait("Explicit", "true")]')],
+    ['OrderTests.cs', xunit('[Fact(DisplayName = "two"), Column(Explicit = true)]')],
+    ['OrderTests.cs', xunit('[Fact]', 'var options = new ImportOptions { Explicit = true, Skip = null };')],
+    ['OrderTests.cs', xunit('[Fact]', 'order.Explicit = true; var fact = facts[Fact(Explicit = true)];')],
+    ['OrderTests.cs', '[StructLayout(LayoutKind.Explicit)] struct Row { [Column(Explicit = true)] int id; }'],
     ['OrderTests.cs', 'var note = "[Ignore] and [Fact(Skip = 1)]";'],
     ['OrderTest.php', '$rest = $orders->skip(1)->first();'],
     ['OrderTest.php', '$data = collect($rows)->only(1);'],
@@ -827,6 +845,33 @@ test('unskipping one test and skipping another is a new skip where a brace stand
   // The same skipped test with its body edited keeps its skip.
   await p.write('tests/OrderTests.cs', xunit('[Fact(Skip = "later")]', 'var order = new Order();'));
   assert.deepEqual((await sinceCommit(p)).weakened, []);
+});
+
+test("a change to xUnit's Skip and Explicit is a new skip only when the test stops running", async t => {
+  const file = 'tests/OrderTests.cs';
+  const skipped = [{ file, removed: 0, skipped: 1, deleted: false }];
+  for (const [before, after, expected] of [
+    ['[Fact]', '[Fact(Skip = "why")]', skipped],
+    ['[Fact]', '[Fact(Skip = null)]', []],
+    ['[Fact]', '[Fact(Explicit = true)]', skipped],
+    ['[Fact]', '[Fact(Explicit = false)]', []],
+    ['[Theory]', '[Theory(DisplayName = "two", Skip = null, Explicit = true)]', skipped],
+    ['[Theory]', '[Theory(DisplayName = "two", Skip = null, Explicit = false)]', []],
+    ['[Fact(Skip = null)]', '[Fact(Skip = "why")]', skipped],
+    ['[Fact(Explicit = false)]', '[Fact(Explicit = true)]', skipped],
+    ['[Fact(Explicit = true)]', '[Fact(Explicit = false)]', []],
+    ['[Test]', '[Test, Explicit("why")]', skipped],
+    ['[TestMethod]', '[TestMethod, Ignore]', skipped],
+  ]) {
+    const p = await project(t, { [file]: xunit(before) });
+    const baseline = await captureBaseline(p.root);
+    await p.write(file, xunit(after));
+    const hashes = installHashes(await discover(p.root));
+    const label = before + ' to ' + after;
+    assert.deepEqual((await sinceCommit(p)).weakened, expected, 'since the commit: ' + label);
+    const { weakened } = await weakenedTests(p.root, { baseline, hashes, changed: [file] }, failingGit(['show']));
+    assert.deepEqual(weakened, expected, 'since the prompt snapshot: ' + label);
+  }
 });
 
 test('a test moved into a skipped test, in a new file or an existing one, is not kept', async t => {

@@ -124,11 +124,12 @@ scripts it imports or names, names no test runner, package-manager test script o
 A skip hides a test: `test.skip`, `it.todo`, `xit`, a `{ skip: true }` or `{ todo: true }` option of a test call,
 node:test's `t.skip()` and `t.todo()`, mocha's `this.skip()`, pytest and unittest skips with `self.skipTest()` and a
 `pytestmark`, Go's `t.Skip()`, JUnit's `@Disabled` and `assumeTrue(…)`, TestNG's `enabled = false`, Rust's `#[ignore]`,
-xUnit's `[Fact(Skip = …)]`, NUnit's and MSTest's `[Ignore]` and `Assert.Ignore(…)`, PHPUnit's `markTestSkipped(…)`,
-Pest's `->skip()`, `xit`, `skip` and `pending` in RSpec and Minitest, and `XCTSkip(…)` in Swift. So do `test.only` and
-`fit('…')`, which skip the other tests, a skip with a condition such as `test.skipIf(…)`, Playwright's `test.fixme`, and
-`it.fails` and `test.failing`, which pass when the test does not. A new skip is reported in an existing test file and in
-a new one, with or without a prompt snapshot. An object with a `skip` key anywhere else is test data.
+xUnit's `[Fact(Skip = "…")]` and `[Fact(Explicit = true)]`, NUnit's and MSTest's `[Ignore]` and `Assert.Ignore(…)`,
+PHPUnit's `markTestSkipped(…)`, Pest's `->skip()`, `xit`, `skip` and `pending` in RSpec and Minitest, and `XCTSkip(…)` in
+Swift. So do `test.only` and `fit('…')`, which skip the other tests, a skip with a condition such as `test.skipIf(…)`,
+Playwright's `test.fixme`, and `it.fails` and `test.failing`, which pass when the test does not. A new skip is
+reported in an existing test file and in a new one, with or without a prompt snapshot. An object with a `skip` key
+anywhere else is test data.
 
 A skip stays with the test it skips. In its own file a skipped test is the same when its text is, comments and layout
 aside, or when its title or defining line is, as `test.skip('refunds', …)` or `def test_refunds():`, so a skipped test
