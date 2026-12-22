@@ -98,6 +98,9 @@ const NODE_VALUES = new Set([
   '--test-coverage-exclude',
   '--test-global-setup',
 ]);
+// Options that run some of a file's tests. Which ones is not read here, so a check with one is no evidence that a test ran.
+const NODE_FILTER = /^--test-(?:name-pattern|skip-pattern|only|shard)(?:=|$)/;
+const MOCHA_FILTER = /^(?:-g|--grep|-f|--fgrep|-i|--invert)(?:=|$)/;
 const MOCHA_VALUES = new Set([
   '-r',
   '--require',
@@ -445,6 +448,7 @@ export async function testRuns(root, { entries, tests }) {
           positional.push(a);
         }
         if (test) {
+          if (args.some(a => NODE_FILTER.test(a))) return unknown('node --test with filters');
           if (!positional.length)
             return add(
               t => under(cwd, t) && NOT_DEPS(t) && NODE_DEFAULT.test(t.slice(cwd ? cwd.length + 1 : 0)),
@@ -485,7 +489,7 @@ export async function testRuns(root, { entries, tests }) {
         if (
           sub.length ||
           args.some(a =>
-            /^(?:-c|--config|--root|-r|--dir|--project|--workspace|--rootDir|--roots|--testMatch|--testRegex|--selectProjects|--testPathPattern|--testPathPatterns|--testPathIgnorePatterns|--exclude|--include|--shard|--runTestsByPath|--findRelatedTests|--onlyChanged|-o|--changedSince)(?:=|$)/.test(
+            /^(?:-c|--config|--root|-r|--dir|--project|--workspace|--rootDir|--roots|--testMatch|--testRegex|--selectProjects|--testPathPattern|--testPathPatterns|--testPathIgnorePatterns|-t|--testNamePattern|--exclude|--include|--shard|--runTestsByPath|--findRelatedTests|--onlyChanged|-o|--changedSince)(?:=|$)/.test(
               a,
             ),
           )
@@ -604,6 +608,7 @@ export async function testRuns(root, { entries, tests }) {
             continue;
           }
           if (a.startsWith('--config')) return unknown('mocha with another configuration');
+          if (MOCHA_FILTER.test(a)) return unknown('mocha with filters');
           if (a.startsWith('-')) {
             if (MOCHA_VALUES.has(a)) i++;
             continue;
@@ -639,6 +644,7 @@ export async function testRuns(root, { entries, tests }) {
       }
       if (pyModule === 'unittest') {
         const rest = pyModuleRest;
+        if (rest.some(a => a.startsWith('-k'))) return unknown('unittest with filters');
         if (!rest.length || rest[0] === 'discover') {
           let start = '.',
             pattern = 'test*.py';

@@ -55,6 +55,29 @@
 - A session record cut down to the last commit keeps its hold. Before, the next Stop of that cycle made the hold again
   from a baseline that no longer named the changed files, so without Git a test weakened before the cut was no longer
   held once a Stop found nothing to report.
+- A Stop in a Git project no longer reads every test file from Git when its cycle starts where the last one ended, as
+  every Antigravity cycle after the first does. The snapshot a cycle ends with now names the check scripts that are named
+  like tests, as the prompt snapshot does, and a check script rewritten as a test keeps its validator role in it. With a
+  snapshot from an earlier version, Git reads only the test files changed since that snapshot. Before, each such Stop ran
+  one Git process per test file: about two minutes in a project of 4,000 files.
+- An assertion called on an object is read as one: node:test's `t.assert.equal(…)`, `expect.soft(…)`, SuperTest's
+  `.expect(200)`, JUnit's `Assertions.assertEquals(…)`, Spring's `.andExpect(…)`, `np.testing.assert_allclose(…)` and a
+  Python mock's `assert_called_once_with(…)`, along with `pytest.raises(…)`, tape's `t.equal(…)`, RSpec's `expect { … }`,
+  Swift's `XCTAssertEqual(…)` and GoogleTest's `EXPECT_EQ(…)`. Before, loosening one of these ended Verified.
+- More ways to skip a test are reported: `test.fixme`, `test.skipIf(…)`, `test.concurrent.skip`, `it.fails`,
+  `test.failing`, `fit('…')`, `self.skipTest(…)`, `raise unittest.SkipTest`, `pytest.xfail(…)` and `#[ignore = "…"]`.
+- Skips in C#, PHP, Ruby and Swift are read, and more of them in the other languages. Before, an existing test given
+  `[Fact(Skip = "…")]`, `[Ignore]`, `markTestSkipped(…)`, `xit`, `skip` or `XCTSkip(…)` ended Verified, since its runner
+  exits 0. New too: xUnit's `[Fact(Explicit = true)]`, Pest's `->skip()`, JUnit's `@DisabledIf…` and `assumeTrue(…)`,
+  TestNG's `enabled = false`, mocha's `this.skip()` and a module's `pytestmark = pytest.mark.skip`. Where a method's `{`
+  stands on its own line, the skipped test is named by the line above, so skipping another test in its place is reported.
+- A check that runs some tests by name or shard, such as `node --test --test-name-pattern smoke`, `mocha --grep` or
+  `python -m unittest -k`, is no longer evidence that a new test runs. Chalko says it could not tell, as it already did for
+  pytest, Vitest and Jest filters.
+- With `--allow-untested`, no Git commit and no prompt snapshot, the result is Needs review and says that Chalko did not
+  look for edited validators or weakened tests. Before, it was Verified without that comparison.
+- A validator or a test replaced by a link is reported when Git is the only record of how the session began, as in
+  `chalko check`. Git lists one as a change of type, which Chalko did not ask for, so the result could be Verified.
 
 A prompt snapshot or hold taken by an earlier version records test files in a format this version does not compare. If
 you upgrade during a session, a test file it covers is compared with its version at the last commit. Without Git, each

@@ -69,7 +69,8 @@ read, so the result is at most Needs review.
   assertion under `if (false)`, a `try`/`catch` that swallows the failure, a constant built from other names
   (`const EXPECTED = BASE * 2`), a setup function, and a fixture file the test reads can all change unseen. A check that
   runs the tests still shows a test that fails; a loosened one passes.
-- Assertion tracking covers common assertion styles, not every framework. A skip written as a value the
+- Assertion tracking covers common assertion styles, not every framework. Go's `if got != want { t.Errorf(…) }` is not read
+  as one: only removing or emptying such a test is reported. A skip written as a value the
   text does not show, such as `{ skip: someFlag }`, is found only where the runner's counts are read: Node's test runner
   today. Vitest, Jest, pytest and other runners are judged by their exit code.
 - A skipped test counts as moved when the same text, comments and layout aside, leaves one test file and appears in

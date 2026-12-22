@@ -37,7 +37,7 @@ Commands:
   check           Run the checks once and print the result (exit 0, 2 or 3)
   status          Show the hooks, the config pin and the last gate result
   doctor          Find what would stop the gate from working here, with fixes
-  accept          Accept a review finding (interactive terminal only)
+  accept          Accept a review, visual or security finding (interactive terminal only)
   mcp             Serve the gate to an agent over MCP (stdio)
   gate            The Stop hook itself; agent harnesses run it
 

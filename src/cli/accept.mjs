@@ -1,4 +1,4 @@
-// chalko accept: a person marks a review finding as accepted, so the gate stops sending the agent back for it. There is
+// chalko accept: a person marks a review, visual or security finding as accepted, so the gate stops sending the agent back for it. There is
 // deliberately no MCP tool or hook for this: an agent must not be able to accept its own findings.
 import { realpath } from 'node:fs/promises';
 import { isAcceptable } from '../evaluate/evaluate.mjs';

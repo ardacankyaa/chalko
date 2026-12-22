@@ -71,6 +71,35 @@ test('a node check that runs a test file directly counts that file as run', asyn
   assert.equal(r.run.has('test/other.test.mjs'), false);
 });
 
+test('a runner told to run some tests by name or shard is no evidence that a test ran', async t => {
+  const w = await worker(t);
+  const tests = ['cart.test.js', 'test/cart.js', 'test_cart.py'];
+  const selected = async (...command) => {
+    const { run, unknownTests } = await testRuns(w.root, {
+      entries: [{ id: 'c', command, cwd: '', files: [], scripts: [] }],
+      tests,
+    });
+    return { run: [...run].sort(), unknownTests };
+  };
+  for (const command of [
+    ['node', '--test', '--test-name-pattern', 'smoke'],
+    ['node', '--test', '--test-skip-pattern=cart', 'cart.test.js'],
+    ['node', '--test-only', '--test'],
+    ['node', '--test', '--test-shard=1/2'],
+    ['mocha', '--grep', 'smoke'],
+    ['mocha', '-g', 'smoke', '--invert'],
+    ['vitest', 'run', '--testNamePattern=smoke'],
+    ['jest', '-t=smoke'],
+    ['python', '-m', 'unittest', 'discover', '-k', 'smoke'],
+  ])
+    assert.deepEqual(await selected(...command), { run: [], unknownTests: true }, command.join(' '));
+  assert.deepEqual(await selected('node', '--test', '--test-concurrency=4'), {
+    run: ['cart.test.js', 'test/cart.js'],
+    unknownTests: false,
+  });
+  assert.deepEqual(await selected('mocha', '--timeout', '5000'), { run: ['test/cart.js'], unknownTests: false });
+});
+
 test('known discovery runners count the tests their default or given patterns select', async t => {
   const w = await worker(t, { scripts: { test: 'node --test' } });
   await w.write('src/batch.mjs', 'export async function flush(){return [1];}\n');

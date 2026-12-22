@@ -95,7 +95,8 @@ could make failing work pass:
 
 Test files are not validators: the regression rule needs the agent to add and update tests. Instead, the gate compares
 each test file that existed before the session with its earlier version. An assertion is a statement that starts with a
-common assertion call (`assert…`, `expect(…)`, `self.assert…`, `t.is(…)`, `require.X(…)`, `.should` and others), read to
+common assertion call (`assert…`, `expect(…)`, `t.is(…)`, `require.X(…)`, `pytest.raises(…)`, `.should` and others), alone or
+called on an object, as `t.assert.equal(…)`, `Assertions.assertEquals(…)` and `send.assert_called_once_with(…)` are, read to
 its own semicolon or closing bracket, or at the end of its line unless a method goes on on the next, and compared
 without whitespace outside literals, so reformatting is not a change: a test written on one line, and two assertions on a
 line, read as on lines of their own. In JavaScript, TypeScript and Python, `'a'` and `"a"` are the same literal.
@@ -120,9 +121,14 @@ for one moved from another file. A test whose code moved into a helper it calls 
 any test file counts as run. A check that runs no tests does not count: `node --check`, or a script that, with the local
 scripts it imports or names, names no test runner, package-manager test script or test file, such as a build script.
 
-A skip hides a test: `test.skip`, `it.todo`, `xit`, a `{ skip: true }` or `{ todo: true }` option of a test call, node:test's
-`t.skip()` and `t.todo()`, pytest and unittest skips, Go's `t.Skip()`, JUnit's `@Disabled` and Rust's `#[ignore]`. A new
-skip is reported in an existing test file and in a new one, with or without a prompt snapshot. An object with a `skip` key
+A skip hides a test: `test.skip`, `it.todo`, `xit`, a `{ skip: true }` or `{ todo: true }` option of a test call,
+node:test's `t.skip()` and `t.todo()`, mocha's `this.skip()`, pytest and unittest skips with `self.skipTest()` and a
+`pytestmark`, Go's `t.Skip()`, JUnit's `@Disabled` and `assumeTrue(…)`, TestNG's `enabled = false`, Rust's `#[ignore]`,
+xUnit's `[Fact(Skip = "…")]` and `[Fact(Explicit = true)]`, NUnit's and MSTest's `[Ignore]` and `Assert.Ignore(…)`,
+PHPUnit's `markTestSkipped(…)`, Pest's `->skip()`, `xit`, `skip` and `pending` in RSpec and Minitest, and `XCTSkip(…)` in
+Swift. So do `test.only` and `fit('…')`, which skip the other tests, a skip with a condition such as `test.skipIf(…)`,
+Playwright's `test.fixme`, and `it.fails` and `test.failing`, which pass when the test does not. A new skip is
+reported in an existing test file and in a new one, with or without a prompt snapshot. An object with a `skip` key
 anywhere else is test data.
 
 A skip stays with the test it skips. In its own file a skipped test is the same when its text is, comments and layout

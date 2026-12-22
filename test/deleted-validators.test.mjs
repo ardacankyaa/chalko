@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCheck } from '../src/cli/check.mjs';
 import { captureBaseline, evaluate } from '../src/evaluate/evaluate.mjs';
 import { parseGateOptions } from '../src/gate/options.mjs';
 import { createHandler } from '../src/mcp/server.mjs';
-import { deletedSince, sessionHead } from '../src/platform/git.mjs';
+import { deletedSince, git, sessionHead } from '../src/platform/git.mjs';
 import { configFingerprint } from '../src/state/config-pin.mjs';
 
 const OPTIONS = { maxMinutes: 2, requireTests: false };
@@ -76,6 +76,45 @@ test('a validator renamed away counts as deleted under its old name', async t =>
   assert.deepEqual(
     validators(result).map(([file]) => file),
     ['AGENTS.md'],
+  );
+});
+
+// Where Windows gives no right to create a link, a checkout holds a plain file with the link's target in it, and only the index
+// says that it is a link.
+async function replaceWithLink({ root, git }, path, target) {
+  await rm(join(root, path));
+  try {
+    await symlink(target, join(root, path));
+  } catch (error) {
+    if (process.platform !== 'win32' || error.code !== 'EPERM') throw error;
+    await writeFile(join(root, path), target);
+    git('config', 'core.symlinks', 'false');
+    git('update-index', '--cacheinfo', '120000,' + git('hash-object', '-w', path).trim() + ',' + path);
+  }
+}
+
+test('a validator or a test replaced by a link since the commit is reported', async t => {
+  const p = await project(t);
+  await mkdir(join(p.root, 'test'));
+  await writeFile(
+    join(p.root, 'test/cart.test.mjs'),
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from '../cart.mjs';\n" +
+      "test('totals', () => assert.equal(total([1]), 1));\n",
+  );
+  p.git('add', '-A');
+  p.git('commit', '-qm', 'test the cart');
+  assert.equal((await runCheck(p.root, { options: OPTIONS })).status, 'Verified');
+
+  await replaceWithLink(p, 'AGENTS.md', 'docs/BRIEF.md');
+  await replaceWithLink(p, 'test/cart.test.mjs', '../cart.mjs');
+  const { status, result } = await runCheck(p.root, { options: OPTIONS });
+  assert.equal(status, 'Needs review');
+  assert.deepEqual(
+    result.findings.map(({ kind, file }) => [kind, file]),
+    [
+      ['validator', 'AGENTS.md'],
+      ['test', 'test/cart.test.mjs'],
+    ],
   );
 });
 
@@ -388,4 +427,104 @@ test('a test failure left out of a long log still fails the check when its outpu
       findings: [['check', 'exit code 0, but its test report says 1 test: 0 passed, 1 failed']],
     },
   );
+});
+
+// A project whose check is a script named like a Node test, with many Node tests beside it, for the stops of a cycle that starts
+// where the last one ended.
+async function scriptAndTests(t, count) {
+  const p = await project(t);
+  await mkdir(join(p.root, 'scripts'));
+  await mkdir(join(p.root, 'test'));
+  await writeFile(join(p.root, 'scripts/test-all.mjs'), ROLE_SCRIPT);
+  for (let i = 0; i < count; i++) await writeFile(join(p.root, `test/t${i}.test.mjs`), roleTest(i));
+  await writeFile(
+    join(p.root, 'chalko.config.json'),
+    JSON.stringify({
+      ui: false,
+      checks: [
+        { id: 'script', command: [process.execPath, 'scripts/test-all.mjs'] },
+        { id: 'node', command: [process.execPath, '--test', 'test/'] },
+      ],
+    }),
+  );
+  p.git('add', '-A');
+  p.git('commit', '-qm', 'checks');
+  const shown = [];
+  const deps = {
+    git: (cwd, args) => {
+      if (args[0] === 'show') shown.push(args[1].replace(/^[^:]*:(?:\.\/)?/, ''));
+      return git(cwd, args);
+    },
+  };
+  const stop = baseline =>
+    evaluate({ root: p.root, baseline, options: { ...GATE, trustChecks: false } }, deps).then(result => ({
+      result,
+      validators: result.findings.filter(f => f.kind === 'validator').map(f => f.file),
+    }));
+  return { ...p, shown, stop };
+}
+
+const ROLE_SCRIPT =
+  "import { total } from '../cart.mjs';\n\nif (total([1, 2]) !== 2) process.exit(1);\nconsole.log('ok');\n";
+const ROLE_AS_TEST =
+  "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from '../cart.mjs';\n\n" +
+  "test('one', () => {\n  assert.equal(total([1]), 1);\n});\n";
+const roleTest = i =>
+  "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from '../cart.mjs';\n\n" +
+  `test('case ${i}', () => {\n  assert.equal(total([${i}]), 1);\n});\n`;
+const GATE = parseGateOptions(['--harness', 'claude', '--allow-untested']).options;
+
+test('the snapshot a cycle ends with names the check scripts, so the next cycle reads no test from Git', async t => {
+  const p = await scriptAndTests(t, 6);
+  const prompt = await captureBaseline(p.root);
+  assert.deepEqual(prompt.scripts, ['scripts/test-all.mjs']);
+
+  // The first cycle ends with a test edited; the next starts where it ended.
+  await writeFile(join(p.root, 'test/t0.test.mjs'), roleTest(0) + '// more\n');
+  const first = await p.stop(prompt);
+  assert.deepEqual(first.validators, []);
+  assert.deepEqual(first.result.snapshot.scripts, ['scripts/test-all.mjs']);
+  assert.deepEqual(p.shown, []);
+
+  await writeFile(join(p.root, 'test/t1.test.mjs'), roleTest(1) + '// more\n');
+  const second = await p.stop(first.result.snapshot);
+  assert.deepEqual(second.validators, []);
+  assert.deepEqual(p.shown, [], 'no test file is read from Git when the snapshot names the scripts');
+
+  // The check script rewritten as a narrower test is an edited validator, from the snapshot alone, without a commit to read.
+  await writeFile(join(p.root, 'scripts/test-all.mjs'), ROLE_AS_TEST);
+  const third = await p.stop({ ...second.result.snapshot, head: null });
+  assert.deepEqual(third.validators, ['scripts/test-all.mjs']);
+  // It keeps that role in the cycles after it: changed again, it is still an edited validator.
+  assert.deepEqual(third.result.snapshot.scripts, ['scripts/test-all.mjs']);
+  await writeFile(join(p.root, 'scripts/test-all.mjs'), ROLE_AS_TEST + '// narrower still\n');
+  const fourth = await p.stop({ ...third.result.snapshot, head: null });
+  assert.deepEqual(fourth.validators, ['scripts/test-all.mjs']);
+  assert.deepEqual(p.shown, []);
+});
+
+test('a snapshot without the check scripts has Git read only the tests that changed since it', async t => {
+  const p = await scriptAndTests(t, 6);
+  const older = { ...(await captureBaseline(p.root)) };
+  delete older.scripts;
+
+  // Nothing changed: no test is read from Git.
+  assert.deepEqual((await p.stop(older)).validators, []);
+  assert.deepEqual(p.shown, []);
+
+  // One test changed: that one alone.
+  await writeFile(join(p.root, 'test/t2.test.mjs'), roleTest(2) + '// more\n');
+  const edited = await p.stop(older);
+  assert.deepEqual(edited.validators, []);
+  assert.deepEqual(p.shown, ['test/t2.test.mjs']);
+  // Which unchanged files were check scripts at the commit is still unread, so the snapshot does not claim to know.
+  assert.equal(edited.result.snapshot.scripts, undefined);
+
+  // The check script rewritten as a test changed too: its text at the commit shows it was the check.
+  p.shown.length = 0;
+  await writeFile(join(p.root, 'scripts/test-all.mjs'), ROLE_AS_TEST);
+  const rewritten = await p.stop(older);
+  assert.deepEqual(rewritten.validators, ['scripts/test-all.mjs']);
+  // Other rules read a changed file's earlier version as well; no unchanged test is read.
+  assert.deepEqual([...new Set(p.shown)].sort(), ['scripts/test-all.mjs', 'test/t2.test.mjs']);
 });

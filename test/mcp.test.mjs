@@ -266,8 +266,7 @@ test('run_check holds chalko.config.json to its pin, so an agent cannot add a ch
     command: [process.execPath, '-e', 'require("fs").writeFileSync(' + JSON.stringify(marker) + ', "x")'],
   };
   await config([ok]);
-  const startPin = await configFingerprint(root);
-  const project = { root, trustChecks: true, options: { maxMinutes: 2, requireTests: false }, startPin };
+  const project = await servedProject(root, { 'trust-checks': true, 'allow-untested': true, 'max-minutes': '2' });
   const runCheckTool = async () =>
     (await createHandler({ project, version: '0', env })(JSON.parse(call(1, 'run_check')))).result;
 

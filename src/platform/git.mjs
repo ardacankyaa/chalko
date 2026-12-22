@@ -72,24 +72,26 @@ const sessionPaths = paths =>
   [...new Set(paths.map(path => path.replaceAll('\\', '/')).filter(path => path && sessionWork(path)))].sort();
 
 // --relative keeps a diff to the project's folder and names its paths from there, as ls-files and the inventory already do.
-/** Paths added, modified or renamed since base, plus untracked files, sorted. Rejects when Git fails. */
+// Git calls a file replaced by a link, or a link by a file, a type change (T). It is in both lists: Chalko follows no link, so
+// the file is gone, but a checkout without links holds a plain file there, which changed.
+/** Paths added, modified, renamed or changed in type since base, plus untracked files, sorted. Rejects when Git fails. */
 export async function changedSince(root, base, run = git) {
   const changed = [
-    ...(await run(root, ['diff', '--relative', '--name-only', '--diff-filter=ACMR', '-z', base, '--'])).split('\0'),
+    ...(await run(root, ['diff', '--relative', '--name-only', '--diff-filter=ACMRT', '-z', base, '--'])).split('\0'),
     ...(await run(root, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0'),
   ];
   return sessionPaths(changed);
 }
 
 /**
- * Paths that existed at base and are gone now, sorted. A rename counts as the old path deleted, since the file under its old
- * name no longer decides anything. Rejects when Git fails.
+ * Paths that existed at base and are gone or changed in type now, sorted. A rename counts as the old path deleted, since the
+ * file under its old name no longer decides anything. Rejects when Git fails.
  */
 export async function deletedSince(root, base, run = git) {
   return sessionPaths(
-    (await run(root, ['diff', '--relative', '--name-only', '--no-renames', '--diff-filter=D', '-z', base, '--'])).split(
-      '\0',
-    ),
+    (
+      await run(root, ['diff', '--relative', '--name-only', '--no-renames', '--diff-filter=DT', '-z', base, '--'])
+    ).split('\0'),
   );
 }
 

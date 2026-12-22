@@ -89,7 +89,7 @@ async function securityFindings(manifest, baseline, changedSet) {
   return { found: findings.filter(finding => !old(finding)), earlier: findings.filter(old), skipped, all: findings };
 }
 
-/** Files that differ from the baseline: by content hash when the baseline has hashes, otherwise by Git against its commit. */
+/** What a weakened test file lost, as the title of its finding. */
 function weakenedTitle({ file, removed, skipped, deleted, tests = 0, emptied = 0 }) {
   const assertions = removed === 1 ? 'an assertion' : removed + ' assertions';
   const lost = tests === 1 ? 'a test' : tests + ' tests';
@@ -114,6 +114,7 @@ function weakenedTitle({ file, removed, skipped, deleted, tests = 0, emptied = 0
   return file + ': ' + parts.join(', and ');
 }
 
+/** Files that differ from the baseline: by content hash when the baseline has hashes, otherwise by Git against its commit. */
 async function changedFiles(root, baseline, hashes) {
   if (baseline?.files) {
     const paths = new Set([...Object.keys(baseline.files), ...Object.keys(hashes)]);
@@ -446,18 +447,29 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
   // A check script named like a Node test, such as test-all.mjs, is a validator; one that holds tests is a test.
   const tests = await testFiles(root, candidates, { runByCheck: inventory.runByCheck });
   // Whether a test was a validator before matters only for one that changed: an unchanged file is no edited validator either way.
-  // Reading every test's earlier version from Git would cost one Git process per test file on every stop.
+  // Reading every test's earlier version from Git would cost one Git process per test file on every stop. A snapshot that names
+  // the check scripts answers for every test; one written without that list leaves Git to answer for the tests changed since it.
+  // A test whose text is the same as then was a test then too, so it is no former validator.
   const runGit = deps.git ?? git;
+  const scripts = snapshot && Array.isArray(baseline.scripts) ? baseline.scripts : null;
+  const unchanged = path =>
+    Object.hasOwn(snapshot.files, path) && Object.hasOwn(hashes, path) && snapshot.files[path] === hashes[path];
   const former = await formerValidators(
     root,
-    [...tests].filter(path => snapshot || changedSet?.has(path) || deletedValidators.includes(path)),
-    {
-      snapshot: snapshot ? (baseline.scripts ?? null) : null,
-      head: baseline?.head ?? null,
-      runByCheck: inventory.runByCheck,
-    },
+    [...tests].filter(path =>
+      snapshot ? scripts || !unchanged(path) : changedSet?.has(path) || deletedValidators.includes(path),
+    ),
+    { snapshot: scripts, head: baseline?.head ?? null, runByCheck: inventory.runByCheck },
     runGit,
   );
+  // The check scripts for the snapshot this cycle ends with, which the next cycle may start from: the files named like tests
+  // that are no tests, and the tests that were check scripts before, which keep that role for the session. Without a list in
+  // the snapshot, Git read only the changed tests, so whether an unchanged one was a check script at the commit is not known
+  // here, and the snapshot leaves the list out for the next cycle to ask Git again.
+  const endScripts =
+    snapshot && !scripts
+      ? undefined
+      : inventory.paths.filter(path => TEST_FILE.test(path) && (!tests.has(path) || former.has(path)));
   for (const path of editedValidators(
     [...inventory.paths, ...deletedValidators],
     hashes,
@@ -507,6 +519,11 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
     coverage.push(
       'Chalko could not list the files changed or deleted since the session began, so it did not compare what the tests ' +
         'from before it check.',
+    );
+  else if (!changed.paths && !baseline?.trimmed)
+    coverage.push(
+      'Chalko had no Git commit and no prompt snapshot to compare with, so it did not look for edited validators or ' +
+        'weakened tests.',
     );
 
   const security = await securityFindings(manifest, baseline, changedSet);
@@ -627,6 +644,7 @@ export async function evaluate({ root, baseline, options, accepted = new Set(), 
       files: hashes,
       behavior: manifest.behaviorHashes ?? {},
       validators: inventory.paths,
+      ...(endScripts ? { scripts: endScripts } : {}),
       security: (security.all ?? []).map(finding => finding.key),
       tests: testsRecord,
       views: reviewed.views,

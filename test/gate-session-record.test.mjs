@@ -378,7 +378,7 @@ test('a carried baseline is the carry with the hold taken in, and a baseline kee
     files: { 'a.mjs': 'new-a', 'a.test.mjs': 'new-t' },
     behavior: { 'a.mjs': 'new-a' },
     validators: ['a.test.mjs'],
-    tests: { format: 9, files: { 'a.test.mjs': { assertions: ['n'], tests: [], tokens: 'AAAAAA', pieces: 'A' } } },
+    tests: { format: 10, files: { 'a.test.mjs': { assertions: ['n'], tests: [], tokens: 'AAAAAA', pieces: 'A' } } },
     views: {},
     source: 'previous-cycle',
   };

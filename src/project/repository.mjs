@@ -884,7 +884,6 @@ function summarize(
     .slice(0, 20000);
 }
 
-/** Discover source, architecture clues and candidate validation commands without executing project code. */
 /** Root .gitignore for folders that are not Git repositories: a conservative subset (no negations, no nested files). Returns null when it cannot be applied safely. */
 export function rootIgnoreRules(text) {
   const lines = String(text)
@@ -982,6 +981,7 @@ const WEB_FRONTEND_DEPENDENCIES = [
   'bootstrap',
   '@docusaurus/core',
 ];
+/** Discover source, architecture clues and candidate validation commands without executing project code. */
 export async function inspectRepository(selectedRoot, { deduplicate = true } = {}) {
   if (typeof selectedRoot !== 'string' || !selectedRoot.trim())
     throw new TypeError('A repository directory is required.');

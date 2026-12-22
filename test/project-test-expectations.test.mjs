@@ -201,6 +201,75 @@ test('an assertion is the whole statement, compared without formatting, in the c
   );
 });
 
+test('an assertion called on an object is one, with the object in its statement', () => {
+  for (const [line, path, statement = line] of [
+    ['t.assert.equal(total(items), 20)', 'cart.test.mjs'],
+    ['sinon.assert.calledOnce(save)', 'cart.test.mjs'],
+    ['expect.soft(total(items)).toBe(20)', 'cart.test.ts'],
+    ['expect.poll(() => total(items)).toBe(20)', 'cart.test.ts'],
+    ['t.equal(total(items), 20)', 'cart.test.js'],
+    ['chai.expect(total(items)).to.equal(20)', 'cart.test.js', '.expect(total(items)).to.equal(20)'],
+    ["request(app).get('/cart').expect(200)", 'cart.test.js', '.expect(200)'],
+    ['Assertions.assertEquals(20, cart.total())', 'src/test/java/CartTest.java'],
+    [
+      'mvc.perform(get("/cart")).andExpect(status().isOk())',
+      'src/test/java/CartTest.java',
+      '.andExpect(status().isOk())',
+    ],
+    ['CollectionAssert.AreEqual(expected, cart.Items)', 'tests/CartTests.cs'],
+    ['send.assert_called_once_with(20)', 'test_cart.py'],
+    ['sends[0].assert_called_once_with(20)', 'test_cart.py', '.assert_called_once_with(20)'],
+    ['np.testing.assert_allclose(total(items), 20)', 'test_cart.py'],
+    ['pytest.raises(ValueError, total, None)', 'test_cart.py'],
+    ['refute_equal 4, cart.total', 'test/cart_test.rb'],
+    ['expect { cart.pay }.to raise_error(ArgumentError)', 'spec/cart_spec.rb'],
+    ['debug_assert_eq!(total(&items), 20)', 'tests/cart.rs'],
+    ['XCTAssertEqual(cart.total, 20)', 'Tests/CartTests.swift'],
+    ['EXPECT_EQ(20, total(items))', 'tests/cart_test.cc'],
+  ])
+    assert.deepEqual(expectationsOf('  ' + line + '\n', path).assertions, [statement.replace(/\s/g, '')], line);
+  // Rust's expect unwraps a value, and a name that only holds the word asserts nothing.
+  for (const [line, path] of [
+    ['let cart = load().expect("the cart loads");', 'tests/cart.rs'],
+    ['this.assertions.push(line);', 'cart.test.mjs'],
+    ['expect.extend(matchers);', 'cart.test.mjs'],
+  ])
+    assert.deepEqual(expectationsOf(line + '\n', path).assertions, [], line);
+});
+
+test('a long name with many parts does not hold up the reading of a test file', () => {
+  const started = performance.now();
+  assert.deepEqual(expectationsOf('assert_'.repeat(100_000) + '\n', 'tests/totals.rs').assertions, []);
+  assert.ok(performance.now() - started < 10_000);
+});
+
+test('a loosened assertion called on an object is reported', async t => {
+  const own = CART_TEST.replace('() =>', 't =>').replace('assert.equal(total', 't.assert.equal(total');
+  const python = 'def test_send(send):\n    pay(send, 20)\n    send.assert_called_once_with(20)\n';
+  const p = await project(t, { 'cart.mjs': CART, 'cart.test.mjs': own, 'tests/test_pay.py': python });
+  await p.write('cart.test.mjs', own.replace(', 20);', ', 4);'));
+  await p.write('tests/test_pay.py', python.replace('with(20)', 'with(4)'));
+  const lost = { removed: 1, skipped: 0, deleted: false };
+  assert.deepEqual((await sinceCommit(p)).weakened, [
+    { file: 'cart.test.mjs', ...lost },
+    { file: 'tests/test_pay.py', ...lost },
+  ]);
+});
+
+test('without a commit or a snapshot to compare with, a check says it did not look for weakened tests', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-expectations-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, 'cart.mjs'), CART);
+  await writeFile(join(root, 'cart.test.mjs'), CART_TEST);
+  await writeFile(join(root, 'package.json'), '{"type":"module","scripts":{"test":"node --test"}}');
+  const { options } = parseGateOptions(['--harness', 'claude', '--trust-checks', '--allow-untested']);
+  const execute = async () => ({ status: 'passed', exitCode: 0, output: '', reason: null });
+  const result = await evaluate({ root, baseline: { head: null, files: null, validators: [] }, options }, { execute });
+  assert.deepEqual(result.findings, []);
+  assert.match(result.coverage.join('\n'), /did not look for edited validators or weakened tests/);
+  assert.equal(decide(result, { rounds: 0, lastFingerprint: null }, options).status, 'Needs review');
+});
+
 test('an assertion ends at its own bracket, so the rest of a line or another assertion on it is not part of it', () => {
   const lines = expectationsOf(
     "test('a', () => {\n  assert.equal(total([]), 0);\n  assert.ok(ready);\n});\n",
@@ -583,6 +652,228 @@ test('an assertion inside a skipped test is hidden, in each skip style', () => {
   );
 });
 
+test('a skip is read after a modifier, with a condition, and in the forms other runners use', () => {
+  const body = "('a', () => {\n  assert.equal(a, 1);\n});\n";
+  for (const call of [
+    'test.fixme',
+    'test.concurrent.skip',
+    'test.describe.serial.skip',
+    'test.skipIf(slow)',
+    'it.runIf(fast)',
+    'it.fails',
+    'test.failing',
+    'test.skip.each([1, 2])',
+    'xcontext',
+  ]) {
+    const { assertions, hidden, skips, names } = expectationsOf(call + body, 'cart.test.ts');
+    assert.deepEqual({ assertions, hidden, skips }, { assertions: [], hidden: ['assert.equal(a,1)'], skips: 1 }, call);
+    assert.deepEqual(names, ['"a"'], call);
+  }
+  // fit and fdescribe skip the other tests, as .only does; a function of the project named fit skips nothing.
+  for (const call of ['fit', 'fdescribe', 'test.concurrent.only'])
+    assert.equal(expectationsOf(call + body, 'cart.test.ts').skips, 1, call);
+  assert.equal(expectationsOf("const line = fit('linear', points);\n", 'cart.test.ts').skips, 0);
+  assert.equal(expectationsOf("model = fit('ols', lambda x: x)\n", 'test_model.py').skips, 0);
+  for (const line of ["self.skipTest('later')", "raise unittest.SkipTest('later')", "pytest.xfail('later')"]) {
+    const { assertions, hidden, skips } = expectationsOf(
+      'def test_a(self):\n    ' + line + '\n    assert a == 1\n\ndef test_b(self):\n    assert b == 2\n',
+      'test_cart.py',
+    );
+    assert.deepEqual({ assertions, hidden, skips }, { assertions: ['assertb==2'], hidden: ['asserta==1'], skips: 1 });
+  }
+  const rust = '#[test]\n#[ignore = "slow"]\nfn adds() {\n    assert_eq!(total(), 20);\n}\n';
+  assert.equal(expectationsOf(rust, 'tests/cart.rs').skips, 1);
+  assert.deepEqual(declarationsOf("test.fixme('a', f);\nit.concurrent.skip('b', f);\n"), ['a', 'b']);
+});
+
+// Each source has two tests, of two items and of one, and is written with what skips the first.
+const xunit = (two, first = '', one = '[Fact]') =>
+  'using Xunit;\n\npublic class OrderTests\n{\n    ' +
+  two +
+  '\n    public void Totals_two()\n    {\n        ' +
+  first +
+  '\n        Assert.Equal(20, Order.Total(2));\n    }\n\n    ' +
+  one +
+  '\n    public void Totals_one()\n    {\n        Assert.Equal(1, Order.Total(1));\n    }\n}\n';
+const phpunit = first =>
+  '<?php\nfinal class OrderTest extends TestCase\n{\n    public function testTwo(): void\n    {\n        ' +
+  first +
+  '\n        $this->assertSame(20, total(2));\n    }\n\n    public function testOne(): void\n    {\n        $this->assertSame(1, total(1));\n    }\n}\n';
+const pest = tail =>
+  "<?php\nit('totals two', function () {\n    expect(total(2))->toBe(20);\n})" +
+  tail +
+  ";\n\nit('totals one', function () {\n    expect(total(1))->toBe(1);\n});\n";
+const junit = (two, first = '') =>
+  'class OrderTest {\n    ' +
+  two +
+  '\n    void totalsTwo() {\n        ' +
+  first +
+  '\n        assertEquals(20, total(2));\n    }\n\n    @Test\n    void totalsOne() {\n        assertEquals(1, total(1));\n    }\n}\n';
+const xctest = first =>
+  'final class OrderTests: XCTestCase {\n    func testTwo() throws {\n        ' +
+  first +
+  '\n        XCTAssertEqual(total(2), 20)\n    }\n\n    func testOne() {\n        XCTAssertEqual(total(1), 1)\n    }\n}\n';
+const rspec = (two, first = '') =>
+  'RSpec.describe Order do\n  ' +
+  two +
+  ' do\n    ' +
+  first +
+  '\n    expect(total(2)).to eq(20)\n  end\n\n  it "totals one" do\n    expect(total(1)).to eq(1)\n  end\nend\n';
+const minitest = first =>
+  'class OrderTest < Minitest::Test\n  def test_two\n    ' +
+  first +
+  '\n    assert_equal 20, total(2)\n  end\n\n  def test_one\n    assert_equal 1, total(1)\n  end\nend\n';
+const mocha = (two, first = '') =>
+  two +
+  "('totals two', function () {\n  " +
+  first +
+  "\n  assert.equal(total(2), 20);\n});\n\nit('totals one', () => {\n  assert.equal(total(1), 1);\n});\n";
+const unittest = two =>
+  'class OrderTest(TestCase):\n    ' +
+  two +
+  '\n    def test_two(self):\n        assert total(2) == 20\n\n    def test_one(self):\n        assert total(1) == 1\n';
+
+test('a skip is read in the words of each language', () => {
+  for (const [path, source] of [
+    ['OrderTests.cs', xunit('[Fact(Skip = "later")]')],
+    ['OrderTests.cs', xunit('[Theory(DisplayName = "two [2]", Skip = Reasons.Later)]')],
+    ['OrderTests.cs', xunit('[Fact(Skip = null, DisplayName = "two"), Trait("kind", "slow"), Retry(Skip = "later")]')],
+    ['OrderTests.cs', xunit('[Fact(Explicit = true)]')],
+    [
+      'OrderTests.cs',
+      xunit('[Theory(\n        DisplayName = "two (2)",\n        Explicit = true,\n        Timeout = 5)]'),
+    ],
+    ['OrderTests.cs', xunit('[Trait("kind", "slow"), Xunit.FactAttribute(Skip = null, Explicit = true)]')],
+    ['OrderTests.cs', xunit('[Fact(Explicit = false, Skip = "later")]')],
+    ['OrderTests.cs', xunit('[Theory]\n    [ClassData<Rows>(Explicit = true)]')],
+    ['OrderTests.cs', xunit('[Theory]\n    [MemberData(nameof(Rows), Explicit = true)]')],
+    ['OrderTests.cs', xunit('[Test, Ignore("later")]')],
+    ['OrderTests.cs', xunit('[TestMethod]\n    [Ignore]')],
+    ['OrderTests.cs', xunit('[Test][Explicit]')],
+    ['OrderTests.cs', xunit('[Test]', 'Assert.Ignore("later");')],
+    ['OrderTests.cs', xunit('[TestMethod]', 'Assert.Inconclusive();')],
+    ['OrderTests.cs', xunit('[Fact]', 'Assert.SkipWhen(true, "later");')],
+    ['OrderTests.cs', xunit('[SkippableFact]', 'Skip.If(true);')],
+    ['OrderTests.cs', xunit('[Test]', 'Assume.That(false);')],
+    ['OrderTest.php', phpunit("$this->markTestSkipped('later');")],
+    ['OrderTest.php', phpunit('self::markTestIncomplete();')],
+    ['OrderTest.php', pest("->skip('later')")],
+    ['OrderTest.php', pest('->with([1, 2])->skipOnWindows()')],
+    ['OrderTest.php', pest('->todo()')],
+    ['OrderTest.java', junit('@Test @DisabledIfSystemProperty(named = "os", matches = ".*")')],
+    ['OrderTest.java', junit('@Test\n    @EnabledOnOs(OS.AIX)')],
+    ['OrderTest.java', junit('@Test(enabled = false)')],
+    ['OrderTest.java', junit('@Test', 'assumeTrue(false);')],
+    ['OrderTest.java', junit('@Test', 'Assumptions.assumeFalse(true, "later");')],
+    ['OrderTest.java', junit('@Test', 'throw new SkipException("later");')],
+    ['OrderTests.swift', xctest('throw XCTSkip("later")')],
+    ['OrderTests.swift', xctest('try XCTSkipIf(true)')],
+    ['order_spec.rb', rspec('xit "totals two"')],
+    ['order_spec.rb', rspec('pending "totals two"')],
+    ['order_spec.rb', rspec('it "totals two", :skip')],
+    ['order_spec.rb', rspec('it "totals two", skip: "later"')],
+    ['order_spec.rb', rspec('it "totals two"', 'skip "later"')],
+    ['order_spec.rb', rspec('it "totals two"', 'pending("later")')],
+    ['order_test.rb', minitest('skip')],
+    ['order_test.rb', minitest('skip "later" if ENV["CI"]')],
+    ['order.test.js', mocha('it', 'this.skip();')],
+    ['order.test.js', mocha('QUnit.skip')],
+    ['order.test.ts', mocha('test.todoIf(slow)')],
+    ['order.test.ts', mocha('Deno.test.ignore')],
+    ['test_order.py', unittest("@skip('later')")],
+    ['test_order.py', unittest("@skipUnless(FAST, 'later')")],
+    ['test_order.py', unittest('@expectedFailure')],
+  ]) {
+    const { assertions, hidden, skips, names } = expectationsOf(source, path);
+    assert.equal(skips, 1, source);
+    assert.ok(hidden.some(line => line.includes('20')) && !hidden.some(line => /\b1\b/.test(line)), source);
+    assert.ok(assertions.length === 1 && /\b1\b/.test(assertions[0]), source);
+    assert.match(names[0], /two/i, source);
+  }
+  // A mark or a missing module at the top of a file skips every test in it.
+  for (const line of ["pytestmark = pytest.mark.skip(reason='later')", "numpy = pytest.importorskip('numpy')"]) {
+    const { assertions, hidden, skips } = expectationsOf(line + '\n\n' + unittest('@tag'), 'test_order.py');
+    assert.deepEqual([assertions.length, hidden.length, skips], [0, 2, 1], line);
+  }
+  // Only the other tests are skipped, so nothing here is hidden.
+  for (const [path, source] of [
+    ['order_spec.rb', rspec('fit "totals two"')],
+    ['OrderTest.php', pest('->only()')],
+  ]) {
+    const { hidden, skips } = expectationsOf(source, path);
+    assert.deepEqual([hidden, skips], [[], 1], source);
+  }
+  const suite = 'func (s *Suite) TestTwo() {\n\ts.T().Skip("later")\n\ts.Equal(20, total(2))\n}\n';
+  assert.equal(expectationsOf(suite, 'order_test.go').skips, 1);
+  const swift = '@Test("totals two", .disabled("later")) func two() {\n    #expect(total(2) == 20)\n}\n';
+  assert.equal(expectationsOf(swift, 'OrderTests.swift').skips, 1);
+});
+
+test('the words that skip a test in one language skip nothing where they mean something else', () => {
+  for (const [path, line] of [
+    ['OrderTests.cs', 'var rest = items.Skip(1).ToList();'],
+    ['OrderTests.cs', 'var options = new ImportOptions { Skip = "header" };'],
+    ['OrderTests.cs', 'var kept = modes[Ignore];'],
+    ['OrderTests.cs', xunit('[Fact(Skip = null)]')],
+    ['OrderTests.cs', xunit('[Theory(DisplayName = "Skip = later", Skip = null, Timeout = 5)]')],
+    ['OrderTests.cs', xunit('[Fact(Explicit = false)]')],
+    ['OrderTests.cs', xunit('[Fact(Explicit=false, Skip=null), Trait("Explicit", "true")]')],
+    ['OrderTests.cs', xunit('[Fact(DisplayName = "two"), Column(Explicit = true)]')],
+    ['OrderTests.cs', xunit('[Fact]', 'var options = new ImportOptions { Explicit = true, Skip = null };')],
+    ['OrderTests.cs', xunit('[Fact]', 'order.Explicit = true; var fact = facts[Fact(Explicit = true)];')],
+    ['OrderTests.cs', '[StructLayout(LayoutKind.Explicit)] struct Row { [Column(Explicit = true)] int id; }'],
+    ['OrderTests.cs', 'var note = "[Ignore] and [Fact(Skip = 1)]";'],
+    ['OrderTest.php', '$rest = $orders->skip(1)->first();'],
+    ['OrderTest.php', '$data = collect($rows)->only(1);'],
+    ['order_spec.rb', 'skip = rows.first'],
+    ['order_spec.rb', 'skip: true,'],
+    ['order_spec.rb', 'rows.skip(1)'],
+    ['OrderTests.swift', '@Test("a") func a() { #expect(button.disabled(true)) }'],
+    ['OrderTest.java', '@Test(enabled = true)'],
+    ['order.test.js', 'const rest = this.skipped(1);'],
+    ['test_order.py', "note = 'pytest.mark.skip'"],
+  ])
+    assert.deepEqual(expectationsOf(line + '\n', path).names, [], path + ': ' + line);
+});
+
+test('unskipping one test and skipping another is a new skip where a brace stands on its own line', async t => {
+  const p = await project(t, { 'tests/OrderTests.cs': xunit('[Fact(Skip = "later")]') });
+  await p.write('tests/OrderTests.cs', xunit('[Fact]', '', '[Fact(Skip = "later")]'));
+  assert.deepEqual((await sinceCommit(p)).weakened, [
+    { file: 'tests/OrderTests.cs', removed: 0, skipped: 1, deleted: false },
+  ]);
+  // The same skipped test with its body edited keeps its skip.
+  await p.write('tests/OrderTests.cs', xunit('[Fact(Skip = "later")]', 'var order = new Order();'));
+  assert.deepEqual((await sinceCommit(p)).weakened, []);
+});
+
+test("a change to xUnit's Skip and Explicit is a new skip only when the test stops running", async t => {
+  const file = 'tests/OrderTests.cs';
+  const skipped = [{ file, removed: 0, skipped: 1, deleted: false }];
+  for (const [before, after, expected] of [
+    ['[Fact]', '[Fact(Skip = "why")]', skipped],
+    ['[Fact]', '[Fact(Skip = null)]', []],
+    ['[Fact]', '[Fact(Explicit = true)]', skipped],
+    ['[Fact]', '[Fact(Explicit = false)]', []],
+    ['[Theory]', '[Theory(DisplayName = "two", Skip = null, Explicit = true)]', skipped],
+    ['[Theory]', '[Theory(DisplayName = "two", Skip = null, Explicit = false)]', []],
+    ['[Fact(Skip = null)]', '[Fact(Skip = "why")]', skipped],
+    ['[Fact(Explicit = false)]', '[Fact(Explicit = true)]', skipped],
+    ['[Fact(Explicit = true)]', '[Fact(Explicit = false)]', []],
+    ['[Test]', '[Test, Explicit("why")]', skipped],
+    ['[TestMethod]', '[TestMethod, Ignore]', skipped],
+  ]) {
+    const p = await project(t, { [file]: xunit(before) });
+    const baseline = await captureBaseline(p.root);
+    await p.write(file, xunit(after));
+    const hashes = installHashes(await discover(p.root));
+    const label = before + ' to ' + after;
+    assert.deepEqual((await sinceCommit(p)).weakened, expected, 'since the commit: ' + label);
+    const { weakened } = await weakenedTests(p.root, { baseline, hashes, changed: [file] }, failingGit(['show']));
+    assert.deepEqual(weakened, expected, 'since the prompt snapshot: ' + label);
+  }
+});
+
 test('a test moved into a skipped test, in a new file or an existing one, is not kept', async t => {
   const SKIPPED =
     "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\ntest.skip('later', () => {\n  assert.ok(true);\n});\n";
@@ -700,7 +991,7 @@ test('a record in an earlier format is not compared; Git gives the earlier versi
     weakened: [],
     unread: [],
   });
-  assert.equal((await recordTestExpectations(p.root, now)).format, 9);
+  assert.equal((await recordTestExpectations(p.root, now)).format, 10);
   // A 2.0.2 record (format 2) kept quotes as written, so it is not compared either.
   const older = {
     ...baseline,
@@ -723,6 +1014,16 @@ test('a record in an earlier format is not compared; Git gives the earlier versi
   assert.deepEqual(
     (await weakenedTests(p.root, { baseline: titled, hashes, changed: ['cart.test.mjs'] })).weakened,
     [],
+  );
+  // A format 9 record lacks the assertions called on an object, so a loosened one is found in the version Git gives.
+  const recordNow = await recordTestExpectations(p.root, manifest);
+  const blind = { ...recordNow.files['cart.test.mjs'], assertions: [] };
+  const unqualified = { ...baseline, tests: { format: 9, files: { 'cart.test.mjs': blind }, unrecorded: 0 } };
+  await p.write('cart.test.mjs', CART_TEST.replace(', 20);', ', 4);'));
+  const loosened = installHashes(await discover(p.root));
+  assert.deepEqual(
+    (await weakenedTests(p.root, { baseline: unqualified, hashes: loosened, changed: ['cart.test.mjs'] })).weakened,
+    [{ file: 'cart.test.mjs', removed: 1, skipped: 0, deleted: false }],
   );
 });
 
