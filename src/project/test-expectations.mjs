@@ -25,8 +25,10 @@ const ASSERTION = [
   /(?<![\w$.])(?:[\w$]+\??\.)*(?:assert|refute)\w*\s*\(/,
   // assert.equal(…), Assert.AreEqual(…), node:test's t.assert.equal(…), sinon.assert.calledOnce(…), CollectionAssert.AreEqual(…).
   /(?<![\w$.])(?:[\w$]+\??\.)*(?:classic|collection|string)?assert\s*\./,
-  // Rust's assert_eq!(…) and debug_assert!(…), and Python's, Ruby's and Elixir's bare assert and refute.
-  /(?<![\w$.])(?:\w+_)?assert\w*!/,
+  // Rust's assert_eq!(…) and debug_assert!(…), once the name is known to end in !: each assert_ in a long name would otherwise
+  // be tried to the end of it.
+  /(?<![\w$.])(?=\w+!)(?:\w+_)?assert\w*!/,
+  // Python's, Ruby's and Elixir's bare assert and refute.
   /(?<![\w$.])(?:assert|refute)\w*\s+[^\s=:,;)}\].+*/%<>&|^?]/,
   // expect(…), RSpec's expect { … }, Vitest's and Playwright's expect.soft(…) and expect.poll(…), GoogleTest's EXPECT_EQ(…).
   /(?<![\w$.])expect(?:_\w+|\.(?:soft|poll|element))?\s*[({]/,

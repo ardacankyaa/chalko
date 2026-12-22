@@ -45,7 +45,7 @@ const failingGit =
 const reading = path => args =>
   ['cat-file', 'show'].includes(args[0]) && args.some(arg => String(arg).endsWith(':./' + path));
 const listing = args => args[0] === 'ls-tree';
-const listingDeleted = args => args[0] === 'diff' && args.includes('--diff-filter=D');
+const listingDeleted = args => args[0] === 'diff' && args.includes('--diff-filter=DT');
 
 test('a comment or layout edit since the Git base needs no test', async t => {
   const { root, base } = await gitProject(t);

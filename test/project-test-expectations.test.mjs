@@ -237,6 +237,12 @@ test('an assertion called on an object is one, with the object in its statement'
     assert.deepEqual(expectationsOf(line + '\n', path).assertions, [], line);
 });
 
+test('a long name with many parts does not hold up the reading of a test file', () => {
+  const started = performance.now();
+  assert.deepEqual(expectationsOf('assert_'.repeat(100_000) + '\n', 'tests/totals.rs').assertions, []);
+  assert.ok(performance.now() - started < 10_000);
+});
+
 test('a loosened assertion called on an object is reported', async t => {
   const own = CART_TEST.replace('() =>', 't =>').replace('assert.equal(total', 't.assert.equal(total');
   const python = 'def test_send(send):\n    pay(send, 20)\n    send.assert_called_once_with(20)\n';
