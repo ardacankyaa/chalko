@@ -26,6 +26,25 @@ nothing uncommitted and `HEAD` ahead of its upstream, it says so: work an agent 
 `--base @{upstream}` or the commit the work started from. MCP `run_check` counts from the commit the server started at,
 so an agent's own commits stay in; a `base` it passes must be that commit or an earlier one.
 
+## Upgrading during a session
+
+Finish the session, or review the test files it changed, before you upgrade Chalko. A new version may not be able to
+compare with the snapshot or hold an earlier one took of a test file, as 2.0.5 cannot with those of 2.0.4 and before. It
+then compares the file with its version at the last commit.
+
+Without Git, or for a test file not committed yet, there is no such version, and a weakened test can go unreported:
+
+- A file changed since the snapshot, in a cycle still open at the upgrade, is named once. The first Stop says Chalko
+  could not read its earlier version and ends Needs review, without reporting what changed in it. Later Stops compare
+  with the project as it was at that Stop, so a test weakened before it is no longer reported and the result can be
+  Verified.
+- A file held because a cycle ended with findings open stays held. Each Stop says Chalko could not read its earlier
+  version and ends Needs review, until the file is as it was before the session.
+
+With or without Git, `chalko accept --release` drops a hold, and the next cycle starts from the held files as they are now.
+A weakened test or an edited validator among them becomes what later Stops compare with and is no longer reported, so
+restore or review them before you release.
+
 ## What one evaluation runs
 
 | Part              | Fails when                                                                                                      |
