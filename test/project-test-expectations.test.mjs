@@ -686,6 +686,149 @@ test('a skip is read after a modifier, with a condition, and in the forms other 
   assert.deepEqual(declarationsOf("test.fixme('a', f);\nit.concurrent.skip('b', f);\n"), ['a', 'b']);
 });
 
+// Each source has two tests, of two items and of one, and is written with what skips the first.
+const xunit = (two, first = '', one = '[Fact]') =>
+  'using Xunit;\n\npublic class OrderTests\n{\n    ' +
+  two +
+  '\n    public void Totals_two()\n    {\n        ' +
+  first +
+  '\n        Assert.Equal(20, Order.Total(2));\n    }\n\n    ' +
+  one +
+  '\n    public void Totals_one()\n    {\n        Assert.Equal(1, Order.Total(1));\n    }\n}\n';
+const phpunit = first =>
+  '<?php\nfinal class OrderTest extends TestCase\n{\n    public function testTwo(): void\n    {\n        ' +
+  first +
+  '\n        $this->assertSame(20, total(2));\n    }\n\n    public function testOne(): void\n    {\n        $this->assertSame(1, total(1));\n    }\n}\n';
+const pest = tail =>
+  "<?php\nit('totals two', function () {\n    expect(total(2))->toBe(20);\n})" +
+  tail +
+  ";\n\nit('totals one', function () {\n    expect(total(1))->toBe(1);\n});\n";
+const junit = (two, first = '') =>
+  'class OrderTest {\n    ' +
+  two +
+  '\n    void totalsTwo() {\n        ' +
+  first +
+  '\n        assertEquals(20, total(2));\n    }\n\n    @Test\n    void totalsOne() {\n        assertEquals(1, total(1));\n    }\n}\n';
+const xctest = first =>
+  'final class OrderTests: XCTestCase {\n    func testTwo() throws {\n        ' +
+  first +
+  '\n        XCTAssertEqual(total(2), 20)\n    }\n\n    func testOne() {\n        XCTAssertEqual(total(1), 1)\n    }\n}\n';
+const rspec = (two, first = '') =>
+  'RSpec.describe Order do\n  ' +
+  two +
+  ' do\n    ' +
+  first +
+  '\n    expect(total(2)).to eq(20)\n  end\n\n  it "totals one" do\n    expect(total(1)).to eq(1)\n  end\nend\n';
+const minitest = first =>
+  'class OrderTest < Minitest::Test\n  def test_two\n    ' +
+  first +
+  '\n    assert_equal 20, total(2)\n  end\n\n  def test_one\n    assert_equal 1, total(1)\n  end\nend\n';
+const mocha = (two, first = '') =>
+  two +
+  "('totals two', function () {\n  " +
+  first +
+  "\n  assert.equal(total(2), 20);\n});\n\nit('totals one', () => {\n  assert.equal(total(1), 1);\n});\n";
+const unittest = two =>
+  'class OrderTest(TestCase):\n    ' +
+  two +
+  '\n    def test_two(self):\n        assert total(2) == 20\n\n    def test_one(self):\n        assert total(1) == 1\n';
+
+test('a skip is read in the words of each language', () => {
+  for (const [path, source] of [
+    ['OrderTests.cs', xunit('[Fact(Skip = "later")]')],
+    ['OrderTests.cs', xunit('[Theory(DisplayName = "two [2]", Skip = Reasons.Later)]')],
+    ['OrderTests.cs', xunit('[Test, Ignore("later")]')],
+    ['OrderTests.cs', xunit('[TestMethod]\n    [Ignore]')],
+    ['OrderTests.cs', xunit('[Test][Explicit]')],
+    ['OrderTests.cs', xunit('[Test]', 'Assert.Ignore("later");')],
+    ['OrderTests.cs', xunit('[TestMethod]', 'Assert.Inconclusive();')],
+    ['OrderTests.cs', xunit('[Fact]', 'Assert.SkipWhen(true, "later");')],
+    ['OrderTests.cs', xunit('[SkippableFact]', 'Skip.If(true);')],
+    ['OrderTests.cs', xunit('[Test]', 'Assume.That(false);')],
+    ['OrderTest.php', phpunit("$this->markTestSkipped('later');")],
+    ['OrderTest.php', phpunit('self::markTestIncomplete();')],
+    ['OrderTest.php', pest("->skip('later')")],
+    ['OrderTest.php', pest('->with([1, 2])->skipOnWindows()')],
+    ['OrderTest.php', pest('->todo()')],
+    ['OrderTest.java', junit('@Test @DisabledIfSystemProperty(named = "os", matches = ".*")')],
+    ['OrderTest.java', junit('@Test\n    @EnabledOnOs(OS.AIX)')],
+    ['OrderTest.java', junit('@Test(enabled = false)')],
+    ['OrderTest.java', junit('@Test', 'assumeTrue(false);')],
+    ['OrderTest.java', junit('@Test', 'Assumptions.assumeFalse(true, "later");')],
+    ['OrderTest.java', junit('@Test', 'throw new SkipException("later");')],
+    ['OrderTests.swift', xctest('throw XCTSkip("later")')],
+    ['OrderTests.swift', xctest('try XCTSkipIf(true)')],
+    ['order_spec.rb', rspec('xit "totals two"')],
+    ['order_spec.rb', rspec('pending "totals two"')],
+    ['order_spec.rb', rspec('it "totals two", :skip')],
+    ['order_spec.rb', rspec('it "totals two", skip: "later"')],
+    ['order_spec.rb', rspec('it "totals two"', 'skip "later"')],
+    ['order_spec.rb', rspec('it "totals two"', 'pending("later")')],
+    ['order_test.rb', minitest('skip')],
+    ['order_test.rb', minitest('skip "later" if ENV["CI"]')],
+    ['order.test.js', mocha('it', 'this.skip();')],
+    ['order.test.js', mocha('QUnit.skip')],
+    ['order.test.ts', mocha('test.todoIf(slow)')],
+    ['order.test.ts', mocha('Deno.test.ignore')],
+    ['test_order.py', unittest("@skip('later')")],
+    ['test_order.py', unittest("@skipUnless(FAST, 'later')")],
+    ['test_order.py', unittest('@expectedFailure')],
+  ]) {
+    const { assertions, hidden, skips, names } = expectationsOf(source, path);
+    assert.equal(skips, 1, source);
+    assert.ok(hidden.some(line => line.includes('20')) && !hidden.some(line => /\b1\b/.test(line)), source);
+    assert.ok(assertions.length === 1 && /\b1\b/.test(assertions[0]), source);
+    assert.match(names[0], /two/i, source);
+  }
+  // A mark or a missing module at the top of a file skips every test in it.
+  for (const line of ["pytestmark = pytest.mark.skip(reason='later')", "numpy = pytest.importorskip('numpy')"]) {
+    const { assertions, hidden, skips } = expectationsOf(line + '\n\n' + unittest('@tag'), 'test_order.py');
+    assert.deepEqual([assertions.length, hidden.length, skips], [0, 2, 1], line);
+  }
+  // Only the other tests are skipped, so nothing here is hidden.
+  for (const [path, source] of [
+    ['order_spec.rb', rspec('fit "totals two"')],
+    ['OrderTest.php', pest('->only()')],
+  ]) {
+    const { hidden, skips } = expectationsOf(source, path);
+    assert.deepEqual([hidden, skips], [[], 1], source);
+  }
+  const suite = 'func (s *Suite) TestTwo() {\n\ts.T().Skip("later")\n\ts.Equal(20, total(2))\n}\n';
+  assert.equal(expectationsOf(suite, 'order_test.go').skips, 1);
+  const swift = '@Test("totals two", .disabled("later")) func two() {\n    #expect(total(2) == 20)\n}\n';
+  assert.equal(expectationsOf(swift, 'OrderTests.swift').skips, 1);
+});
+
+test('the words that skip a test in one language skip nothing where they mean something else', () => {
+  for (const [path, line] of [
+    ['OrderTests.cs', 'var rest = items.Skip(1).ToList();'],
+    ['OrderTests.cs', 'var options = new ImportOptions { Skip = "header" };'],
+    ['OrderTests.cs', 'var kept = modes[Ignore];'],
+    ['OrderTests.cs', 'var note = "[Ignore] and [Fact(Skip = 1)]";'],
+    ['OrderTest.php', '$rest = $orders->skip(1)->first();'],
+    ['OrderTest.php', '$data = collect($rows)->only(1);'],
+    ['order_spec.rb', 'skip = rows.first'],
+    ['order_spec.rb', 'skip: true,'],
+    ['order_spec.rb', 'rows.skip(1)'],
+    ['OrderTests.swift', '@Test("a") func a() { #expect(button.disabled(true)) }'],
+    ['OrderTest.java', '@Test(enabled = true)'],
+    ['order.test.js', 'const rest = this.skipped(1);'],
+    ['test_order.py', "note = 'pytest.mark.skip'"],
+  ])
+    assert.deepEqual(expectationsOf(line + '\n', path).names, [], path + ': ' + line);
+});
+
+test('unskipping one test and skipping another is a new skip where a brace stands on its own line', async t => {
+  const p = await project(t, { 'tests/OrderTests.cs': xunit('[Fact(Skip = "later")]') });
+  await p.write('tests/OrderTests.cs', xunit('[Fact]', '', '[Fact(Skip = "later")]'));
+  assert.deepEqual((await sinceCommit(p)).weakened, [
+    { file: 'tests/OrderTests.cs', removed: 0, skipped: 1, deleted: false },
+  ]);
+  // The same skipped test with its body edited keeps its skip.
+  await p.write('tests/OrderTests.cs', xunit('[Fact(Skip = "later")]', 'var order = new Order();'));
+  assert.deepEqual((await sinceCommit(p)).weakened, []);
+});
+
 test('a test moved into a skipped test, in a new file or an existing one, is not kept', async t => {
   const SKIPPED =
     "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\ntest.skip('later', () => {\n  assert.ok(true);\n});\n";

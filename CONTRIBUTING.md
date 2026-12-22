@@ -26,7 +26,7 @@ npm test
 | Unit or end-to-end only | `npm run test:unit` or `npm run test:e2e` while iterating |
 | Formatting              | `npm run format:check` (fix with `npm run format`)        |
 
-CI runs the same commands on Linux, macOS and Windows with Node.js 22 and 24.
+CI runs the tests and the build on Linux and Windows with Node.js 22 and 24, and on macOS with 24.
 
 ## What a good pull request looks like
 
@@ -44,7 +44,7 @@ CI runs the same commands on Linux, macOS and Windows with Node.js 22 and 24.
 - `src/gate/` is the Stop-hook completion gate, and `src/evaluate/` decides what a stop finds.
 - `src/project/` discovers checks and validators, `src/checks/` holds the rendered UI check and the security scan, and
   `src/review/` the optional source and visual reviewers.
-- `src/mcp/` is the read-only MCP server; `src/hooks/` installs the hooks.
+- `src/mcp/` is the MCP server, which reads the gate and can run the checks; `src/hooks/` installs the hooks.
 - `test/` holds unit tests; `test/e2e/` holds end-to-end and browser tests.
 
 ## Working with coding agents

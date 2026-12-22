@@ -66,6 +66,11 @@
   Swift's `XCTAssertEqual(…)` and GoogleTest's `EXPECT_EQ(…)`. Before, loosening one of these ended Verified.
 - More ways to skip a test are reported: `test.fixme`, `test.skipIf(…)`, `test.concurrent.skip`, `it.fails`,
   `test.failing`, `fit('…')`, `self.skipTest(…)`, `raise unittest.SkipTest`, `pytest.xfail(…)` and `#[ignore = "…"]`.
+- Skips in C#, PHP, Ruby and Swift are read, and more of them in the other languages. Before, an existing test given
+  `[Fact(Skip = "…")]`, `[Ignore]`, `markTestSkipped(…)`, `xit`, `skip` or `XCTSkip(…)` ended Verified, since its runner
+  exits 0. New too: Pest's `->skip()`, JUnit's `@DisabledIf…` and `assumeTrue(…)`, TestNG's `enabled = false`, mocha's
+  `this.skip()` and a module's `pytestmark = pytest.mark.skip`. Where a method's `{` stands on its own line, the skipped
+  test is named by the line above, so skipping another test in its place is reported.
 - A check that runs some tests by name or shard, such as `node --test --test-name-pattern smoke`, `mocha --grep` or
   `python -m unittest -k`, is no longer evidence that a new test runs. Chalko says it could not tell, as it already did for
   pytest, Vitest and Jest filters.

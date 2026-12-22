@@ -16,6 +16,8 @@ import { testRuns } from './test-runs.mjs';
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 const MAX_STATEMENT_LINES = 30;
+// How far back from a skip its test is looked for, in links of a chain or in lines, so a file of many skips stays cheap to read.
+const MAX_LOOK_BACK = 50;
 
 // How an assertion starts. A name before a dot, as in t.assert.equal(…), is part of the statement, so another object asserted on
 // is a change.
@@ -53,30 +55,69 @@ const assertionsIn = path => new RegExp(joined(SCRIPT.test(path) ? [...ASSERTION
 // assertion only when it is called: assertions.push(…) and assertCount += 1 are not.
 const IMPORT = /^\s*(?:import|export|from|use|using)\b/;
 const CONTINUATION = /^\s*\*/;
-const SKIP = new RegExp(
-  joined([
-    // test.skip, it.todo, describe.only (which skips the others), test.skipIf(…)(…), Playwright's test.fixme, and Vitest's fails
-    // and Jest's failing, which pass when the test does not, also after a modifier, as in test.concurrent.skip.
-    /\b(?:it|test|describe|context|suite)(?:\.(?:concurrent|sequential|serial|parallel))*\.(?:skip|skipIf|runIf|todo|only|fixme|fails|failing)\b/,
-    // xit(…), and fit('…', () => …), which skips the others (skipMarkers tells it from a project's own fit function).
-    /(?<![\w$.])x(?:it|describe|test|context|specify)\s*\(/,
-    /(?<![\w$.])f(?:it|describe|context)\s*\(\s*(?=['"`])/,
-    // node:test's t.skip() and t.todo(), { skip: true } and { todo: true }.
-    /(?<![\w$.])(?:t|ctx)\.(?:skip|todo)\s*\(/,
-    /\b(?:skip|todo)\s*:\s*(?:true|['"`])/,
-    // pytest and unittest.
-    /@pytest\.mark\.(?:skip|skipif|xfail)\b/,
-    /@unittest\.(?:skip|expectedFailure)/,
-    /\bpytest\.(?:skip|xfail)\s*\(/,
-    /\bself\.skipTest\s*\(/,
-    /\braise\s+(?:unittest\.)?SkipTest\b/,
-    // JUnit's @Disabled and @Ignore, Go's t.Skip, Rust's #[ignore] and #[ignore = "…"].
-    /@(?:Ignore|Disabled)\b/,
-    /\bt\.Skip(?:Now|f)?\s*\(/,
-    /#\[ignore\b/,
-  ]),
-  'g',
-);
+// The words after test., it. and describe. that skip a test: skipIf, runIf, if and todoIf do under a condition, and fails and
+// failing by passing when the test does not.
+const SKIPPING = 'skip|skipIf|runIf|if|todo|todoIf|ignore|fixme|fails|failing';
+const SKIP = [
+  // test.skip, it.todo, describe.only (which skips the others), test.skipIf(…)(…), Playwright's test.fixme and QUnit.skip, also
+  // after a modifier, as in test.concurrent.skip.
+  new RegExp(
+    '\\b(?:it|test|describe|context|suite|specify|QUnit)(?:\\.(?:concurrent|sequential|serial|parallel))*\\.(?:' +
+      SKIPPING +
+      '|only)\\b',
+  ),
+  // xit(…), and fit('…', () => …), which skips the others (skipMarkers tells it from a project's own fit function).
+  /(?<![\w$.])x(?:it|describe|test|context|specify)\s*\(/,
+  /(?<![\w$.])f(?:it|describe|context)\s*\(\s*(?=['"`])/,
+  // node:test's t.skip() and t.todo(), mocha's this.skip(), { skip: true } and { todo: true }.
+  /(?<![\w$.])(?:t|ctx|this|testInfo)\.(?:skip|todo)\s*\(/,
+  /\b(?:skip|todo)\s*:\s*(?:true|['"`])/,
+  // pytest and unittest, whose marks also stand without a decorator: pytestmark = pytest.mark.skip.
+  /@?\bpytest\.mark\.(?:skip|skipif|xfail)\b/,
+  /@(?:unittest\.)?(?:skip\w*|expectedFailure\b)/,
+  /\bpytest\.(?:skip|xfail|importorskip)\s*\(/,
+  /\bself\.skipTest\s*\(/,
+  /\braise\s+(?:unittest\.)?SkipTest\b/,
+  // JUnit's @Disabled, @EnabledOnOs(…) and @Ignore, its assumeTrue(…), which ends the test when it does not hold, and what it and
+  // TestNG throw to skip.
+  /@(?:Ignore(?:If)?|Disabled|(?:Disabled|Enabled)(?:If|On|For|In)\w*)\b/,
+  /(?<![\w$])assum(?:e(?:True|False|That|NotNull|NoException)|ingThat)\s*\(/,
+  /\b(?:new|throw)\s+(?:SkipException|TestAbortedException|AssumptionViolatedException)\b/,
+  // TestNG's @Test(enabled = false) and Swift Testing's @Test(.disabled(…)).
+  /@(?:Test|Suite)\s*\([^\n{]{0,300}?(?:\benabled\s*=\s*false\b|\.(?:disabled|enabled)\s*\()/,
+  // Go's t.Skip and a suite's s.T().Skip, Rust's #[ignore] and #[ignore = "…"], PHPUnit's $this->markTestSkipped(…), and Swift's
+  // XCTSkip(…).
+  /(?:\bt|\bT\(\))\.Skip(?:Now|f)?\s*\(/,
+  /#\[ignore\b/,
+  /\bmarkTest(?:Skipped|Incomplete)\s*\(/,
+  /\bXCTSkip(?:If|Unless)?\s*\(/,
+];
+const CSHARP = /\.cs$/i;
+// Words that skip a test in C# and mean something else elsewhere, as Skip(…) does on a list.
+const CSHARP_SKIP = [
+  // xUnit's [Fact(Skip = "…")], and NUnit's and MSTest's [Ignore] and [Explicit], alone or beside others: [Test, Ignore("…")].
+  /\[[^[\]{};]{0,300}?\bSkip\s*=(?!=)/,
+  /(?<![\w)])\[(?:[^[\]{};]{0,300}?[,.])?\s*(?:Ignore|Explicit)\s*[(,\]]/,
+  // Inside the test: Assert.Ignore(…), Assert.Inconclusive(…), xUnit's Assert.Skip(…), Assume.That(…) and Skip.If(…).
+  /\bAssert\.(?:Ignore|Inconclusive|Skip\w*)\s*\(/,
+  /\b(?:Assume\.That|Skip\.If(?:Not)?)\s*\(/,
+];
+const PHP = /\.php$/i;
+// Pest's it('…', fn)->skip(). A collection has skip(…) and only(…) too, so skipMarkers asks what the call before the arrow is.
+const PHP_SKIP = [/\)\s*->(?:skip|todo|only)\w*\s*\(/];
+const RUBY = /\.rb$/i;
+// Ruby writes a call without brackets, so each of these starts a line. RSpec's xit, pending '…' do and it '…', :skip do skip the
+// block under them, fit the others; skip and pending inside a test, as in Minitest, skip the rest of it.
+const RUBY_SKIP = [
+  /(?<![^\n])[ \t]*[xf](?:it|describe|context|specify|example|feature|scenario)\b/,
+  /(?<![^\n])[ \t]*(?:skip|pending)\b(?![ \t]*[=.,:)\]}&|?<>+*/%])/,
+  /(?<![^\n])[ \t]*(?:RSpec\.)?(?:it|describe|context|specify|example|feature|scenario|test)\b[^\n]*?[,(][ \t]*(?::(?:skip|pending)\b|(?:skip|pending):)/,
+];
+const skipForms = path =>
+  RUBY.test(path)
+    ? RUBY_SKIP
+    : [...SKIP, ...(CSHARP.test(path) ? CSHARP_SKIP : []), ...(PHP.test(path) ? PHP_SKIP : [])];
+const skipsIn = path => new RegExp(joined(skipForms(path)), 'g');
 
 const digest = statement => createHash('sha256').update(statement).digest('hex').slice(0, 16);
 // A token is only looked up among the tokens of the same files, so a short digest keeps the record small; two tokens that share
@@ -347,7 +388,7 @@ function quotedLiteral(text, i, before) {
 }
 
 const indentOf = line => /^[ \t]*/.exec(line)[0].length;
-const lineStartOf = (text, i) => text.lastIndexOf('\n', i - 1) + 1;
+const lineStartOf = (text, i) => (i > 0 ? text.lastIndexOf('\n', i - 1) + 1 : 0);
 
 /** The index of the bracket that closes the one at open, or the text's end. */
 function closing(text, open) {
@@ -425,6 +466,45 @@ function lineOf(bare, index) {
   return [lineStartOf(bare, index), end < 0 ? bare.length : end];
 }
 
+/** The line that opens the block at brace, or the one above it where the brace stands alone, as C# and PHP write a method. */
+function headOf(bare, brace) {
+  for (let at = brace; ;) {
+    const [start, end] = lineOf(bare, at);
+    if (start === 0 || /[^\s{]/.test(bare.slice(start, end))) return [start, end];
+    at = start - 1;
+  }
+}
+
+/** The test call a chain such as it('…', fn)->with([…])->skip() starts with, from the ) before its last arrow, or -1. */
+function chainStart(bare, close) {
+  for (let at = close, links = 0; links < MAX_LOOK_BACK; links++) {
+    const open = innermost(bare, at);
+    if (open < 0) return -1;
+    const before = bare.slice(Math.max(0, open - 200), open);
+    if (TEST_CALL.test(before)) return open;
+    const link = /\)\s*->\w+\s*$/.exec(before);
+    if (!link) return -1;
+    at = open - before.length + link.index;
+  }
+  return -1;
+}
+
+/** What a Ruby skip hides, by indentation, and the line that names it: its own with a block, else the one its test starts with. */
+function rubySkip(bare, at) {
+  const line = lineOf(bare, at);
+  const own = bare.slice(...line);
+  const indent = indentOf(own);
+  if (!/^[ \t]*(?:skip|pending)\b/.test(own) || /\bdo\b[ \t]*(?:\|[^|\n]*\|)?[ \t\r]*$/.test(own))
+    return { region: /^[ \t]*f/.test(own) ? null : [at, blockEnd(bare, at, indent)], name: line };
+  let name = line;
+  for (let above = line, lines = 0; name === line && above[0] > 0 && lines < MAX_LOOK_BACK; lines++) {
+    above = lineOf(bare, above[0] - 1);
+    const opener = bare.slice(...above);
+    if (opener.trim() && indentOf(opener) < indent) name = above;
+  }
+  return { region: [at, blockEnd(bare, at, indent - 1)], name };
+}
+
 // The test a marker skips is named by its title, the first argument of its test call, or by the line that defines it, such as
 // def test_refunds(): or void refunds() {. A skip inside a test, as in t.skip(), is named by the test it runs in.
 function nameOf(bare, at, python) {
@@ -444,21 +524,34 @@ function nameOf(bare, at, python) {
     return found ? [found.index, found.index + found[0].length] : lineOf(bare, at);
   }
   const brace = enclosing(bare, at, '{');
-  return (brace >= 0 && call(brace)) || (brace >= 0 ? lineOf(bare, brace) : lineOf(bare, at));
+  return (brace >= 0 && call(brace)) || (brace >= 0 ? headOf(bare, brace) : lineOf(bare, at));
 }
+
+const SKIPPED_CALL = new RegExp('^(?:[\\w.]+\\.(?:' + SKIPPING + ')|x\\w+\\s*\\()$');
 
 // Each skip marker and what it hides: [start, end] offsets of the test, suite or function it skips. test.skip(…) and xit(…) skip
 // their call, and test.skipIf(condition)(…) and test.skip.each(table)(…) the call after it; { skip: … } the call it is an option
-// of; a decorator or attribute (@pytest.mark.skip, @Disabled, #[ignore]) the definition after it; pytest.skip(…), t.skip() and
-// t.Skip() the rest of the block they run in. .only and fit(…) skip the other tests and hide none here.
+// of; a decorator or attribute (@pytest.mark.skip, @Disabled, #[ignore], [Ignore]) the definition after it; Pest's ->skip() the
+// call before it; pytest.skip(…), t.skip(), t.Skip() and markTestSkipped() the rest of the block they run in. .only and fit(…)
+// skip the other tests and hide none here.
 function skipMarkers(bare, path) {
   const python = syntaxOf(path).hashOnly;
   const markers = [];
-  for (const match of bare.matchAll(SKIP)) {
+  for (const match of bare.matchAll(skipsIn(path))) {
     const at = match.index;
     const marker = match[0];
     let region = null;
     let name = null;
+    if (RUBY.test(path)) {
+      markers.push({ at, ...rubySkip(bare, at) });
+      continue;
+    }
+    if (marker[0] === ')') {
+      const open = chainStart(bare, at);
+      if (open >= 0)
+        markers.push({ at, region: marker.includes('only') ? null : [open, at], name: firstArgument(bare, open) });
+      continue;
+    }
     if (/\.only$|^f\w+\s*\(/.test(marker)) {
       const open = bare.indexOf('(', at);
       // A project can have a function named fit, as in fit('linear', points): a focused test is given a function to run.
@@ -467,7 +560,8 @@ function skipMarkers(bare, path) {
       markers.push({ at, region: null, name: open >= 0 ? firstArgument(bare, open) : lineOf(bare, at) });
       continue;
     }
-    if (/^(?:[\w.]+\.(?:skip|skipIf|runIf|todo|fixme|fails|failing)|x\w+\s*\()$/.test(marker)) {
+    // pytestmark = pytest.mark.skip is no call that holds its test: what follows it is skipped, as after pytest.skip(…).
+    if (SKIPPED_CALL.test(marker) && !marker.startsWith('pytest.')) {
       let open = bare.indexOf('(', at);
       if (open >= 0) {
         const after = closing(bare, open) + 1;
@@ -482,7 +576,7 @@ function skipMarkers(bare, path) {
       if (open < 0) continue;
       region = [open, closing(bare, open)];
       name = firstArgument(bare, open);
-    } else if (/^(?:@|#)/.test(marker)) {
+    } else if (/^[@#[]/.test(marker)) {
       if (python) {
         const definition = /^[ \t]*(?:async[ \t]+)?(?:def|class)\b.*$/gm;
         definition.lastIndex = at;
@@ -495,7 +589,7 @@ function skipMarkers(bare, path) {
         const open = bare.indexOf('{', at);
         if (open >= 0) {
           region = [at, closing(bare, open)];
-          name = lineOf(bare, open);
+          name = headOf(bare, open);
         }
       }
     } else if (python) {
