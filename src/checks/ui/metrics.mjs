@@ -160,6 +160,18 @@ export const CAPTURE_METRICS = Object.freeze([
       'Visible elements whose aria-labelledby or aria-describedby references at least one nonexistent element ID (up to 5000 elements).',
   },
 ]);
+/**
+ * How much of one view is measured: text nodes, controls, and the time for focusing controls one by one. That pass has a time and
+ * no count, because its cost is the page's: the app's own handlers run, and a rule such as :has(:focus-visible) on the whole app
+ * restyles every element at each step. A page past a cap is measured up to it, and cut says how far.
+ */
+export const MEASURE_CAPS = Object.freeze({ texts: 50000, controls: 10000, focusMs: 5000 });
+/** The metrics that lose something when a part of the measurement is cut. */
+export const CUT_METRICS = Object.freeze({
+  texts: Object.freeze(['contrast.belowAA']),
+  controls: Object.freeze(['controls.unnamed', 'overlap.area', 'targets.below24', 'targets.below44']),
+  focus: Object.freeze(['focus.noIndicator']),
+});
 /** sRGB rgb()/rgba()/color(srgb) strings as returned by getComputedStyle; anything else is null (reported as skipped, never guessed). */
 export const parseCssColor = c => {
   const n = v => (v === undefined ? 1 : v.endsWith('%') ? parseFloat(v) / 100 : +v);
@@ -186,9 +198,10 @@ export const overlapArea = (a, b) =>
   Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
 /** Runs inside the page; only receives the helper object. Must stay self-contained. */
 function measureInPage(H) {
-  const MAX_TEXT = 3000,
-    MAX_CONTROLS = 400,
-    MAX_FOCUS = 100,
+  const MAX_TEXT = H.caps.texts,
+    MAX_CONTROLS = H.caps.controls,
+    // Row alignment compares every pair of siblings and no threshold enforces it, so it looks at fewer.
+    MAX_ROW_CONTROLS = 400,
     MAX_TEXTS = 40,
     MAX_DISABLED_TEXTS = 12,
     r2 = v => Math.round(v * 100) / 100;
@@ -220,9 +233,30 @@ function measureInPage(H) {
       const t = (attr(e, 'aria-label') || txt(e) || attr(e, 'alt') || attr(e, 'src').slice(-40)).slice(0, 32);
       return t ? s + ' "' + t + '"' : s;
     },
+    // v is the text, or a function that makes it: a page can have more failing pairs than there is time to describe.
     note = (k, v) => {
-      (examples[k] ??= []).length < EX && examples[k].push(v);
-      (failing[k] ??= []).length < ELEMENTS && failing[k].push(v);
+      const list = (failing[k] ??= []);
+      if (list.length >= ELEMENTS) return;
+      const text = typeof v === 'function' ? v() : v;
+      (examples[k] ??= []).length < EX && examples[k].push(text);
+      list.push(text);
+    };
+  // The solid colour behind an element, from the white page up through its ancestors, or null where an image, a filter or
+  // opacity hides it. Kept per element, since the texts of a long page share most of their ancestors.
+  const grounds = new Map(),
+    groundOf = element => {
+      const chain = [];
+      let e = element;
+      for (; e && !grounds.has(e); e = e.parentElement) chain.push(e);
+      let ground = e ? grounds.get(e) : [255, 255, 255];
+      for (const next of chain.reverse()) {
+        const s = getComputedStyle(next),
+          solid = ground && s.opacity === '1' && s.backgroundImage === 'none' && s.filter === 'none',
+          color = solid ? H.parseCssColor(s.backgroundColor) : null;
+        ground = color ? H.blendOver(color, ground) : null;
+        grounds.set(next, ground);
+      }
+      return ground;
     };
   // Contrast
   // Per-text ratios (lowest first) let the visual review be reconciled with what was measured. Labels of natively disabled
@@ -256,27 +290,8 @@ function measureInPage(H) {
       break;
     }
     const fg = H.parseCssColor(style.color),
-      chain = [];
-    let bg = [255, 255, 255],
-      ok = !!fg;
-    for (let p = ok ? el : null; p; p = p.parentElement) {
-      const s = getComputedStyle(p);
-      if (s.opacity !== '1' || s.backgroundImage !== 'none' || s.filter !== 'none') {
-        ok = false;
-        break;
-      }
-      chain.push(s.backgroundColor);
-    }
-    if (ok)
-      for (const color of chain.reverse()) {
-        const c = H.parseCssColor(color);
-        if (!c) {
-          ok = false;
-          break;
-        }
-        bg = H.blendOver(c, bg);
-      }
-    if (!ok) {
+      bg = fg && groundOf(el);
+    if (!bg) {
       if (!off) skipped++;
       continue;
     }
@@ -356,18 +371,18 @@ function measureInPage(H) {
   const rects = controls.map(clipped),
     pins = controls.map(pinned);
   for (let i = 0; i < controls.length; i++)
-    for (let j = i + 1; j < controls.length; j++)
-      if (!controls[i].contains(controls[j]) && !controls[j].contains(controls[i])) {
-        const a = H.overlapArea(rects[i], rects[j]);
-        if (a <= 0) continue;
-        if (pins[i] !== pins[j]) {
-          occluded += a;
-          note('overlap.pinned', desc(controls[i]) + ' x ' + desc(controls[j]) + ' ' + r2(a) + 'px2');
-        } else {
-          area += a;
-          note('overlap.area', desc(controls[i]) + ' x ' + desc(controls[j]) + ' ' + r2(a) + 'px2');
-        }
+    for (let j = i + 1; j < controls.length; j++) {
+      const a = H.overlapArea(rects[i], rects[j]);
+      if (a <= 0 || controls[i].contains(controls[j]) || controls[j].contains(controls[i])) continue;
+      const pair = () => desc(controls[i]) + ' x ' + desc(controls[j]) + ' ' + r2(a) + 'px2';
+      if (pins[i] !== pins[j]) {
+        occluded += a;
+        note('overlap.pinned', pair);
+      } else {
+        area += a;
+        note('overlap.area', pair);
       }
+    }
   metrics['overlap.area'] = r2(area);
   metrics['overlap.pinned'] = r2(occluded);
   metrics['overlap.controls'] = controls.length;
@@ -463,9 +478,13 @@ function measureInPage(H) {
   guard.replaceSync('*,*::before,*::after{transition:none!important;animation:none!important}');
   document.adoptedStyleSheets = [...adopted, guard]; // Constructable sheet: allowed under strict style-src CSP, removed afterwards.
   let focused = 0,
-    missing = 0;
+    missing = 0,
+    tried = 0;
+  const focusStart = performance.now();
   try {
-    for (const e of controls.slice(0, MAX_FOCUS)) {
+    for (const e of controls) {
+      if (performance.now() - focusStart >= H.caps.focusMs) break;
+      tried++;
       if (typeof e.focus !== 'function') continue;
       if (active() && active() !== document.body) active().blur();
       const before = snap(e);
@@ -485,13 +504,14 @@ function measureInPage(H) {
   }
   metrics['focus.checked'] = focused;
   metrics['focus.noIndicator'] = missing;
+  const focusMs = performance.now() - focusStart;
   coverage['focus.checked'] = coverage['focus.noIndicator'] =
     focused +
     ' of ' +
-    controls.length +
-    ' controls took focus (cap ' +
-    MAX_FOCUS +
-    '); pseudo-element or ::after indicators on other elements are not detected';
+    tried +
+    ' controls took focus' +
+    (tried < all.length ? '; ' + (all.length - tried) + ' more not tried' : '') +
+    '; pseudo-element or ::after indicators on other elements are not detected';
   // Layout signals : measured flaws a reviewer would otherwise judge from pixels alone.
   const MAX_LAYOUT = 5000,
     elements = [...document.body.querySelectorAll('*')].slice(0, MAX_LAYOUT),
@@ -590,12 +610,13 @@ function measureInPage(H) {
     unloadedImages: pendingList.length,
     unloadedSources: pendingList.slice(0, 10).map(mediaSrc),
   };
+  const rowControls = controls.slice(0, MAX_ROW_CONTROLS);
   let rowPairs = 0,
     misRow = 0;
-  for (let i = 0; i < controls.length; i++)
-    for (let j = i + 1; j < controls.length; j++) {
-      const a = controls[i],
-        b = controls[j];
+  for (let i = 0; i < rowControls.length; i++)
+    for (let j = i + 1; j < rowControls.length; j++) {
+      const a = rowControls[i],
+        b = rowControls[j];
       if (a.parentElement !== b.parentElement) continue;
       const x = a.getBoundingClientRect(),
         y = b.getBoundingClientRect(),
@@ -609,7 +630,10 @@ function measureInPage(H) {
       }
     }
   metrics['layout.rowMisaligned'] = misRow;
-  coverage['layout.rowMisaligned'] = rowPairs + ' same-row sibling control pairs' + cut;
+  coverage['layout.rowMisaligned'] =
+    rowPairs +
+    ' same-row sibling control pairs' +
+    (all.length > MAX_ROW_CONTROLS ? ' among the first ' + MAX_ROW_CONTROLS + ' controls' : '');
   const ROW = 'li,tr,[role=row],[role=listitem]';
   let columnGroups = 0,
     misColumn = 0;
@@ -757,6 +781,13 @@ function measureInPage(H) {
     coverage,
     examples,
     elements: failing,
+    // What stopped at a cap: how many were measured, of how many where the page was looked through to its end.
+    cut: {
+      texts: truncated ? { measured: MAX_TEXT, of: null } : null,
+      controls: all.length > controls.length ? { measured: controls.length, of: all.length } : null,
+      focus: tried < all.length ? { measured: tried, of: all.length } : null,
+    },
+    focusMs,
     media,
     structure,
     texts: [
@@ -765,8 +796,21 @@ function measureInPage(H) {
     ].sort((a, b) => a.ratio - b.ratio || (a.text < b.text ? -1 : a.text > b.text ? 1 : 0)),
   };
 }
-const helpersSource = () =>
-  '{' + [parseCssColor, contrastRatio, blendOver, overlapArea].map(f => f.name + ':' + f.toString()).join(',') + '}';
+const helpersSource = caps =>
+  '{caps:' +
+  JSON.stringify(caps) +
+  ',' +
+  [parseCssColor, contrastRatio, blendOver, overlapArea].map(f => f.name + ':' + f.toString()).join(',') +
+  '}';
+/** The parts of a view that stopped at a cap: { part: { measured, of } }, of being null when the total is not known. */
+export function parseCut(raw) {
+  const count = value => Number.isSafeInteger(value) && value >= 0;
+  return Object.fromEntries(
+    Object.keys(CUT_METRICS)
+      .filter(part => raw?.[part] && count(raw[part].measured))
+      .map(part => [part, { measured: raw[part].measured, of: count(raw[part].of) ? raw[part].of : null }]),
+  );
+}
 /** Bounded per-view image state breakdown separating finished broken images from still-loading/lazy images. */
 export function parseMediaSummary(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -852,11 +896,15 @@ export function parseTextSamples(value) {
     ? value.map(t => ({ text: t.text, ratio: t.ratio, need: t.need, ...(t.disabled ? { disabled: true } : {}) }))
     : [];
 }
-/** Same measurement plus up to 3 short element descriptors per failing metric, as deterministic fix hints, and up to 24 (elements). */
-export async function measureCaptureMetricsWithExamples(page) {
+/**
+ * Same measurement plus up to 3 short element descriptors per failing metric, as deterministic fix hints, and up to 24 (elements);
+ * cut names what stopped at a cap, and focusMs is the time the focus pass took.
+ * @param {{ texts: number, controls: number, focusMs: number }} caps
+ */
+export async function measureCaptureMetricsWithExamples(page, caps = MEASURE_CAPS) {
   await page.keyboard.press('Tab');
   try {
-    const raw = await page.evaluate('(' + measureInPage + ')(' + helpersSource() + ')');
+    const raw = await page.evaluate('(' + measureInPage + ')(' + helpersSource(caps) + ')');
     return {
       ...buildMetricRecord(raw),
       examples: Object.fromEntries(
@@ -872,6 +920,8 @@ export async function measureCaptureMetricsWithExamples(page) {
         ]),
       ),
       texts: parseTextSamples(raw?.texts),
+      cut: parseCut(raw?.cut),
+      focusMs: raw?.focusMs > 0 ? Number(raw.focusMs) : 0,
       media: parseMediaSummary(raw?.media),
       structure: parseStructureSummary(raw?.structure),
     };

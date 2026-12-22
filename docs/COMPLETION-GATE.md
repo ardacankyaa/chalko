@@ -212,6 +212,12 @@ is allowed:
 - controls without an accessible name, images without alt text, text below WCAG AA contrast, controls without a visible
   focus indicator, and on mobile, targets under 24 CSS px.
 
+A view is measured up to 50,000 pieces of text and 10,000 controls, and its controls are focused one by one for up to 5
+seconds a view and 2 minutes a check. On a page past one of these limits, the result names the view and the part left unmeasured and is at most Needs
+review, unless every threshold that part decides is `null`. Contrast is measured for text on a solid color. Text over an
+image or a gradient, or inside an element with an opacity or a filter, is not judged; `.chalko/ui/ui-check.json` counts it
+as `contrast.skipped`.
+
 Requests to other origins are blocked, except styles, scripts, fonts, images and media. Thresholds, data assertions and
 journeys are set in the config; see [Configuration](CONFIGURATION.md). Screenshots and measurements are written to
 `.chalko/ui/`.

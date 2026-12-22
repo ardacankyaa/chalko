@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { compare, renderedText } from './assertions.mjs';
 import { newContext, originOf, requestAllowed } from './browser.mjs';
 import { MOBILE_MAX_WIDTH } from './config.mjs';
-import { measureCaptureMetricsWithExamples } from './metrics.mjs';
+import { CUT_METRICS, MEASURE_CAPS, measureCaptureMetricsWithExamples } from './metrics.mjs';
 
 const NAV_TIMEOUT_MS = 20000;
 const IDLE_TIMEOUT_MS = 5000;
@@ -119,7 +119,7 @@ export function smallText(min) {
  */
 export async function inspectView(
   browser,
-  { origin, allowedOrigins, route, viewport, shot, minFontSize = null, assertions = [], mediaBudget },
+  { origin, allowedOrigins, route, viewport, shot, minFontSize = null, assertions = [], mediaBudget, focusBudget },
 ) {
   const view = {
     id: viewId(route, viewport),
@@ -217,14 +217,6 @@ export async function inspectView(
     );
     const maxHeight = Math.min(MAX_SHOT_SIDE, Math.floor(MAX_SHOT_PIXELS / viewport[0]));
     const cut = Number.isFinite(height) && height > maxHeight;
-    if (cut)
-      view.coverageLimits.push(
-        'The screenshot shows the first ' +
-          maxHeight +
-          ' px of a ' +
-          height +
-          ' px page; the rest is measured but not pictured.',
-      );
     const bytes = await page.screenshot({
       path: shot,
       fullPage: true,
@@ -235,10 +227,22 @@ export async function inspectView(
     });
     view.screenshot = shot;
     view.screenshotHash = createHash('sha256').update(bytes).digest('hex');
-    const measured = await measureCaptureMetricsWithExamples(page);
+    const focusMs = Math.min(MEASURE_CAPS.focusMs, focusBudget?.remainingMs ?? Infinity);
+    const measured = await measureCaptureMetricsWithExamples(page, { ...MEASURE_CAPS, focusMs });
+    if (focusBudget) focusBudget.remainingMs = Math.max(0, focusBudget.remainingMs - measured.focusMs);
+    if (cut)
+      view.coverageLimits.push(
+        'The screenshot shows the first ' +
+          maxHeight +
+          ' px of a ' +
+          height +
+          ' px page; the rest is ' +
+          (Object.keys(measured.cut).length ? 'not pictured.' : 'measured but not pictured.'),
+      );
     view.metrics = measured.metrics;
     view.examples = measured.examples;
     view.elements = measured.elements;
+    view.cut = measured.cut;
     view.media = measured.media ?? null;
     if ((view.media?.incompleteImages ?? 0) > 0)
       view.coverageLimits.push(
@@ -281,6 +285,14 @@ const count = (view, key) =>
             ? undefined
             : Number(view.blank)
           : view.metrics?.[key];
+
+/** The parts of the view left unmeasured that a threshold in force needed: [{ part, measured, of }]. */
+export function unmeasuredParts(view, thresholds) {
+  const side = sideOf(view.viewport);
+  return Object.entries(view.cut ?? {})
+    .filter(([part]) => CUT_METRICS[part].some(key => (thresholds[key]?.[side] ?? null) !== null))
+    .map(([part, { measured, of }]) => ({ part, measured, of }));
+}
 
 /** The view's problems against the thresholds: [{ key, value, max, examples }]. An enforced metric that was not measured fails. */
 export function evaluateView(view, thresholds, minFontSize = { mobile: null, desktop: null }) {

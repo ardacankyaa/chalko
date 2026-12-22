@@ -106,7 +106,10 @@ test('a page longer than a reviewer takes is shot to 8000 px, and the view says 
   const [view] = result.views;
   const bytes = await readFile(join(root, view.screenshot));
   assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [390, 8000]);
-  assert.match(view.coverageLimits.join(' '), /shows the first 8000 px of a \d+ px page/);
+  assert.match(
+    view.coverageLimits.join(' '),
+    /shows the first 8000 px of a \d+ px page; the rest is measured but not pictured\./,
+  );
 });
 
 test('minFontSize counts the size a person sees, per viewport', async t => {

@@ -8,7 +8,7 @@ import { changedSince, deletedSince, git, sessionHead } from '../platform/git.mj
 import { runCommand } from '../platform/process.mjs';
 import { configFingerprint } from '../state/config-pin.mjs';
 import { scanSecurity } from '../checks/security/scan.mjs';
-import { UI_NOTE } from '../checks/ui/run.mjs';
+import { UI_NOTE, UI_UNMEASURED } from '../checks/ui/run.mjs';
 import { findingKey } from './finding-key.mjs';
 import { blockingFindings } from '../gate/decide.mjs';
 import { REVIEW_TIMEOUT_MS } from '../review/agent.mjs';
@@ -178,13 +178,12 @@ async function runChecks(manifest, { deadline, execute, now }) {
     // a pipe into another command, does not make the failures pass.
     const failedTests = result.status === 'passed' && tests !== null && tests.failed > 0;
     const status = failedTests ? 'failed' : result.status;
-    // A passing UI check can still have loosened a threshold or left something unmeasured; that stays visible with its result.
-    const notes = check.builtIn
-      ? String(result.output ?? '')
-          .split(/\r?\n/)
-          .filter(line => UI_NOTE.test(line))
-          .slice(0, 10)
-      : [];
+    // A passing UI check can still have loosened a threshold or taken a picture of part of a page; that stays visible with its
+    // result. A part of a page it did not measure at all is not verified, whatever the rest showed.
+    const reported = check.builtIn ? String(result.output ?? '').split(/\r?\n/) : [];
+    const notes = reported.filter(line => UI_NOTE.test(line)).slice(0, 10);
+    for (const line of reported.filter(line => UI_UNMEASURED.test(line)).slice(0, 3))
+      gaps.push(line.replace(UI_UNMEASURED, 'The rendered UI check measured only part of a page: ') + '.');
     ran.push({
       id: check.id,
       command: check.command,
