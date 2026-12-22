@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchBrowser } from '../../src/checks/ui/browser.mjs';
 import { parseUiConfig } from '../../src/checks/ui/config.mjs';
-import { MEASURE_CAPS, measureCaptureMetricsWithExamples } from '../../src/checks/ui/metrics.mjs';
+import { CAPTURE_METRICS, MEASURE_CAPS, measureCaptureMetricsWithExamples } from '../../src/checks/ui/metrics.mjs';
 import { runUiCheck } from '../../src/checks/ui/run.mjs';
 import { startStaticServer } from '../../src/checks/ui/target.mjs';
 import { inspectView } from '../../src/checks/ui/view.mjs';
@@ -148,4 +148,10 @@ test('each part of a view says how far it was measured, and the focus pass ends 
     controls: { measured: 10, of: 30 },
     focus: { measured: 10, of: 30 },
   });
+});
+
+test('the report says that time, and no number of controls, limits the focus measurement', () => {
+  const { method } = CAPTURE_METRICS.find(metric => metric.name === 'focus.checked');
+  assert.match(method, /time/);
+  assert.doesNotMatch(method, /\d/);
 });

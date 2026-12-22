@@ -109,7 +109,8 @@ export const CAPTURE_METRICS = Object.freeze([
     name: 'focus.checked',
     unit: 'count',
     kind: 'count',
-    method: 'Controls that received programmatic focus, up to 100 (coverage).',
+    method:
+      'Controls that received programmatic focus, tried one by one until the time for the view or the whole check is used up (coverage).',
   },
   {
     name: 'focus.noIndicator',
