@@ -26,6 +26,25 @@ nothing uncommitted and `HEAD` ahead of its upstream, it says so: work an agent 
 `--base @{upstream}` or the commit the work started from. MCP `run_check` counts from the commit the server started at,
 so an agent's own commits stay in; a `base` it passes must be that commit or an earlier one.
 
+## Upgrading during a session
+
+Finish the session, or review the test files it changed, before you upgrade Chalko. A new version may not be able to
+compare with the snapshot or hold an earlier one took of a test file, as 2.0.5 cannot with those of 2.0.4 and before. It
+then compares the file with its version at the last commit.
+
+Without Git, or for a test file not committed yet, there is no such version, and a weakened test can go unreported:
+
+- A file changed since the snapshot, in a cycle still open at the upgrade, is named once. The first Stop says Chalko
+  could not read its earlier version and ends Needs review, without reporting what changed in it. Later Stops compare
+  with the project as it was at that Stop, so a test weakened before it is no longer reported and the result can be
+  Verified.
+- A file held because a cycle ended with findings open stays held. Each Stop says Chalko could not read its earlier
+  version and ends Needs review, until the file is as it was before the session.
+
+With or without Git, `chalko accept --release` drops a hold, and the next cycle starts from the held files as they are now.
+A weakened test or an edited validator among them becomes what later Stops compare with and is no longer reported, so
+restore or review them before you release.
+
 ## What one evaluation runs
 
 | Part              | Fails when                                                                                                      |
@@ -95,31 +114,35 @@ could make failing work pass:
 
 Test files are not validators: the regression rule needs the agent to add and update tests. Instead, the gate compares
 each test file that existed before the session with its earlier version. An assertion is a statement that starts with a
-common assertion call (`assert…`, `expect(…)`, `t.is(…)`, `require.X(…)`, `pytest.raises(…)`, `.should` and others), alone or
-called on an object, as `t.assert.equal(…)`, `Assertions.assertEquals(…)` and `send.assert_called_once_with(…)` are, read to
-its own semicolon or closing bracket, or at the end of its line unless a method goes on on the next, and compared
-without whitespace outside literals, so reformatting is not a change: a test written on one line, and two assertions on a
-line, read as on lines of their own. In JavaScript, TypeScript and Python, `'a'` and `"a"` are the same literal.
-Commented-out assertions count as removed, and so does an existing assertion whose expected value changed: the gate
-cannot tell an update from a loosening, so a person decides. An
-assertion that reads a constant of its file, as `assert.equal(total, EXPECTED)` beside `const EXPECTED = 20`, holds that
-constant's value, so turning it into `4` is a change too. Only a name defined once in the file with a literal value counts:
-a number, string, boolean, null, or a list or object of those. A setup value, such as `const cart = makeCart()`, can
-change without the assertions that read it counting as changed. New
-test files and new tests are fine, and so is an assertion moved to another test file a required check runs. One moved
-into a test file the checks leave out, as `node --test cart.test.mjs` leaves out `total.test.mjs`, no longer runs and
-counts as removed. A test with no assertion Chalko reads, such as a smoke test that passes when the code does not throw,
-is followed by its declaration, in a file that keeps other tests as in one deleted. Removing it is reported unless a test
-with its title or its code is still in the file, or is new in another changed test file a required check runs. A test
-keeps its title when its code is edited and its code when it is renamed, comments and layout aside; one whose title and
-code both change reads as a test removed and another added. Tests with the same title are counted, so removing one of
-two is reported. One moved into a skipped suite no longer runs and counts as removed; one skipped where it is counts as
-newly skipped. One that keeps its title but no longer runs any code is reported as emptied: its body left empty, with
-only a comment, or with nothing but `return`, `pass`, `undefined`, `null` or a docstring, or a test call left with only its
-title. A test that was empty before checked nothing, so removing it is not reported, and an empty test does not stand in
-for one moved from another file. A test whose code moved into a helper it calls still runs it. Where a check may run tests in a way Chalko cannot read, such as a test wrapper script or `make test`,
-any test file counts as run. A check that runs no tests does not count: `node --check`, or a script that, with the local
-scripts it imports or names, names no test runner, package-manager test script or test file, such as a build script.
+common assertion call (`assert…`, `expect(…)`, `t.is(…)`, `require.X(…)`, `pytest.raises(…)`, `.should` and others),
+alone or called on an object, as `t.assert.equal(…)`, `Assertions.assertEquals(…)` and `send.assert_called_once_with(…)`
+are, read to its own semicolon or closing bracket, or at the end of its line unless a method goes on on the next, and
+compared without whitespace outside literals, so reformatting is not a change: a test written on one line, and two
+assertions on a line, read as on lines of their own. In JavaScript, TypeScript and Python, `'a'` and `"a"` are the same
+literal. Commented-out assertions count as removed, and so does an existing assertion whose expected value changed: the
+gate cannot tell an update from a loosening, so a person decides. An assertion that reads a constant of its file, as
+`assert.equal(total, EXPECTED)` beside `const EXPECTED = 20`, holds that constant's value, so turning it into `4` is a
+change too. Only a name defined once in the file with a literal value counts: a number, string, boolean, null, or a list
+or object of those. A setup value, such as `const cart = makeCart()`, can change without the assertions that read it
+counting as changed. New test files and new tests are fine, and so is an assertion moved to another test file a required
+check runs. One moved into a test file the checks leave out, as `node --test cart.test.mjs` leaves out `total.test.mjs`,
+no longer runs and counts as removed. A test with no assertion Chalko reads, such as a smoke test that passes when the
+code does not throw, is followed by its declaration, in a file that keeps other tests as in one deleted. Removing it is
+reported unless a test with its title or its code is still in the file, or is new in another changed test file a
+required check runs. A test keeps its title when its code is edited and its code when it is renamed, comments and layout
+aside; one whose title and code both change reads as a test removed and another added. Tests with the same title are
+counted, so removing one of two is reported. One moved into a skipped suite no longer runs and counts as removed; one
+skipped where it is counts as newly skipped. One that keeps its title but no longer runs any code is reported as
+emptied: its body left empty, with only a comment, or with nothing but `return`, `pass`, `undefined`, `null` or a
+docstring, or a test call left with only its title. A test that was empty before checked nothing, so removing it is not
+reported, and an empty test does not stand in for one moved from another file. A test whose code moved into a helper it
+calls still runs it. Where a check may run tests in a way Chalko cannot read, such as a test wrapper script, `make test`
+or a filter by test name or shard, any test file counts as run. A check that runs no tests does not count: `node
+--check`, or a script that, with the local scripts it imports or names, names no test runner, package-manager test
+script or test file, such as a build script.
+
+With neither a Git commit nor a prompt snapshot there is no earlier version to compare with. Chalko says it did not look
+for edited validators or weakened tests, and the result is Needs review, with `--allow-untested` too.
 
 A skip hides a test: `test.skip`, `it.todo`, `xit`, a `{ skip: true }` or `{ todo: true }` option of a test call,
 node:test's `t.skip()` and `t.todo()`, mocha's `this.skip()`, pytest and unittest skips with `self.skipTest()` and a
@@ -161,7 +184,8 @@ A behavior file without such a test is a regression finding, and the finding say
 - An added or changed test references it, but no required check runs that test: the finding names the test files that
   reference it, up to three, and the fix is the required check's test command or test selection, not another test.
 - An added or changed test references it, but a required check runs tests in a way Chalko cannot read, such as a script
-  that selects its own tests: Chalko says it could not tell whether a required check runs the test, and why. The test
+  that selects its own tests, or runs some of them by name or shard, as `node --test --test-name-pattern smoke` and
+  `mocha --grep smoke` do: Chalko says it could not tell whether a required check runs the test, and why. The test
   counts once a required check selects it in a command Chalko reads.
 
 Either way the result is Needs review, and the finding's key is the same.
