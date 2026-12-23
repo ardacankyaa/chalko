@@ -5,7 +5,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { blobAt, changedSince, deletedSince, git, presentAt } from '../platform/git.mjs';
-import { behaviorHash, onlyTypesDiffer } from './behavior.mjs';
+import { behaviorHash, onlyDocstringsDiffer, onlyTypesDiffer } from './behavior.mjs';
 import { CONFIG_FILE, readConfig } from './config.mjs';
 import { checkEntries, checkTargetFiles } from './protection.mjs';
 import { loadedThroughEntries, moduleImports } from './module-graph.mjs';
@@ -351,26 +351,27 @@ export async function regressionCoverage(
       : {}),
   };
 }
-/** The changed paths whose behavior text (behavior.mjs) is the same as before, or that differ in TypeScript types alone: from the snapshot's behavior hashes, or from the
- * file at base when Git is the source. A file new since then, or in a language behavior.mjs does not cover, is a real change. */
+/** The changed paths whose behavior text (behavior.mjs) is the same as before, or that differ in TypeScript types or Python
+ * docstrings alone: from the snapshot's behavior hashes, or from the file at base when Git is the source. A file new since then, or in a language behavior.mjs does not cover, is a real change. */
 async function layoutOnlyChanges(root, paths, { manifest, snapshot, earlier }) {
   const out = new Set();
   for (const path of paths) {
     const now = manifest?.behaviorHashes ? manifest.behaviorHashes[path] : await currentBehavior(root, path);
     if (!now) continue;
-    const typed = /\.[cm]?ts$/i.test(path);
-    const text = snapshot && !typed ? null : await earlier(path);
+    const compared = /\.(?:[cm]?ts|py)$/i.test(path);
+    const text = snapshot && !compared ? null : await earlier(path);
     const committed = typeof text === 'string' ? behaviorHash(text, path) : null;
     const before = snapshot ? (snapshot.behavior?.[path] ?? null) : committed;
     // The snapshot holds a hash, not the text: Git's version stands for it where the two do the same.
-    if (before === now || (typed && before && before === committed && (await typesOnly(root, path, text))))
+    if (before === now || (compared && before && before === committed && (await sameCode(root, path, text))))
       out.add(path);
   }
   return out;
 }
-async function typesOnly(root, path, before) {
+async function sameCode(root, path, before) {
   try {
-    return onlyTypesDiffer(before, await readFile(join(root, path), 'utf8'), path);
+    const now = await readFile(join(root, path), 'utf8');
+    return onlyTypesDiffer(before, now, path) || onlyDocstringsDiffer(before, now, path);
   } catch {
     return false;
   }

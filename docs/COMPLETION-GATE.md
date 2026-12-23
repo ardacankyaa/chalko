@@ -271,6 +271,9 @@ JavaScript left without them is the same. Node.js strips the types, so this need
 does not cover TSX, enums, namespaces and parameter properties, or a file with decorators, which can read types at run
 time. Declaration files (`.d.ts`) and type tests (`.test-d.ts`) are no behavior either.
 
+Nor is a change to a Python file's docstrings, unless it adds, removes or changes examples that doctest runs, or the file has
+`__doc__`, `getdoc`, `docopt`, `click`, `typer` or `fire` in it, which can print a docstring or read options from it.
+
 Turn the rule off with `--allow-untested`, or exempt paths in `regressionTests.exempt`.
 
 ### Rendered UI

@@ -7,7 +7,7 @@ import module from 'node:module';
 import { join } from 'node:path';
 import { discover } from '../src/project/discovery.mjs';
 import { installHashes } from '../src/project/validators.mjs';
-import { onlyTypesDiffer } from '../src/project/behavior.mjs';
+import { onlyDocstringsDiffer, onlyTypesDiffer } from '../src/project/behavior.mjs';
 import { exemptPattern } from '../src/project/exempt-paths.mjs';
 import { regressionCoverage } from '../src/project/regression.mjs';
 import { recordTestExpectations } from '../src/project/test-expectations.mjs';
@@ -119,6 +119,73 @@ test('a type beside a decorator can be read at run time, so changing it is behav
   });
   await writeFile(join(root, 'cart.ts'), service.replace('store: Store', 'store: Disk'));
   assert.deepEqual((await coverage(root, { base: 'HEAD' })).behavior, ['cart.ts']);
+});
+
+const TAX_PY = `"""Taxes."""
+
+import re
+
+
+class Tax(Base):
+    # The rate.
+    '''A tax.'''
+
+    def rate(
+        self, name: str = ":", rates={"a": 1}
+    ) -> int:
+        """The rate of a name.
+
+        Never negative.
+        """
+        return "1" if name else 0
+
+    async def names(self): r"""All \\names"""
+`;
+
+test('a change to Python docstrings alone needs no test, with Git and with a prompt snapshot', async t => {
+  const { root } = await gitProject(t);
+  await writeFile(join(root, 'tax.py'), TAX_PY);
+  execFileSync('git', ['add', '.'], { cwd: root, stdio: 'pipe' });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'py'], {
+    cwd: root,
+    stdio: 'pipe',
+  });
+  const found = await discover(root);
+  const snapshot = { files: installHashes(found), behavior: found.behaviorHashes };
+  await writeFile(join(root, 'tax.py'), TAX_PY.replace('Never negative.', 'Always positive.'));
+  assert.deepEqual((await coverage(root, { base: 'HEAD' })).behavior, []);
+  assert.deepEqual((await coverage(root, { base: 'HEAD', snapshot })).behavior, []);
+  await writeFile(join(root, 'tax.py'), TAX_PY.replace('else 0', 'else 1'));
+  assert.deepEqual((await coverage(root, { base: 'HEAD' })).behavior, ['tax.py']);
+});
+
+test('only a docstring that nothing reads is no behavior', () => {
+  const same = (from, to, text = TAX_PY) => {
+    assert.ok(text.includes(from), from);
+    return onlyDocstringsDiffer(text, text.replace(from, to), 'tax.py');
+  };
+  for (const [from, to] of [
+    ['"""Taxes."""', "'''Taxes, and\nmore.'''"],
+    ["    '''A tax.'''\n", ''],
+    ['The rate of a name.', 'def rate(): return "2"'],
+    ['All \\names', 'Every name'],
+    ['import re\n\n\nclass Tax(Base):', 'import re\n\n\nclass Tax(Base):\n    # Why.'],
+  ])
+    assert.equal(same(from, to), true, from);
+  for (const [from, to] of [
+    ['return "1"', 'return "2"'],
+    ['name: str = ":"', 'name: str = ";"'],
+    ['return "1" if', '"text"\n        return "1" if'],
+    ['"""Taxes."""', '"Taxes." + print("x")'],
+    ['Never negative.', '>>> Tax().rate("a")\n        1'],
+  ])
+    assert.equal(same(from, to), false, from + ' -> ' + to);
+  const template = TAX_PY + 'CODE = """\ndef made():\n    "one"\n"""\n';
+  assert.equal(same('"one"', '"two"', template), false, 'code in a string is no docstring');
+  assert.equal(same('#!/a\n', '#!/b\n', '#!/a\n' + TAX_PY), false, 'the first line');
+  for (const read of ['print(__doc__)', 'import click', 'from docopt import docopt'])
+    assert.equal(same('Taxes.', 'All taxes.', TAX_PY + read + '\n'), false, read);
+  assert.equal(onlyDocstringsDiffer('"a"\n', '"b"\n', 'a.js'), false);
 });
 
 test('a decorator in brackets and a constant enum carry types into the code that runs', () => {

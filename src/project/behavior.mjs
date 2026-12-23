@@ -164,6 +164,75 @@ export function onlyTypesDiffer(before, now, path) {
   return code !== null && code === withoutTypes(before, path);
 }
 
+// A program can print its docstrings, as click, typer and fire do for help, or read its options from them, as docopt does.
+const READS_DOCSTRINGS = /\b(?:__doc__|getdoc|docopt|click|typer|fire)\b/;
+const PYTHON_HEADER = /^[ \t]*(?:async[ \t]+def|def|class)\b/gm;
+/** A Python text with its comments and what is in its strings blanked, at the same offsets, and where each string ends. */
+function blankPython(text) {
+  const ends = new Map();
+  let bare = '';
+  for (let i = 0; i < text.length;) {
+    const ch = text[i];
+    let end = i + 1;
+    if (ch === '#') end = lineEnd(text, i);
+    else if (ch === '"' || ch === "'") {
+      const triple = ch.repeat(3);
+      end = closingQuote(text, i);
+      if (text.startsWith(triple, i)) {
+        end = i + 3;
+        while (end < text.length && !text.startsWith(triple, end)) end += text[end] === '\\' ? 2 : 1;
+        end = Math.min(end + 3, text.length);
+      }
+      if (end < 0) end = lineEnd(text, i);
+      ends.set(i, end);
+    }
+    bare += end === i + 1 ? ch : (ch === '#' ? ' ' : ch) + text.slice(i + 1, end).replace(/[^\n]/g, ' ');
+    i = end;
+  }
+  return { bare, ends };
+}
+
+/** The behavior text of a Python file without its docstrings, or null: for another file, and one whose docstrings are read. A
+ * docstring with examples stays, since doctest runs them. */
+function withoutDocstrings(text, path) {
+  if (!/\.py$/i.test(path) || text.length > MAX_BYTES || READS_DOCSTRINGS.test(text)) return null;
+  const source = text.replace(/\r\n?/g, '\n');
+  const { bare, ends } = blankPython(source);
+  // A docstring is the first statement of the file, or after the colon that ends the line of a def or class.
+  const starts = [0];
+  for (const { index, 0: head } of bare.matchAll(PYTHON_HEADER))
+    for (let i = index + head.length, depth = 0; i < bare.length; i++) {
+      if ('([{'.includes(bare[i])) depth++;
+      else if (')]}'.includes(bare[i])) depth--;
+      else if (depth === 0 && (bare[i] === ':' || bare[i] === '\n')) {
+        if (bare[i] === ':') starts.push(i + 1);
+        break;
+      }
+    }
+  const lead = /(\s*)[rRuU]?(?=["'])/y;
+  const rest = /[ \t]*(?:\n|$)/y;
+  let kept = '';
+  let from = 0;
+  for (const start of starts) {
+    lead.lastIndex = start;
+    const match = lead.exec(bare);
+    if (!match) continue;
+    const quote = lead.lastIndex;
+    const end = ends.get(quote) ?? quote;
+    rest.lastIndex = end;
+    if (!rest.test(bare) || source.slice(quote, end).includes('>>>')) continue;
+    kept += source.slice(from, start + match[1].length);
+    from = end;
+  }
+  return behaviorText(kept + source.slice(from), path);
+}
+
+/** Whether two versions of a Python file differ in docstrings alone, which nothing in it reads. */
+export function onlyDocstringsDiffer(before, now, path) {
+  const code = withoutDocstrings(now, path);
+  return code !== null && code === withoutDocstrings(before, path);
+}
+
 // Characters that join into one token with a neighbor of the same kind: a space between two of them is kept, so `a + +b` stays apart
 // from `a ++b` and `return x` from `returnx`. Between any other pair a space changes nothing.
 const WORD = /[\p{L}\p{N}_$]/u;
