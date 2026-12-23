@@ -42,6 +42,8 @@ const AVA_DEFAULT =
     /^(?:(?:src|source)\/)?test\.[cm]?js$|(?:^|\/)(?:test-[^/]*|[^/]*\.(?:test|spec))\.[cm]?js$|(?:^|\/)(?:tests?|__tests__)\/(?:.*\/)?[^/]+\.[cm]?js$/,
   AVA_IGNORED = /(?:^|\/)(?:_(?!_tests__\/)|(?:helper|fixture)s?\/)/;
 const PYTEST_DEFAULT = /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/;
+// A conftest.py can leave files out.
+const CONFTEST_SELECTS = /\b(?:collect_ignore(?:_glob)?|pytest_ignore_collect)\b/;
 const PYTEST_CONFIGS = [
   'pytest.ini',
   '.pytest.ini',
@@ -728,6 +730,12 @@ export async function testRuns(root, { entries, tests }) {
             isDirectory = there.map(target => target.folder);
           }
         }
+        const testFolders = new Set(['']);
+        for (const test of tests)
+          if (/\.py$/.test(test)) for (let dir = parentDir(test); dir; dir = parentDir(dir)) testFolders.add(dir);
+        for (const dir of testFolders)
+          if (CONFTEST_SELECTS.test((await read(shown(dir, 'conftest.py'))) ?? ''))
+            return unknown('pytest execution or selection depends on ' + shown(dir, 'conftest.py'));
         const collects = (path, test) =>
           under(path, test) &&
           NOT_DEPS(test) &&

@@ -221,6 +221,7 @@ test('pytest settings that leave tests out, or that Chalko does not read, stay u
     { 'pyproject.toml': '[tool.pytest.ini_options]\naddopts = "-k one"\n' },
     { 'pyproject.toml': '[tool.pytest.ini_options]\ntestpaths = [ "tests" ] + more\n' },
     { 'pyproject.toml': '[tool.pytest]\nminversion = "9"\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n' },
+    { 'tests/conftest.py': 'collect_ignore = ["test_a.py"]\n' },
     { 'pytest.ini': '', 'pyproject.toml': '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n' },
   ])
     assert.match(String(await run(files)), /pytest execution or selection depends on/, JSON.stringify(files));
