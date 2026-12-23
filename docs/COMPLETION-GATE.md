@@ -172,9 +172,13 @@ Playwright's `test.fixme`, and `it.fails` and `test.failing`, which pass when th
 reported in an existing test file and in a new one, with or without a prompt snapshot. An object with a `skip` key
 anywhere else is test data.
 
+In JavaScript and TypeScript, a skip kept under a name, as in `const testOnUnix = windows ? test.skip : test`, skips the tests
+called by that name. A new test called by a name the file already had is not reported; a test that was there and is now
+called by it is.
+
 A skip stays with the test it skips. In its own file a skipped test is the same when its text is, comments and layout
 aside, or when its title or defining line is, as `test.skip('refunds', …)` or `def test_refunds():`, so a skipped test
-reformatted or edited keeps its skip. A skipped test that leaves one test file and appears in another word for word, as in
+reformatted or edited keeps its skip, as does one that is renamed and otherwise the same. A skipped test that leaves one test file and appears in another word for word, as in
 a renamed file or a skipped test moved to another file, is not newly skipped either. Nothing else stands in for a skip: a
 test unskipped and another skipped, in the same file or a different one, are two changes, and the new skip is reported
 even though the total number of skips is unchanged. A skipped test whose text changed as it moved is a new skip.

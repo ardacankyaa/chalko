@@ -61,6 +61,11 @@ files it changed, before you upgrade. See
   `yarn test:unit` do, is followed and checked as one run through npm. Such a check was Blocked. Another use of the two,
   such as `pnpm -r` or `yarn workspace`, is still Blocked, and the reason says to set the command under `checks` in
   `chalko.config.json`.
+- A skip kept under a name, as in `const testOnUnix = windows ? test.skip : test`, is given to the tests called by that name.
+  Chalko took the next test in the file for the skipped one: an assertion removed from it was not reported, and renaming it
+  read as a new skip. A test changed from `test(…)` to `testOnUnix(…)` is now reported as newly skipped; one that is new is
+  not, where the file had the name before.
+- A skipped test that is renamed and otherwise the same is no longer reported as newly skipped.
 
 ## 2.0.5 (2026-12-23)
 
