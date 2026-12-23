@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import module from 'node:module';
 import { join } from 'node:path';
 import { discover } from '../src/project/discovery.mjs';
 import { installHashes } from '../src/project/validators.mjs';
@@ -61,6 +62,68 @@ test('a comment or layout edit since the Git base needs no test', async t => {
   const real = await coverage(root, { base });
   assert.deepEqual(real.behavior, ['cart.mjs']);
   assert.deepEqual(real.uncovered, ['cart.mjs']);
+});
+
+const CART_TS =
+  'export function total(items: any[], rate?: number): number {\n  const n = items.length as number;\n  return n * (rate ?? 1);\n}\n';
+const CART_TYPED =
+  "import type { Item } from './item';\n\nexport interface Options {\n  rate: number;\n}\n\n" +
+  'export function total(items: readonly Item[], rate?: Options["rate"]): number {\n  const n = items.length;\n  return n * (rate ?? 1);\n}\n';
+test(
+  'a change to TypeScript types alone needs no test, with Git and with a prompt snapshot',
+  {
+    skip: typeof (/** @type {any} */ (module).stripTypeScriptTypes) !== 'function' && 'this Node.js cannot strip types',
+  },
+  async t => {
+    const { root } = await gitProject(t);
+    await writeFile(join(root, 'cart.ts'), CART_TS);
+    execFileSync('git', ['add', '.'], { cwd: root, stdio: 'pipe' });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'ts'], {
+      cwd: root,
+      stdio: 'pipe',
+    });
+    const before = await discover(root);
+    const snapshot = { files: installHashes(before), behavior: before.behaviorHashes };
+    const both = async text => {
+      await writeFile(join(root, 'cart.ts'), text);
+      const byGit = await coverage(root, { base: 'HEAD' });
+      assert.deepEqual((await coverage(root, { base: 'HEAD', snapshot })).behavior, byGit.behavior, text);
+      return byGit.behavior;
+    };
+    assert.deepEqual(await both(CART_TYPED), []);
+    for (const text of [
+      CART_TYPED.replace('?? 1', '?? 2'),
+      CART_TYPED.replace('import type', 'import'),
+      CART_TYPED + 'export enum Kind {\n  Book,\n}\n',
+    ])
+      assert.deepEqual(await both(text), ['cart.ts'], text);
+    // A snapshot of a file changed since the commit: Git's version is not the one the session started from.
+    await writeFile(join(root, 'cart.ts'), CART_TS.replace('?? 1', '?? 2'));
+    const dirty = await discover(root);
+    await writeFile(join(root, 'cart.ts'), CART_TYPED.replace('?? 1', '?? 2'));
+    const later = { files: installHashes(dirty), behavior: dirty.behaviorHashes };
+    assert.deepEqual((await coverage(root, { base: 'HEAD', snapshot: later })).behavior, ['cart.ts']);
+  },
+);
+
+test('a type beside a decorator can be read at run time, so changing it is behavior', async t => {
+  const { root } = await gitProject(t);
+  const service =
+    "@Injectable()\nexport class Cart {\n  constructor(store: Store) {}\n}\nexport const mail = 'a@b.example';\n";
+  await writeFile(join(root, 'cart.ts'), service);
+  execFileSync('git', ['add', '.'], { cwd: root, stdio: 'pipe' });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'ts'], {
+    cwd: root,
+    stdio: 'pipe',
+  });
+  await writeFile(join(root, 'cart.ts'), service.replace('store: Store', 'store: Disk'));
+  assert.deepEqual((await coverage(root, { base: 'HEAD' })).behavior, ['cart.ts']);
+});
+
+test('a type test such as index.test-d.ts is no behavior that needs a test', async t => {
+  const { root, base } = await gitProject(t);
+  await writeFile(join(root, 'index.test-d.ts'), "import { expectType } from 'tsd';\nexpectType<number>(total([]));\n");
+  assert.equal((await coverage(root, { base })).status, 'not_needed');
 });
 
 test('a comment edit after the prompt snapshot needs no test', async t => {

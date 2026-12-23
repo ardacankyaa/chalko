@@ -10,6 +10,7 @@
 // Comments that change what a program does count as code: Go directives such as //go:embed, a Python coding line or shebang.
 // Files where a comment can carry code are not covered at all: Go with cgo, Java with Unicode escapes.
 import { createHash } from 'node:crypto';
+import module from 'node:module';
 
 const MAX_BYTES = 1024 * 1024;
 
@@ -133,6 +134,32 @@ export function behaviorHash(text, path) {
   return normalized === null
     ? null
     : createHash('sha256').update('chalko-behavior-v2\0').update(normalized).digest('hex');
+}
+
+// A decorator can read the types beside it at run time, as dependency injection does, so there a type is not only a type.
+const DECORATOR = /(?<!['"`\w$.])@[\p{L}_$]/u;
+/** The text of what a TypeScript file runs, its types left out, or null: for another file, a Node.js that cannot strip types, and
+ * TypeScript that is more than JavaScript with types, such as an enum. */
+function withoutTypes(text, path) {
+  // Older versions of Node.js 22 have no such function, and the ones that do warn that it is experimental.
+  const strip = /** @type {any} */ (module).stripTypeScriptTypes;
+  if (!/(?<!\.d)\.[cm]?ts$/i.test(path) || typeof strip !== 'function' || text.length > MAX_BYTES) return null;
+  const warn = process.emitWarning;
+  process.emitWarning = () => {};
+  try {
+    const code = behaviorText(strip(text), path.replace(/ts$/i, 'js'));
+    return code === null || DECORATOR.test(code) ? null : code;
+  } catch {
+    return null;
+  } finally {
+    process.emitWarning = warn;
+  }
+}
+
+/** Whether two versions of a TypeScript file differ in types alone, so that both run the same code. */
+export function onlyTypesDiffer(before, now, path) {
+  const code = withoutTypes(now, path);
+  return code !== null && code === withoutTypes(before, path);
 }
 
 // Characters that join into one token with a neighbor of the same kind: a space between two of them is kept, so `a + +b` stays apart

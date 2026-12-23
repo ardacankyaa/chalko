@@ -45,6 +45,8 @@ files it changed, before you upgrade. See
   - The command behind `c8` and `nyc`, `tape` with the files it names, AVA's own patterns, and a runner started as
     `node node_modules/jest/bin/jest.js`.
     A setting that selects tests in another way, or is computed, still leaves the selection unknown.
+- A change to the types of a TypeScript file alone, such as an annotation, an interface or a type import, needs no test: it
+  runs the same JavaScript. Type tests such as `index.test-d.ts` are no longer taken for behavior without a test.
 - `mocha --ignore`, `jest --onlyFailures` and `vitest --changed` count as filters: they can leave a changed test out, which
   read as run.
 - Removing a Python test class that only inherits its tests, such as `class TestDisk(TestStore):` with a fixture in it, or

@@ -253,6 +253,11 @@ empty slot such as `[a,,]` is not, so a file Prettier reformatted needs no new
 test. A semicolon added or removed is behavior, since it can change where a statement ends. This covers JavaScript and
 TypeScript without JSX, Python, Go and Java; in any other file every change counts.
 
+Nor is a change to the types of a TypeScript file: annotations, interfaces, type imports and assertions, as long as the
+JavaScript left without them is the same. Node.js strips the types, so this needs a version that can (22.13 or later), and
+does not cover TSX, enums, namespaces and parameter properties, or a file with decorators, which can read types at run
+time. Declaration files (`.d.ts`) and type tests (`.test-d.ts`) are no behavior either.
+
 Turn the rule off with `--allow-untested`, or exempt paths in `regressionTests.exempt`.
 
 ### Rendered UI

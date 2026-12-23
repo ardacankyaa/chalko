@@ -5,7 +5,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { blobAt, changedSince, deletedSince, git, presentAt } from '../platform/git.mjs';
-import { behaviorHash } from './behavior.mjs';
+import { behaviorHash, onlyTypesDiffer } from './behavior.mjs';
 import { CONFIG_FILE, readConfig } from './config.mjs';
 import { checkEntries, checkTargetFiles } from './protection.mjs';
 import { moduleImports } from './repository.mjs';
@@ -23,8 +23,9 @@ const clip = (v, n) => {
 const HARNESS_PRIVATE = /^(?:\.chalko|\.claude|\.codex|\.agents)\//;
 
 const BEHAVIOR_FILE = /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|rb|php|cs|swift|vue|svelte)$/i;
-// TypeScript declaration files (.d.ts, .d.mts, .d.cts) only describe types; they have no runtime behavior a test could exercise.
-const DECLARATION_FILE = /\.d\.[cm]?ts$/i;
+// TypeScript declaration files (.d.ts, .d.mts, .d.cts) and type tests (.test-d.ts) only describe types; they have no runtime
+// behavior a test could exercise.
+const DECLARATION_FILE = /\.(?:d|test-d)\.[cm]?tsx?$/i;
 export const isSnapshotPath = path =>
   typeof path === 'string' &&
   path.length > 0 &&
@@ -336,22 +337,29 @@ export async function regressionCoverage(
       : {}),
   };
 }
-/** The changed paths whose behavior text (behavior.mjs) is the same as before: from the snapshot's behavior hashes, or from the
+/** The changed paths whose behavior text (behavior.mjs) is the same as before, or that differ in TypeScript types alone: from the snapshot's behavior hashes, or from the
  * file at base when Git is the source. A file new since then, or in a language behavior.mjs does not cover, is a real change. */
 async function layoutOnlyChanges(root, paths, { manifest, snapshot, earlier }) {
   const out = new Set();
   for (const path of paths) {
     const now = manifest?.behaviorHashes ? manifest.behaviorHashes[path] : await currentBehavior(root, path);
     if (!now) continue;
-    const text = snapshot ? null : await earlier(path);
-    const before = snapshot
-      ? (snapshot.behavior?.[path] ?? null)
-      : typeof text === 'string'
-        ? behaviorHash(text, path)
-        : null;
-    if (before === now) out.add(path);
+    const typed = /\.[cm]?ts$/i.test(path);
+    const text = snapshot && !typed ? null : await earlier(path);
+    const committed = typeof text === 'string' ? behaviorHash(text, path) : null;
+    const before = snapshot ? (snapshot.behavior?.[path] ?? null) : committed;
+    // The snapshot holds a hash, not the text: Git's version stands for it where the two do the same.
+    if (before === now || (typed && before && before === committed && (await typesOnly(root, path, text))))
+      out.add(path);
   }
   return out;
+}
+async function typesOnly(root, path, before) {
+  try {
+    return onlyTypesDiffer(before, await readFile(join(root, path), 'utf8'), path);
+  } catch {
+    return false;
+  }
 }
 async function currentBehavior(root, path) {
   try {
