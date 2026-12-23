@@ -26,6 +26,10 @@ const BEHAVIOR_FILE = /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|rb|php|cs|swift|vue|sv
 // TypeScript declaration files (.d.ts, .d.mts, .d.cts) and type tests (.test-d.ts) only describe types; they have no runtime
 // behavior a test could exercise.
 const DECLARATION_FILE = /\.(?:d|test-d)\.[cm]?tsx?$/i;
+// What a test cannot exercise: a benchmark, and the settings of a test runner or linter, whose change is reported as that of a
+// validator (validators.mjs).
+const NO_BEHAVIOR =
+  /\.bench\.[cm]?[jt]sx?$|(?:^|\/)(?:(?:eslint|prettier|vitest|jest|playwright)\.config|\.(?:eslint|prettier)rc)\.[cm]?[jt]s$/i;
 export const isSnapshotPath = path =>
   typeof path === 'string' &&
   path.length > 0 &&
@@ -273,7 +277,12 @@ export async function regressionCoverage(
   });
   const changedTests = paths.filter(p => testSet.has(p)),
     behavior = paths.filter(
-      p => BEHAVIOR_FILE.test(p) && !DECLARATION_FILE.test(p) && !testSet.has(p) && !validators.has(p),
+      p =>
+        BEHAVIOR_FILE.test(p) &&
+        !DECLARATION_FILE.test(p) &&
+        !NO_BEHAVIOR.test(p) &&
+        !testSet.has(p) &&
+        !validators.has(p),
     );
   const exempted = behavior.filter(p => exempt.some(r => r.test(p))),
     required = behavior.filter(p => !exempted.includes(p));

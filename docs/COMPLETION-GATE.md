@@ -205,6 +205,9 @@ A test that uses a package through its public entry references every module the 
 `main` or `module`, or else the package's index file, and `import shop` in Python, where it is the package's `__init__.py`.
 The entry's imports are followed through the project's files. A module a test imports itself stands for that module alone.
 
+A benchmark such as `total.bench.ts` needs no test, and neither do the settings of ESLint, Prettier, Vitest, Jest and
+Playwright: a change to those is reported as a changed validator.
+
 A behavior file without such a test is a regression finding, and the finding says which case it is:
 
 - No added or changed test references the file: it changed behavior without a new or updated test.

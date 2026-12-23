@@ -56,7 +56,8 @@ files it changed, before you upgrade. See
   A setting that selects tests in another way, or is computed, still leaves the selection unknown.
 
 - A change to the types of a TypeScript file alone, such as an annotation, an interface or a type import, needs no test: it
-  runs the same JavaScript. Type tests such as `index.test-d.ts` are no longer taken for behavior without a test.
+  runs the same JavaScript. Type tests such as `index.test-d.ts`, benchmarks such as `total.bench.ts` and settings such as
+  `eslint.config.js`, which are reported as validators, are no longer taken for behavior without a test.
 - Tests that may not run no longer count as run: with `mocha --ignore`, `jest --onlyFailures`, `vitest --changed` or an
   option in its dashed spelling such as `--test-name-pattern`; with arguments passed on to a script, as in
   `npm test -- a.test.js`; and where a `conftest.py` leaves files out of pytest's collection.

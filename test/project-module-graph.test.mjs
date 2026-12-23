@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { regressionCoverage } from '../src/project/regression.mjs';
 import { loadedThroughEntries } from '../src/project/module-graph.mjs';
+import { validatorInventory } from '../src/project/validators.mjs';
 
 async function project(t, files) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-graph-')));
@@ -197,4 +198,26 @@ test('a test whose new code names nothing is no evidence', async t => {
     assert.equal(await counts('tests/test_tax.py', py(text)), false, text);
   for (const text of ['assert RATE', 'self.client.get("/")', 'self.assertEqual(self.rate, 2)'])
     assert.equal(await counts('tests/test_tax.py', py(text)), true, text);
+});
+
+test('a benchmark and the settings of a test runner or linter need no test', async t => {
+  const { root, write } = await project(t, { 'README.md': '' });
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' }).toString().trim();
+  git('init', '-q');
+  git('add', '.');
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'base');
+  const files = [
+    'src/a.bench.ts',
+    'eslint.config.js',
+    '.eslintrc.cjs',
+    'packages/a/jest.config.ts',
+    'vitest.config.mts',
+  ];
+  const behavior = ['src/bench.ts', 'src/eslint-rules.js', 'vite.config.ts'];
+  for (const path of [...files, ...behavior]) await write({ [path]: 'export default 1;\n' });
+  const manifest = { root, files: [...files, ...behavior], checks: [] };
+  const result = await regressionCoverage(root, { base: git('rev-parse', 'HEAD'), manifest });
+  assert.deepEqual(result.behavior, behavior);
+  const { paths } = await validatorInventory(manifest);
+  assert.deepEqual(paths.filter(path => files.includes(path)).sort(), files.slice(1).sort(), 'settings are validators');
 });
