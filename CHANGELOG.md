@@ -5,6 +5,9 @@
 Tests that are still there but no longer check what they did are reported: assertions that can no longer fail, and cases
 taken out of a table. A project that was Verified with 2.0.5 can be Needs review with this version; the result says why.
 
+In the other direction, a change that comes with its test can now be Verified in many projects where it never could: Chalko
+reads which tests run from the usual settings of pytest, Jest, Vitest and Mocha, and through c8 and nyc.
+
 ### Upgrading during a session
 
 As with 2.0.5, a prompt snapshot or hold taken by an earlier version records test files in a format this version does not
@@ -29,6 +32,21 @@ files it changed, before you upgrade. See
 
 ### Fixed
 
+- A project with `jest` or `mocha` among the dependencies in its `package.json` no longer reads as one that configures the
+  runner there. Chalko took the dependency's line for the runner's settings and could not tell which tests ran, so a
+  behavior change that came with its test was Needs review in every such project.
+- Which tests a check runs is read in more projects, and the same finding no longer comes up for a tested change in them:
+  - pytest settings: `testpaths`, `python_files`, `norecursedirs`, and `addopts` whose options leave no test out, such as
+    `-ra`, `--strict-markers` or `--cov`. Any of these keys made the selection unknown before.
+  - Vitest, Vite and Jest configs with other settings beside the ones that select tests, plugins included; a typed or named
+    config object; `...configDefaults.exclude`; Jest's `roots`, `testPathIgnorePatterns` and `ts-jest` preset; and Jest's
+    settings in `package.json`.
+  - Mocha's configuration files and its settings in `package.json`.
+  - The command behind `c8` and `nyc`, `tape` with the files it names, AVA's own patterns, and a runner started as
+    `node node_modules/jest/bin/jest.js`.
+    A setting that selects tests in another way, or is computed, still leaves the selection unknown.
+- `mocha --ignore`, `jest --onlyFailures` and `vitest --changed` count as filters: they can leave a changed test out, which
+  read as run.
 - Removing a Python test class that only inherits its tests, such as `class TestDisk(TestStore):` with a fixture in it, or
   a test file of such classes, is reported. Before, a file with no test function and no assertion of its own could be
   deleted and the result was Verified, though every inherited test it ran was gone.
