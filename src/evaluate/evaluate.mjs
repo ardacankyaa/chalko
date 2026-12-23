@@ -90,19 +90,30 @@ async function securityFindings(manifest, baseline, changedSet) {
 }
 
 /** What a weakened test file lost, as the title of its finding. */
-function weakenedTitle({ file, removed, skipped, deleted, tests = 0, emptied = 0 }) {
+function weakenedTitle({ file, removed, skipped, deleted, disabled = 0, cases = 0, tests = 0, emptied = 0 }) {
   const assertions = removed === 1 ? 'an assertion' : removed + ' assertions';
   const lost = tests === 1 ? 'a test' : tests + ' tests';
+  const rows = cases === 1 ? 'a case' : cases + ' cases';
   if (deleted)
     return (
       file +
       ' existed before this session and was deleted, with ' +
-      [removed && assertions, tests && lost].filter(Boolean).join(' and ') +
+      [removed && assertions, cases && rows, tests && lost].filter(Boolean).join(' and ') +
       ' no other test file has'
     );
   const parts = [];
   if (removed)
     parts.push(assertions + ' from before this session ' + (removed === 1 ? 'was' : 'were') + ' removed or changed');
+  if (disabled)
+    parts.push(
+      (disabled === 1 ? 'an assertion' : disabled + ' assertions') +
+        ' from before this session can no longer fail: after a return, under a condition that is always false, or where a' +
+        ' catch drops the failure',
+    );
+  if (cases)
+    parts.push(
+      rows + ' from before this session ' + (cases === 1 ? 'was' : 'were') + ' removed from a table or changed',
+    );
   if (tests) parts.push(lost + ' from before this session ' + (tests === 1 ? 'was' : 'were') + ' removed');
   if (emptied)
     parts.push(

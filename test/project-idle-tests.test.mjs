@@ -1,0 +1,341 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { captureBaseline, evaluate } from '../src/evaluate/evaluate.mjs';
+import { discover } from '../src/project/discovery.mjs';
+import { weakenedTests } from '../src/project/test-expectations.mjs';
+import { installHashes } from '../src/project/validators.mjs';
+
+/** What is reported when files become edited (null deletes one), with Git and with a prompt snapshot, which have to agree. */
+async function weakened(t, files, edited) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-idle-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (path, text) => {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), text);
+  };
+  for (const [path, text] of Object.entries(files)) await write(path, text);
+  const git = (...args) => execFileSync('git', ['-c', 'core.autocrlf=false', ...args], { cwd: root, stdio: 'pipe' });
+  git('init', '-q');
+  git('add', '.');
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'base');
+  const head = git('rev-parse', 'HEAD').toString().trim();
+  const snapshot = await captureBaseline(root);
+  for (const [path, text] of Object.entries(edited)) await (text === null ? rm(join(root, path)) : write(path, text));
+  const hashes = installHashes(await discover(root));
+  const changed = Object.keys(edited).filter(path => edited[path] !== null);
+  const byGit = await weakenedTests(root, { baseline: { head, files: null }, hashes, changed });
+  const bySnapshot = await weakenedTests(root, { baseline: { ...snapshot, head: null }, hashes, changed });
+  assert.deepEqual(bySnapshot, byGit, 'a snapshot and Git say the same');
+  assert.deepEqual(byGit.unread, []);
+  return byGit.weakened;
+}
+const report = (file, found) => [{ file, removed: 0, skipped: 0, deleted: false, ...found }];
+
+const JS = `import test from 'node:test';
+import assert from 'node:assert/strict';
+import { total } from './cart.mjs';
+
+test('totals', async () => {
+  const sum = total([1, 2]);
+  assert.equal(sum, 3);
+  assert.ok(total([]) === 0);
+});
+
+test('an empty cart', () => {
+  total([]);
+});
+`;
+const inFirst = make =>
+  JS.replace(/(async \(\) => \{\n)([^]*?)(\n\}\);)/, (_, open, body, close) => open + make(body) + close);
+const inSmoke = body => JS.replace('  total([]);\n', body);
+
+test('an assertion after a return, under a false condition or in a try that drops its failure can no longer fail', async t => {
+  const both = report('cart.test.mjs', { disabled: 2 });
+  for (const [name, make] of Object.entries({
+    'after a return': body => '  return;\n' + body,
+    'after a call with no semicolon': body => '  warm(1)\n  return\n' + body,
+    'after a return with a value': body => '  return Promise.resolve(\n    1,\n  );\n' + body,
+    'if (false)': body => '  if (false) {\n' + body + '\n  }',
+    'if (0)': body => '  if ( 0 ) {\n' + body + '\n  }',
+    'an empty catch': body => '  try {\n' + body + '\n  } catch {}',
+    'a catch with a comment': body => '  try {\n' + body + '\n  } catch (error) {\n    // Flaky.\n  }',
+    'a catch that prints': body =>
+      '  try {\n' + body + '\n  } catch (error) {\n    console.log("x", String(error));\n  }',
+  }))
+    assert.deepEqual(await weakened(t, { 'cart.test.mjs': JS }, { 'cart.test.mjs': inFirst(make) }), both, name);
+  const one = inFirst(body => body.replace('assert.equal', 'false && assert.equal'));
+  assert.deepEqual(
+    await weakened(t, { 'cart.test.mjs': JS }, { 'cart.test.mjs': one }),
+    report('cart.test.mjs', { disabled: 1 }),
+  );
+});
+
+test('an assertion that can still fail is kept', async t => {
+  for (const [name, make] of Object.entries({
+    'a return under a condition': body => '  if (process.env.CI) return;\n' + body,
+    'a return under a condition on the next line': body => '  if (process.env.CI)\n    return\n' + body,
+    'an else return': body => '  if (process.env.CI) f();\n  else return;\n' + body,
+    'a return in a callback': body => '  const f = () => {\n    return 1;\n  };\n  f();\n' + body,
+    'a catch that throws': body =>
+      '  try {\n' + body + '\n  } catch (error) {\n    throw new Error("x", { cause: error });\n  }',
+    'a catch that keeps the failure': body =>
+      '  let failed;\n  try {\n' + body + '\n  } catch (e) {\n    failed = e;\n  }\n  if (failed) throw failed;',
+    'try and finally': body => '  try {\n' + body + '\n  } finally {\n    done();\n  }',
+    'a function declared after the return': body => '  return check();\n  function check() {\n' + body + '\n  }',
+    'a condition that names false': body => '  if (isfalse(0)) {\n' + body + '\n  }',
+  }))
+    assert.deepEqual(await weakened(t, { 'cart.test.mjs': JS }, { 'cart.test.mjs': inFirst(make) }), [], name);
+});
+
+test('an assertion that was idle before is no loss, and one that runs again is none', async t => {
+  const idle = inFirst(body => '  return;\n' + body);
+  assert.deepEqual(await weakened(t, { 'cart.test.mjs': idle }, { 'cart.test.mjs': JS }), []);
+  const other = inFirst(body => '  if (false) {\n' + body + '\n  }');
+  assert.deepEqual(await weakened(t, { 'cart.test.mjs': idle }, { 'cart.test.mjs': other }), []);
+});
+
+test('a test with no assertion that no longer runs its code, or whose failure is dropped, is emptied', async t => {
+  for (const body of [
+    '  return;\n  total([]);\n',
+    '  if (false) {\n    total([]);\n  }\n',
+    '  try {\n    total([]);\n  } catch {}\n',
+  ])
+    assert.deepEqual(
+      await weakened(t, { 'cart.test.mjs': JS }, { 'cart.test.mjs': inSmoke(body) }),
+      report('cart.test.mjs', { emptied: 1 }),
+      body,
+    );
+});
+
+const PY = `import pytest
+
+from cart import total
+
+
+def test_total():
+    value = total([1, 2])
+    assert value == 3
+    assert total([]) == 0
+
+
+class TestMore:
+    def test_text(self):
+        assert str(total([])) == "0"
+`;
+test('the same holds in Python', async t => {
+  const inTotal = make =>
+    PY.replace(/(def test_total\(\):\n)([^]*?)(\n\n\nclass)/, (_, open, body, close) => open + make(body) + close);
+  const deeper = body => body.replace(/^/gm, '    ');
+  const both = report('test_cart.py', { disabled: 2 });
+  for (const [name, make] of Object.entries({
+    return: body => '    return\n' + body,
+    'if False': body => '    if False:\n' + deeper(body),
+    'except Exception': body => '    try:\n' + deeper(body) + '\n    except Exception:\n        pass',
+    'a bare except after another': body =>
+      '    try:\n' + deeper(body) + '\n    except KeyError:\n        raise\n    except:\n        print("x")',
+    suppress: body => '    with contextlib.suppress(AssertionError):\n' + deeper(body),
+  }))
+    assert.deepEqual(await weakened(t, { 'test_cart.py': PY }, { 'test_cart.py': inTotal(make) }), both, name);
+  for (const [name, make] of Object.entries({
+    'a return under a condition': body => '    if sys.platform == "win32":\n        return\n' + body,
+    'another exception': body => '    try:\n' + deeper(body) + '\n    except KeyError:\n        pass',
+    'a failure that is raised': body =>
+      '    try:\n' + deeper(body) + '\n    except Exception as error:\n        raise RuntimeError from error',
+  }))
+    assert.deepEqual(await weakened(t, { 'test_cart.py': PY }, { 'test_cart.py': inTotal(make) }), [], name);
+});
+
+test('a case taken out of a table, or changed, is reported whatever form the table has', async t => {
+  const js = body => "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\n" + body;
+  for (const [name, path, text, row, by = ''] of [
+    [
+      'test.each',
+      'a.test.mjs',
+      js("test.each([\n  [1, 2],\n  [2, 3],\n])('%i', (a, b) => {\n  assert.equal(next(a), b);\n});\n"),
+      '  [2, 3],\n',
+    ],
+    [
+      'a changed row',
+      'a.test.mjs',
+      js("test.each([\n  [1, 2],\n  [2, 3],\n])('%i', (a, b) => {\n  assert.equal(next(a), b);\n});\n"),
+      '[2, 3]',
+      '[2, 4]',
+    ],
+    [
+      'a named table',
+      'a.test.mjs',
+      js(
+        'const cases = [\n  { a: 1, b: 2 },\n  { a: 2, b: 3 },\n];\nfor (const { a, b } of cases) {\n  test(`${a}`, () => assert.equal(next(a), b));\n}\n',
+      ),
+      '  { a: 2, b: 3 },\n',
+    ],
+    [
+      'a typed table',
+      'a.test.ts',
+      js(
+        'const cases: Array<[number, number]> = [\n  [1, 2],\n  [2, 3],\n];\ncases.forEach(([a, b]) => {\n  assert.equal(next(a), b);\n});\n',
+      ),
+      '  [2, 3],\n',
+    ],
+    [
+      'an inline loop',
+      'a.test.mjs',
+      js("['a', 'b'].forEach(name => {\n  test(name, () => {\n    assert.ok(known(name));\n  });\n});\n"),
+      ", 'b'",
+    ],
+    [
+      'entries of an object',
+      'a.test.mjs',
+      js(
+        'const cases = { one: 1, two: 2 };\nfor (const [name, n] of Object.entries(cases)) {\n  test(name, () => assert.equal(read(name), n));\n}\n',
+      ),
+      ', two: 2',
+    ],
+    [
+      'a tagged template',
+      'a.test.mjs',
+      js(
+        'test.each`\n  a | b\n  ${1} | ${2}\n  ${2} | ${3}\n`("$a", ({ a, b }) => {\n  assert.equal(next(a), b);\n});\n',
+      ),
+      '  ${2} | ${3}\n',
+    ],
+    [
+      'parametrize',
+      'test_a.py',
+      '@pytest.mark.parametrize("a, b", [(1, 2), (2, 3)])\ndef test_next(a, b):\n    assert next_of(a) == b\n',
+      ', (2, 3)',
+    ],
+    [
+      'a named list',
+      'test_a.py',
+      'CASES = [\n    (1, 2),\n    (2, 3),\n]\n\n\ndef test_next():\n    for a, b in CASES:\n        assert next_of(a) == b\n',
+      '    (2, 3),\n',
+    ],
+    [
+      'Go',
+      'next_test.go',
+      'package a\n\nfunc TestNext(t *testing.T) {\n\ttests := []struct {\n\t\ta, b int\n\t}{\n\t\t{1, 2},\n\t\t{2, 3},\n\t}\n\tfor _, tt := range tests {\n\t\tif Next(tt.a) != tt.b {\n\t\t\tt.Errorf("x")\n\t\t}\n\t}\n}\n',
+      '\t\t{2, 3},\n',
+    ],
+    [
+      'xUnit',
+      'tests/NextTests.cs',
+      'public class NextTests {\n    [Theory]\n    [InlineData(1, 2)]\n    [InlineData(2, 3)]\n    public void Next(int a, int b) {\n        Assert.Equal(b, Counter.Next(a));\n    }\n}\n',
+      '    [InlineData(2, 3)]\n',
+    ],
+  ]) {
+    assert.ok(text.includes(row), name);
+    assert.deepEqual(
+      await weakened(t, { [path]: text }, { [path]: text.replace(row, () => by) }),
+      report(path, { cases: 1 }),
+      name,
+    );
+  }
+});
+
+test('a table laid out again, reordered, named, moved or longer keeps its cases, and a list that checks nothing has none', async t => {
+  const table = rows =>
+    "import { test, expect } from 'vitest';\n\ntest.each([" +
+    rows +
+    "])('%i', (a, b) => {\n  expect(next(a)).toBe(b);\n});\n";
+  const before = table('\n  [1, "x"],\n  [2, "y"],\n');
+  for (const [name, after] of Object.entries({
+    'laid out': table("[1, 'x'], [2, 'y',]"),
+    reordered: table('[2, "y"], [1, "x"]'),
+    longer: table('[1, "x"], [2, "y"], [3, "z"]'),
+    named: before.replace('test.each([', 'const rows = [').replace("])('%i'", "];\ntest.each(rows)('%i'"),
+  }))
+    assert.deepEqual(await weakened(t, { 'a.test.js': before }, { 'a.test.js': after }), [], name);
+  assert.deepEqual(await weakened(t, { 'a.test.js': before }, { 'a.test.js': null, 'b.test.js': before }), [], 'moved');
+  const setup =
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\ntest('q', () => {\n  [1, 2].forEach(n => push(n));\n  assert.ok(size());\n});\n";
+  assert.deepEqual(await weakened(t, { 'a.test.mjs': setup }, { 'a.test.mjs': setup.replace('[1, 2]', '[1]') }), []);
+});
+
+test('a Python test class that only inherits its tests is followed as a test', async t => {
+  const base = 'class TestStore:\n    def test_get(self, store):\n        assert store.get(1) == 1\n';
+  const inherits =
+    'import pytest\n\nfrom tests.test_store import TestStore\n\n\nclass TestDisk(TestStore):\n    @pytest.fixture()\n    def store(self):\n        return Disk()\n\n\nclass TestMemory(TestStore):\n    pass\n';
+  const files = { 'tests/test_store.py': base, 'tests/test_disk.py': inherits };
+  const at = 'tests/test_disk.py';
+  assert.deepEqual(
+    await weakened(t, files, { [at]: null }),
+    report(at, { deleted: true, tests: 2 }),
+    'the file deleted',
+  );
+  const one = inherits.replace(/\n\n\nclass TestMemory[^]*$/, '\n');
+  assert.deepEqual(await weakened(t, files, { [at]: one }), report(at, { tests: 1 }), 'one class removed');
+  assert.deepEqual(
+    await weakened(t, files, { [at]: null, 'tests/test_backends.py': inherits }),
+    [],
+    'the file renamed',
+  );
+  assert.deepEqual(
+    await weakened(t, files, { [at]: inherits.replace('TestMemory', 'TestInMemory') }),
+    [],
+    'a class renamed',
+  );
+  const helper =
+    'from django.test import TestCase\n\n\nclass CartTests(TestCase):\n    def make(self):\n        return Cart()\n';
+  assert.deepEqual(
+    await weakened(t, { 'tests/base.py': helper }, { 'tests/base.py': null }),
+    [],
+    'a base with no tests',
+  );
+});
+
+test('a record of 2.0.5, which has no cases, is not compared; Git gives the earlier version', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-idle-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const text = "import assert from 'node:assert/strict';\nfor (const n of [1, 2]) {\n  assert.ok(n);\n}\n";
+  await writeFile(join(root, 'a.test.mjs'), text);
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  git('init', '-q');
+  git('add', '.');
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'base');
+  const { head, files, tests } = await captureBaseline(root);
+  const { cases, ...entry } = tests.files['a.test.mjs'];
+  assert.equal(cases.length, 2);
+  await writeFile(join(root, 'a.test.mjs'), text.replace('[1, 2]', '[1]'));
+  const hashes = installHashes(await discover(root));
+  const older = { head, files, tests: { ...tests, format: 10, files: { 'a.test.mjs': entry } } };
+  const { weakened: found } = await weakenedTests(root, { baseline: older, hashes, changed: ['a.test.mjs'] });
+  assert.deepEqual(found, report('a.test.mjs', { cases: 1 }));
+});
+
+test('the finding says what became of the assertions and the cases', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-idle-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const text =
+    JS +
+    '\nfor (const n of [1, 2, 3]) test(`${n}`, () => assert.ok(total([n])));\n'
+      .replace(' test(', ' {\n  test(')
+      .replace(';\n', ';\n}\n');
+  await writeFile(join(root, 'cart.test.mjs'), text);
+  await writeFile(join(root, 'cart.mjs'), 'export const total = list => list.reduce((a, b) => a + b, 0);\n');
+  await writeFile(join(root, 'package.json'), '{"scripts":{"test":"node --test"}}');
+  const baseline = await captureBaseline(root);
+  await writeFile(
+    join(root, 'cart.test.mjs'),
+    text.replace('  const sum', '  return;\n  const sum').replace('[1, 2, 3]', '[1]'),
+  );
+  const options = { trustChecks: true, requireTests: true, maxMinutes: 1 };
+  const result = await evaluate(
+    { root, baseline, options },
+    { execute: async () => ({ status: 'passed', exitCode: 0, output: '' }) },
+  );
+  assert.deepEqual(
+    result.findings.map(finding => [finding.kind, finding.title]),
+    [
+      [
+        'test',
+        'cart.test.mjs: 2 assertions from before this session can no longer fail: after a return, under a condition that is ' +
+          'always false, or where a catch drops the failure, and 2 cases from before this session were removed from a table or changed',
+      ],
+    ],
+  );
+});

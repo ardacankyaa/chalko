@@ -11,6 +11,8 @@ import { closingQuote, doubleQuoted, rawPrefix } from './behavior.mjs';
 import { readProjectFile } from '../platform/files.mjs';
 import { blobAt, deletedSince, git, presentAt } from '../platform/git.mjs';
 import { isTestFile, TEST_FILE } from './test-files.mjs';
+import { casesOf } from './test-cases.mjs';
+import { idleRegions, without } from './test-idle.mjs';
 import { testRuns } from './test-runs.mjs';
 import {
   assertionEnd,
@@ -160,6 +162,12 @@ const DECLARATIONS = [
   { pattern: /#\[(?:tokio::)?test\][^{;]{0,200}?\bfn[ \t]+(\w+)/dg, code: 'block' },
   { pattern: /@Test\b[^{;]{0,200}?\b(?:void|fun|Task|async)[ \t]+(\w+)[ \t]*\(/dg, code: 'block' },
 ];
+// A Python test class that only inherits its tests, as class TestJson(TestBase): with a fixture or pass in it, runs them all over
+// again on what it sets up. It declares no test of its own, so the class is followed as one. A base named like a framework's
+// TestCase brings no tests.
+const TEST_CLASS = /^[ \t]*class[ \t]+(Test\w*|\w+Tests?)[ \t]*\(([^()]*)\)[ \t]*:/dgm;
+const TEST_BASE = /(?:^|[\s,.])(?:Test\w*|\w+Tests?)(?=\s*(?:,|$))/;
+const FRAMEWORK_BASE = /TestCase$/;
 // The other titles a test file gives: a suite's, a subtest's, a test class's. Renaming one changes what the runner prints, not
 // what the tests check.
 const TITLES = [
@@ -181,7 +189,8 @@ const titleSpan = match => (match.length > 2 ? [match.indices[1][0], match.index
  * runs is (body), as offsets; body is null where that cannot be told. They are found in the text with strings blanked, so a test
  * call written in a string is not one, and read from the text.
  */
-function declarationSpans(code, bare) {
+function declarationSpans(code, bare, path) {
+  const python = /\.pyi?$/i.test(path);
   const found = [];
   for (const { pattern, code: where } of DECLARATIONS)
     for (const match of bare.matchAll(pattern)) {
@@ -211,6 +220,14 @@ function declarationSpans(code, bare) {
         body,
       });
     }
+  for (const match of python ? bare.matchAll(TEST_CLASS) : []) {
+    const start = lineStartOf(bare, match.index);
+    const end = blockEnd(bare, match.index, indentOf(match[0]));
+    const bases = match[2].split(',').map(base => base.trim());
+    if (!bases.some(base => TEST_BASE.test(base) && !FRAMEWORK_BASE.test(base))) continue;
+    if (found.some(test => test.at > start && test.at < end)) continue;
+    found.push({ at: match.index, name: match[1], title: match.indices[1], start, end, body: null });
+  }
   return found.sort((a, b) => a.at - b.at);
 }
 
@@ -275,7 +292,7 @@ function withoutTitles(code, bare, spans) {
 
 /** The test declarations of a file, each as its title or name, in order and with repeats. */
 export function declarationsOf(text, path = '') {
-  return declarationSpans(withoutComments(text, path), withoutComments(text, path, { strings: false })).map(
+  return declarationSpans(withoutComments(text, path), withoutComments(text, path, { strings: false }), path).map(
     ({ name }) => name,
   );
 }
@@ -507,8 +524,11 @@ function readTestFile(text, path) {
   });
   const names = markers.map(({ name: [start, end] }) => normalize(code.slice(start, end), { quotes }));
   const constants = literalConstants(code, bare, path, quotes);
+  const spans = declarationSpans(code, bare, path);
+  const idleAt = idleRegions(bare, path, spans.map(({ body }) => body).filter(Boolean));
   const assertions = [];
   const hidden = [];
+  const idle = [];
   // Where each assertion starts, in order, so a test's code can be asked whether it holds one.
   const positions = [];
   const found = assertionsIn(path);
@@ -526,23 +546,28 @@ function readTestFile(text, path) {
     const at = lineStart + match.index;
     positions.push(at);
     const end = assertionEnd(bare, at);
-    (regions.some(([start, end]) => at >= start && at <= end) ? hidden : assertions).push(
-      normalize(code.slice(at, end), { quotes }) + constantsUsed(bare.slice(at, end), constants),
-    );
+    const statement = normalize(code.slice(at, end), { quotes }) + constantsUsed(bare.slice(at, end), constants);
+    const within = ([start, end]) => at >= start && at <= end;
+    const skippedHere = regions.some(within);
+    if (!skippedHere && idleAt.some(within)) idle.push(statement);
+    (skippedHere || idleAt.some(within) ? hidden : assertions).push(statement);
     from = Math.max(end, at + match[0].length);
   }
-  const spans = declarationSpans(code, bare);
+  const live = without(bare, idleAt);
   const titleless = withoutTitles(code, bare, spans);
   const tests = spans.map(({ name, start, end, body }) => ({
     name,
     body: normalize(asProjectPaths(titleless.slice(start, end + 1), path), { quotes }),
     plain: !holdsAny(positions, start, end),
     skipped: regions.some(([from, to]) => from <= end && to >= start),
-    empty: runsNothing(bare, body),
+    empty: runsNothing(live, body),
   }));
+  const checks = (start, end) => holdsAny(positions, start, end) || spans.some(({ at }) => at >= start && at <= end);
   return {
     assertions,
     hidden,
+    idle,
+    cases: casesOf(code, bare, path, checks, { quotes }),
     skips: markers.length,
     skipped,
     names,
@@ -845,12 +870,14 @@ export function newStatements(earlier, files, elsewhere = []) {
 // before an assertion held the constants it reads and ended at its own bracket, or before a test's code and the file's
 // statements, each as often as it occurs, were kept, normalize differently or lack what is compared: comparing with one would
 // report unchanged assertions or miss a removed test. One written before a file's tokens and statements were each kept as one
-// string reads them differently, and one written before assertions called on an object were read lacks them. A record of another
-// format is not used, and Git gives the earlier version instead.
-const RECORD_FORMAT = 10;
+// string reads them differently, one written before assertions called on an object were read lacks them, and one written before
+// the cases of a table and code that cannot fail were told apart lacks those. A record of another format is not used, and Git
+// gives the earlier version instead.
+const RECORD_FORMAT = 11;
 
 /**
- * What is kept of a test file between evaluations: digests, so the record stays small. tests holds each declared test's title
+ * What is kept of a test file between evaluations: digests, so the record stays small. idle holds the hidden assertions that no
+ * skip hides but that cannot fail (test-idle.mjs), and cases the rows of its tables (test-cases.mjs). tests holds each declared test's title
  * and code, with plain, skipped and empty only when true. tokens holds the digests of the file's tokens, one after another, and
  * pieces the file's statements in order, a statement as often as the file has it, each token as its index in tokens
  * (indexText), with a space between statements: one string each, rather than a list of strings, keeps a session record of a
@@ -858,7 +885,7 @@ const RECORD_FORMAT = 10;
  * script without test code the check itself.
  */
 const recorded = (text, path, runByCheck = new Set()) => {
-  const { assertions, hidden, skips, skipped, names, tests, pieces } = readTestFile(text, path);
+  const { assertions, hidden, idle, cases, skips, skipped, names, tests, pieces } = readTestFile(text, path);
   const tokens = new Map();
   const index = token => {
     const key = tokenDigest(token);
@@ -870,6 +897,8 @@ const recorded = (text, path, runByCheck = new Set()) => {
   return {
     assertions: assertions.map(digest),
     hidden: hidden.map(digest),
+    ...(idle.length ? { idle: idle.map(digest) } : {}),
+    ...(cases.length ? { cases: cases.map(digest) } : {}),
     skips,
     skipped: skipped.map(digest),
     names: names.map(digest),
@@ -892,7 +921,7 @@ const recorded = (text, path, runByCheck = new Set()) => {
  * @param {string} root
  * @param {{ files?: string[] }} manifest
  * @returns {Promise<{ format: number, files: Record<string, { assertions: string[], hidden: string[], skips: number,
- *   skipped: string[], names: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean,
+ *   skipped: string[], names: string[], idle?: string[], cases?: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean,
  *   empty?: boolean }[], tokens: string, pieces: string }>, unrecorded: number }>}
  */
 export async function recordTestExpectations(root, manifest, { runByCheck = new Set() } = {}) {
@@ -994,8 +1023,8 @@ function testPool() {
 }
 
 /**
- * Test files that existed before the session and now check less: an assertion removed or changed, a test with no assertion
- * removed or emptied of its code, a test newly skipped, or the file deleted with its assertions or tests not moved to another
+ * Test files that existed before the session and now check less: an assertion removed, changed or left where it cannot fail, a
+ * case of a table removed or changed, a test with no assertion removed or emptied of its code, a test newly skipped, or the file deleted with its assertions or tests not moved to another
  * test file; and test files new in the session that skip a test.
  * @param {string} root
  * @param {{ baseline: Record<string, any> | null, hashes: Record<string, string>, changed: string[] | null,
@@ -1003,9 +1032,10 @@ function testPool() {
  *   session (null when unknown), runByCheck the files checks name (test-files.mjs), entries the configured checks
  *   (protection.mjs checkEntries), whose test selection decides whether a test file runs
  * @param {(cwd: string, args: string[]) => Promise<string>} [run] runs Git
- * @returns {Promise<{ weakened: { file: string, removed: number, skipped: number, deleted: boolean, tests?: number,
- *   emptied?: number }[], unread: string[], unlisted?: boolean }>} unread names files whose earlier version could not be read,
- *   and unlisted says Git could not list the files changed or deleted since the commit, so none was compared; tests counts the
+ * @returns {Promise<{ weakened: { file: string, removed: number, skipped: number, deleted: boolean, disabled?: number,
+ *   cases?: number, tests?: number, emptied?: number }[], unread: string[], unlisted?: boolean }>} unread names files whose earlier version could not be read,
+ *   and unlisted says Git could not list the files changed or deleted since the commit, so none was compared; disabled counts the
+ *   assertions still in the file that can no longer fail, cases the rows of its tables that are gone or changed, tests the
  *   tests with no assertion Chalko reads that ran code before and are now neither in the file nor moved to another, emptied
  *   those still there that run no code, and each is there only when it is not zero
  */
@@ -1184,27 +1214,48 @@ export async function weakenedTests(
     for (const test of added) if (!test.skipped && !test.empty) (runs(path) ? spareTests : unrunTests).add(test);
   }
 
+  // A case is kept by the same row in any table of its file, or by one that is new in another test file, as an assertion is.
+  const spareCases = new Map();
+  const unrunCases = new Map();
+  const lostCases = new Map();
+  for (const path of new Set([...before.keys(), ...now.keys()])) {
+    const own = counts(exists(path) ? now.get(path)?.cases : []);
+    const earlier = before.has(path) && !unread.includes(path) ? (before.get(path).cases ?? []) : [];
+    lostCases.set(
+      path,
+      earlier.filter(row => !take(own, row)),
+    );
+    for (const [row, n] of own) if (n) add(runs(path) ? spareCases : unrunCases, row, n);
+  }
+
   const weakened = [];
   for (const [file] of compared) {
     const deleted = !Object.hasOwn(hashes, file);
     const away = !runs(file);
-    const removed = missing
+    const gone = missing
       .get(file)
       .filter(
         ({ statement, ran }) =>
           !(take(spare, statement) || (away && take(unrun, statement))) &&
           (ran || !(take(spareHidden, statement) || (away && take(unrunHidden, statement)))),
-      ).length;
+      );
+    // An assertion still written in the file, where it cannot fail, is said to be there and idle rather than removed.
+    const idle = counts(deleted ? [] : now.get(file)?.idle);
+    const disabled = gone.filter(({ statement }) => take(idle, statement)).length;
+    const removed = gone.length - disabled;
+    const cases = lostCases.get(file).filter(row => !take(spareCases, row) && !(away && take(unrunCases, row))).length;
     const skipped = deleted ? 0 : (newly.get(file) ?? 0);
     const lost = lostTests.get(file).filter(({ test }) => !spareTests.take(test) && !(away && unrunTests.take(test)));
     const tests = lost.filter(({ emptied }) => !emptied).length;
     const emptied = lost.length - tests;
-    if (removed || skipped || lost.length)
+    if (gone.length || skipped || lost.length || cases)
       weakened.push({
         file,
         removed,
         skipped,
         deleted,
+        ...(disabled ? { disabled } : {}),
+        ...(cases ? { cases } : {}),
         ...(tests ? { tests } : {}),
         ...(emptied ? { emptied } : {}),
       });
