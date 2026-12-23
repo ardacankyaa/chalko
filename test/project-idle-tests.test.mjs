@@ -92,6 +92,37 @@ test('a parameterized test that returns first, and a false condition before a li
   }
 });
 
+test('a return in a test with a time limit after its code is seen', async t => {
+  const text =
+    "import { test, expect } from 'vitest';\n\ntest('a', () => {\n  expect(a()).toBe(1);\n}, 10000);\n\ntest.each([1])('%i', n => {\n  expect(b(n)).toBe(1);\n}, { timeout: 5 });\n";
+  const back = text.replaceAll('=> {\n', '=> {\n  return;\n');
+  assert.deepEqual(
+    await weakened(t, { 'a.test.js': text }, { 'a.test.js': back }),
+    report('a.test.js', { disabled: 2 }),
+  );
+});
+
+test('a catch drops a failed assertion only when it catches one', async t => {
+  const java = clause =>
+    `class CartTest {\n    @Test\n    void total() {\n        ${clause ? 'try {' : ''}\n            assertEquals(1, total());\n        ${clause ? '} ' + clause : ''}\n    }\n}\n`;
+  const cs = clause => java(clause).replace('assertEquals', 'Assert.Equal').replace('@Test', '[Fact]');
+  for (const [path, of, clause, dropped] of [
+    ['src/test/java/CartTest.java', java, 'catch (IOException ignored) {}', false],
+    ['src/test/java/CartTest.java', java, 'catch (Exception ignored) {}', false],
+    ['src/test/java/CartTest.java', java, 'catch (IOException | AssertionError ignored) {}', true],
+    ['src/test/java/CartTest.java', java, 'catch (IOException e) {} catch (Throwable e) {}', true],
+    ['src/test/java/CartTest.java', java, 'catch (AssertionError e) { throw e; } catch (Throwable e) {}', false],
+    ['tests/CartTests.cs', cs, 'catch (IOException) {}', false],
+    ['tests/CartTests.cs', cs, 'catch (Exception) {}', true],
+    ['tests/CartTests.cs', cs, 'catch {}', true],
+  ])
+    assert.deepEqual(
+      await weakened(t, { [path]: of('') }, { [path]: of(clause) }),
+      dropped ? report(path, { disabled: 1 }) : [],
+      path + ' ' + clause,
+    );
+});
+
 test('an assertion that can still fail is kept', async t => {
   for (const [name, make] of Object.entries({
     'a return under a condition': body => '  if (process.env.CI) return;\n' + body,
@@ -267,6 +298,50 @@ test('a table two tests share counts for each of them, and two loops made one ke
     "import assert from 'node:assert/strict';\nconst rows = [1, 2];\nfor (const n of rows) {\n  assert.ok(a(n));\n}\nfor (const n of rows) {\n  assert.ok(b(n));\n}\n";
   const merged = loops.replace('}\nfor (const n of rows) {\n', '');
   assert.deepEqual(await weakened(t, { 'a.test.mjs': loops }, { 'a.test.mjs': merged }), []);
+});
+
+test('tables of the same name in two tests are two tables', async t => {
+  const go = (name, rows) =>
+    `func ${name}(t *testing.T) {\n\ttests := []int{${rows}}\n\tfor _, n := range tests {\n\t\tif n < 0 {\n\t\t\tt.Error(n)\n\t\t}\n\t}\n}\n`;
+  const js = (name, rows) =>
+    `test('${name}', () => {\n  const cases = [${rows}];\n  for (const n of cases) assert.ok(n);\n});\n`;
+  const py = (name, rows) => `def test_${name}():\n    cases = [${rows}]\n    for n in cases:\n        assert n\n\n\n`;
+  for (const [path, head, one] of [
+    ['a_test.go', 'package a\n\n', go],
+    ['a.test.mjs', "import test from 'node:test';\nimport assert from 'node:assert/strict';\n", js],
+    ['test_a.py', '', py],
+  ]) {
+    const first = head + one('TestA', '1, 2');
+    const both = first + one('TestB', '3, 4');
+    assert.deepEqual(await weakened(t, { [path]: first }, { [path]: both }), [], path + ': a test added');
+    const cut = first + one('TestB', '3');
+    assert.deepEqual(await weakened(t, { [path]: both }, { [path]: cut }), report(path, { cases: 1 }), path);
+  }
+});
+
+test('the name of a case is not the case, nor are the braces of a loop', async t => {
+  const pairs = {
+    'test_a.py': [
+      '@pytest.mark.parametrize("a, b", [pytest.param(1, 2, id="one"), (2, 3), pytest.param(4, 5)])\ndef test_x(a, b):\n    assert next_of(a) == b\n',
+      '@pytest.mark.parametrize("a, b", [pytest.param(1, 2, id="first"), pytest.param(2, 3, id="two"), (4, 5)])\ndef test_x(a, b):\n    assert next_of(a) == b\n',
+    ],
+    'a_test.go': [
+      'package a\n\nfunc TestA(t *testing.T) {\n\tfor _, c := range []struct{ name string; n int }{{name: "x", n: 1}} {\n\t\tt.Error(c)\n\t}\n}\n',
+      'package a\n\nfunc TestA(t *testing.T) {\n\tfor _, c := range []struct{ name string; n int }{{name: "y", n: 1}} {\n\t\tt.Error(c)\n\t}\n}\n',
+    ],
+    'a.test.mjs': [
+      "for (const n of [1, 2]) {\n  assert.ok(n);\n}\nfor (const c of [{ title: 'x', n: 1 }]) {\n  assert.ok(c.n);\n}\n",
+      "for (const n of [1, 2]) assert.ok(n);\nfor (const c of [{ title: 'y', n: 1 }]) assert.ok(c.n);\n",
+    ],
+    'tests/ATests.cs': [
+      'public class ATests {\n    [TestCase(1, TestName = "x")]\n    public void A(int n) {\n        Assert.True(n > 0);\n    }\n}\n',
+      'public class ATests {\n    [TestCase(1, TestName = "y")]\n    public void A(int n) {\n        Assert.True(n > 0);\n    }\n}\n',
+    ],
+  };
+  for (const [path, [before, after]] of Object.entries(pairs)) {
+    assert.deepEqual(await weakened(t, { [path]: before }, { [path]: after }), [], path);
+    assert.deepEqual(await weakened(t, { [path]: after }, { [path]: before }), [], path + ', the other way');
+  }
 });
 
 test('a table laid out again, reordered, named, moved or longer keeps its cases, and a list that checks nothing has none', async t => {

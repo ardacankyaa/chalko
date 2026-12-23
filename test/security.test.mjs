@@ -273,9 +273,14 @@ test('security.exempt keeps the scan off test data, and nothing else', async t =
     'tests/data/bad.toml': hidden,
     'tests/data/deep/key.txt': TOKEN + '\n',
     'src/bad.toml': hidden,
+    'tests/data/app/.mcp.json': JSON.stringify({ mcpServers: { x: { command: 'npx', args: ['example-mcp'] } } }),
     '.mcp.json': JSON.stringify({ mcpServers: { files: { command: 'npx', args: ['-y', '@example/mcp-files'] } } }),
   };
-  const all = ['agent.hidden-text src/bad.toml', 'agent.mcp-unpinned .mcp.json'];
+  const all = [
+    'agent.hidden-text src/bad.toml',
+    'agent.mcp-unpinned .mcp.json',
+    'agent.mcp-unpinned tests/data/app/.mcp.json',
+  ];
   const root = await project(t, files);
   assert.deepEqual(
     rules(await scan(root)),

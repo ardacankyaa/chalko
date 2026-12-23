@@ -72,10 +72,11 @@ export async function scanSecurity(manifest, { run = git, changed = null } = {})
   // Data files too large to review are still read when the session changed them, or when what it changed is not known: a token
   // in a fixture is in the repository all the same. One past the size limit is named as not read.
   const data = Object.keys(manifest.dataHashes ?? {}).filter(path => !changed || changed.has(path));
-  // Agent settings are read whatever is exempt: an MCP server there is started, not test data.
+  // Agent settings are read whatever is exempt, in any folder: an MCP server there is started, not test data.
+  const settings = path => MCP_FILES.some(name => path === name || path.endsWith('/' + name));
   const exempt = manifest.security?.exempt ?? [];
   const committed = [...new Set([...(manifest.files ?? []), ...secretFiles, ...data])]
-    .filter(path => MCP_FILES.includes(path) || !exempt.some(pattern => pattern.test(path)))
+    .filter(path => settings(path) || !exempt.some(pattern => pattern.test(path)))
     .sort();
   const mcpOnly = MCP_FILES.filter(path => !committed.includes(path));
   const findings = [];

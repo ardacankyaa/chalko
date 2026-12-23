@@ -11,7 +11,15 @@ const FALSE_BLOCK = new RegExp(
 );
 const FALSE_AND = /(?<![\w$.)\]]\s*)false\s*&&/g;
 const TRY = /(?<![\w$.])try\s*\{/g;
-const CATCH = /^\s*catch\s*(?:\([^()]*(?:\([^()]*\)[^()]*)*\)\s*)?\{/;
+const CATCH = /^\s*catch\s*(?:\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*)?\{/;
+// What a catch has to name to get a failed assertion. In JavaScript, Dart and wherever it names nothing, it gets every one.
+const CATCHES = [
+  [/\.(?:[cm]?[jt]sx?|vue|svelte|dart)$/i, /(?:)/],
+  [/\.(?:java|kts?|scala|groovy)$/i, /\b(?:Throwable|Error|AssertionError|AssertionFailedError)\b/],
+  [/\.cs$/i, /^\s*$|(?<!\w)(?:Exception|\w*Assert\w*Exception|XunitException)\b/],
+  [/\.php$/i, /\b(?:Throwable|Exception|AssertionFailedError|ExpectationFailedException)\b/],
+  [/(?:)/, /^\s*(?:\.\.\.)?\s*$/],
+];
 const RETURN = /(?<![\w$.])return(?![\w$])/g;
 const FUNCTION = /(?<![\w$.])(?:async\s+)?function\b/y;
 
@@ -89,8 +97,9 @@ function blockIn(bare, [start, end]) {
 /** The end of the statement at or after at, which may start on the next line. */
 const statementFrom = (bare, at) => assertionEnd(bare, at + /^\s*/.exec(bare.slice(at))[0].length);
 
-function braceRegions(bare, bodies) {
+function braceRegions(bare, path, bodies) {
   const regions = [];
+  const [, catches] = CATCHES.find(([files]) => files.test(path));
   for (const match of bare.matchAll(FALSE_BLOCK)) {
     const at = match.index + match[0].length;
     const lead = /^\s*\{/.exec(bare.slice(at));
@@ -101,11 +110,18 @@ function braceRegions(bare, bodies) {
   for (const match of bare.matchAll(TRY)) {
     const open = match.index + match[0].length - 1;
     const close = closing(bare, open);
-    const handler = CATCH.exec(bare.slice(close + 1));
-    if (!handler) continue;
-    const block = close + handler[0].length;
-    const end = closing(bare, block);
-    if (dropsFailure(bare, block + 1, end)) regions.push([match.index, end]);
+    // The first clause that catches the failure handles it.
+    for (let from = close + 1; ;) {
+      const handler = CATCH.exec(bare.slice(from));
+      if (!handler) break;
+      const block = from + handler[0].length - 1;
+      const end = closing(bare, block);
+      if (catches.test(handler[1] ?? '')) {
+        if (dropsFailure(bare, block + 1, end)) regions.push([match.index, end]);
+        break;
+      }
+      from = end + 1;
+    }
   }
   for (const body of bodies) regions.push(...afterReturn(bare, ...blockIn(bare, body)));
   return regions;
@@ -160,7 +176,7 @@ function indentedRegions(bare, bodies) {
  * @returns {[number, number][]}
  */
 export function idleRegions(bare, path, bodies) {
-  return syntaxOf(path).hashOnly ? indentedRegions(bare, bodies) : braceRegions(bare, bodies);
+  return syntaxOf(path).hashOnly ? indentedRegions(bare, bodies) : braceRegions(bare, path, bodies);
 }
 
 /** The text with these regions blanked, line breaks kept. */

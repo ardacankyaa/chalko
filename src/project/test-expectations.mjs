@@ -237,9 +237,19 @@ function declarationSpans(code, bare, path) {
   return found.sort((a, b) => a.at - b.at);
 }
 
+/** Where the arrow of an arrow function is, outside brackets, or -1. */
+function arrowIn(text) {
+  for (let i = 0, depth = 0; i < text.length; i++) {
+    if (depth === 0 && text[i] === '=' && text[i + 1] === '>') return i;
+    if ('([{'.includes(text[i])) depth++;
+    else if (')]}'.includes(text[i])) depth--;
+  }
+  return -1;
+}
+
 /**
- * The code a test call runs, as offsets: its last argument that is not empty, which is the test's function; past its arrow, or
- * inside its braces for a function written with the keyword. A call with only its title runs no code.
+ * The code a test call runs, as offsets: its last argument that is a function, as a time limit or options may follow it, or else
+ * its last that is not empty; past its arrow, or inside its braces for a function written with the keyword. A call with only its title runs no code.
  */
 function callBody(bare, from, end) {
   const commas = [];
@@ -253,6 +263,16 @@ function callBody(bare, from, end) {
   for (let k = commas.length - 1; k >= 0 && last < 0; k--)
     if (/\S/.test(bare.slice(commas[k] + 1, commas[k + 1] ?? end))) last = commas[k] + 1;
   if (last < 0) return [end, end];
+  for (let k = commas.length - 1; k >= 0; k--) {
+    const stop = commas[k + 1] ?? end;
+    const own = bare.slice(commas[k] + 1, stop);
+    const arrow = /^\s*(?:async\b\s*)?(?:\w+|\()/.test(own) ? arrowIn(own) : -1;
+    if (arrow >= 0) return [commas[k] + 1 + arrow + 2, stop];
+    if (/^\s*(?:async\s+)?function\b/.test(own)) {
+      last = commas[k] + 1;
+      break;
+    }
+  }
   for (let i = last, depth = 0; i < end; i++) {
     if (depth === 0 && bare[i] === '=' && bare[i + 1] === '>') return [i + 2, end];
     if (depth === 0 && bare[i] === '{') return [i + 1, closing(bare, i)];

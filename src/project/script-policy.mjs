@@ -57,12 +57,14 @@ export function delegatedScript(words) {
 }
 /** The package scripts a script runs through npm, pnpm or yarn. scripts are the package's own. */
 export function npmScriptReferences(text, scripts = {}) {
-  const words = scriptTokens(text),
+  // A command in a subshell or a group is one too: (cd sub && yarn run a) && node --test.
+  const words = scriptTokens(text)
+      .map(word => word.replace(GROUP_OPENS, ''))
+      .filter(Boolean),
     names = [];
   const blocked = reason => ({ names, blockedReason: reason });
   for (let i = 0; i < words.length; i++) {
-    // A manager in a subshell or a group is one too: (yarn run a) && node --test.
-    const manager = words[i].replace(GROUP_OPENS, '').replaceAll('\\', '/').split('/').at(-1).toLowerCase();
+    const manager = words[i].replaceAll('\\', '/').split('/').at(-1).toLowerCase();
     if (!/^(?:npm|pnpm|yarn)(?:\.cmd|\.exe)?$/.test(manager)) continue;
     const npm = /^npm(?:\.cmd|\.exe)?$/.test(manager);
     // npm accepts context options after the script name too, and pnpm and yarn pass them on. Conservatively

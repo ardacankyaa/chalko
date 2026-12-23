@@ -389,8 +389,9 @@ const PYTEST_SELECTS = new RegExp('(?:^\\s*|[.{,]\\s*)["\']?(?:' + PYTEST_KEYS.j
 // Options that choose no tests and run none of them less: output, strictness, coverage, workers, order and time limits.
 const PYTEST_HARMLESS =
   /^(?:-[vqslx]+|-r\w*|-W.+|--(?:verbose|quiet|exitfirst|showlocals|strict|strict-markers|strict-config|disable-warnings|no-header|no-summary|doctest-modules|cov|cov-append|cov-branch|no-cov|no-cov-on-fail|benchmark-disable|failed-first|ff|full-trace|disable-socket)|--(?:tb|color|capture|import-mode|show-capture|durations|durations-min|maxfail|junitxml|junit-xml|junit-prefix|log-level|log-cli-level|log-file|cov|cov-report|cov-config|cov-context|cov-fail-under|doctest-glob|doctest-continue-on-failure|dist|numprocesses|maxprocesses|timeout|timeout-method|asyncio-mode|verbosity)=.*|-n(?:\d+|auto|logical)|-pno:(?:cacheprovider|randomly|warnings))$/;
-const PYTEST_TAKES =
-  /^(?:-W|-n|--(?:tb|color|capture|import-mode|show-capture|durations|durations-min|maxfail|junitxml|junit-xml|log-level|log-cli-level|cov-report|cov-config|cov-context|cov-fail-under|doctest-glob|dist|numprocesses|maxprocesses|timeout|asyncio-mode))$/;
+/** pytest's options whose value can be the next word. */
+export const PYTEST_TAKES =
+  /^(?:-W|-n|-r|--(?:tb|color|capture|import-mode|show-capture|durations|durations-min|maxfail|junitxml|junit-xml|log-level|log-cli-level|cov-report|cov-config|cov-context|cov-fail-under|doctest-glob|dist|numprocesses|maxprocesses|timeout|asyncio-mode))$/;
 
 /** The options of a pytest section as strings or lists, or null when one cannot be read. */
 function pytestSection(name, text) {

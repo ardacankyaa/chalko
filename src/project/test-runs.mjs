@@ -9,6 +9,7 @@ import {
   globRegex,
   mochaSelection,
   packageConfig,
+  PYTEST_TAKES,
   pytestSelection,
 } from './runner-config.mjs';
 
@@ -477,21 +478,25 @@ export async function testRuns(root, { entries, tests }) {
       }
       if (name === 'vitest' || name === 'jest') {
         const takes = UNIT_VALUES[name];
+        // Both runners take --test-name-pattern for --testNamePattern.
+        const options = args.map(a =>
+          a.replace(/^--[^=]+/, option => option.replace(/(?<=\w)-(\w)/g, (_, letter) => letter.toUpperCase())),
+        );
         if (
-          args.some(a =>
+          options.some(a =>
             /^(?:-h|-v|--help|--version|--list|--listTests|--showConfig|--clearCache|--init)(?:=|$)/.test(a),
           )
         )
           return unknown(name + ' command does not establish test execution');
-        const sub = args.filter(
+        const sub = options.filter(
           (a, i) =>
             !a.startsWith('-') &&
             !(name === 'vitest' && ['run', 'watch', 'dev'].includes(a)) &&
-            !(i > 0 && takes.test(args[i - 1])),
+            !(i > 0 && takes.test(options[i - 1])),
         );
         if (
           sub.length ||
-          args.some(a =>
+          options.some(a =>
             /^(?:-c|--config|--root|-r|--dir|--project|--workspace|--rootDir|--roots|--testMatch|--testRegex|--selectProjects|--testPathPattern|--testPathPatterns|--testPathIgnorePatterns|-t|--testNamePattern|--exclude|--include|--shard|--runTestsByPath|--findRelatedTests|--onlyChanged|-o|--changedSince|--onlyFailures|-f|--changed)(?:=|$)/.test(
               a,
             ),
@@ -691,7 +696,8 @@ export async function testRuns(root, { entries, tests }) {
           if (/^(?:--collect-only|--co|--help|-h|--version|-V|-k|-m|--ignore|--ignore-glob|--deselect)(?:=|$)/.test(a))
             return unknown('pytest with filters or non-executing options');
           if (a.startsWith('-')) {
-            if (PYTEST_VALUES.has(a)) i++;
+            // --cov takes a value too, but may stand alone.
+            if (PYTEST_VALUES.has(a) || PYTEST_TAKES.test(a) || (a === '--cov' && /^[^-]/.test(rest[i + 1] ?? ''))) i++;
             continue;
           }
           paths.push(a.split('::')[0]);

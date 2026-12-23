@@ -159,7 +159,7 @@ async function entriesOf({ root, files, byName, read }, manifest) {
         words.some(word => /^(?:--prefix|--cwd|-C)(?:=|$)/.test(word))
       )
         throw Error('Validation package cwd delegation requires human review');
-      const changesDirectory = words.some(word => /^(?:cd|chdir|pushd|popd)$/i.test(word));
+      const changesDirectory = words.some(word => /^[({!]*(?:cd|chdir|pushd|popd)$/i.test(word));
       for (const word of words) {
         add(local(word, cwd));
         // Do not interpret shell control flow. After a static cwd change protect

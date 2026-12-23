@@ -124,8 +124,17 @@ test('a type beside a decorator can be read at run time, so changing it is behav
 test('a decorator in brackets and a constant enum carry types into the code that runs', () => {
   const service = '@(Injectable())\nexport class Cart {\n  constructor(store: Store) {}\n}\n';
   assert.equal(onlyTypesDiffer(service, service.replace('Store', 'Disk'), 'cart.ts'), false);
+  const imported = "import { Injectable } from './di'\n\n" + service.replace('@(Injectable())', '@Injectable()');
+  assert.equal(onlyTypesDiffer(imported, imported.replace('Store', 'Disk'), 'cart.ts'), false);
   const flag = 'declare const enum Flag { On = 1 }\nexport const enabled = Flag.On;\n';
   assert.equal(onlyTypesDiffer(flag, flag.replace('1', '2'), 'cart.ts'), false);
+  const mail = "import '@scope/a';\nexport const mail: string = ' @a'; // @see b\n";
+  if (/** @type {any} */ (module).stripTypeScriptTypes)
+    assert.equal(
+      onlyTypesDiffer(mail, mail.replace(': string', ''), 'cart.ts'),
+      true,
+      'an @ in a string or a comment is none',
+    );
 });
 
 test('a type test such as index.test-d.ts is no behavior that needs a test', async t => {

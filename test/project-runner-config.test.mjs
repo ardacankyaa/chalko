@@ -256,3 +256,17 @@ test('a config changed after it is exported, and two Mocha configurations, stay 
   const files = { '.mocharc.json': '{"timeout":5000}', 'package.json': '{"mocha":{"spec":"test/a.test.js"}}' };
   assert.match(String(await runs(t, { files, tests, scripts: ['mocha'] })), /mocha patterns set in/);
 });
+
+test('an option is read in both spellings, and its value is not a path', async t => {
+  const tests = ['integration/a.test.js', 'b.test.js'];
+  for (const script of ['jest --test-path-ignore-patterns=integration', 'vitest run --test-name-pattern x'])
+    assert.match(String(await runs(t, { tests, scripts: [script] })), /with filters/, script);
+  assert.deepEqual(await runs(t, { tests, scripts: ['jest --max-workers 2'] }), ['b.test.js', 'integration/a.test.js']);
+  const files = { 'pytest.ini': '[pytest]\ntestpaths = tests\n' };
+  const python = ['tests/test_a.py', 'integration/test_b.py'];
+  for (const command of [
+    ['pytest', '--cov', '.'],
+    ['pytest', '--timeout', '60', '-W', 'error', '--cov-config', 'x.cfg'],
+  ])
+    assert.deepEqual(await runs(t, { files, tests: python, command }), ['tests/test_a.py'], command.join(' '));
+});

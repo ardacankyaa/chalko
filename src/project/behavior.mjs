@@ -11,6 +11,7 @@
 // Files where a comment can carry code are not covered at all: Go with cgo, Java with Unicode escapes.
 import { createHash } from 'node:crypto';
 import module from 'node:module';
+import { withoutComments } from './test-text.mjs';
 
 const MAX_BYTES = 1024 * 1024;
 
@@ -138,7 +139,7 @@ export function behaviorHash(text, path) {
 
 // A decorator can read the types beside it at run time, as dependency injection does, so there a type is not only a type.
 // The value of a constant enum is written into the code that uses it, though stripping leaves nothing of its declaration.
-const TYPES_RUN = /(?<!['"`\w$.])@|\bconst enum\b/;
+const TYPES_RUN = /@|\bconst\s+enum\b/;
 /** The text of what a TypeScript file runs, its types left out, or null: for another file, a Node.js that cannot strip types, and
  * TypeScript that is more than JavaScript with types, such as an enum. */
 function withoutTypes(text, path) {
@@ -148,7 +149,7 @@ function withoutTypes(text, path) {
   const warn = process.emitWarning;
   process.emitWarning = () => {};
   try {
-    if (TYPES_RUN.test(behaviorText(text, path) ?? '@')) return null;
+    if (TYPES_RUN.test(withoutComments(text, path, { strings: false }))) return null;
     return behaviorText(strip(text), path.replace(/ts$/i, 'js'));
   } catch {
     return null;
