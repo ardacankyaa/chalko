@@ -144,7 +144,7 @@ script or test file, such as a build script.
 An assertion that is still written but can no longer fail counts as lost, and the finding says so. Three forms are read, in
 languages with braces and in Python: code after a `return` in the test's own block, code under a condition that is always
 false (`if (false)`, `if (0)`, `false && …`, `if False:`), and a `try` whose `catch` or `except` does nothing with the
-failure or only prints it, `contextlib.suppress(AssertionError)` included. A `return` or a condition that depends on
+failure or only prints it, `contextlib.suppress(AssertionError)` included. A clause that does not get a failed assertion, such as `catch (IOException e)` in Java or `except KeyError`, drops none. A `return` or a condition that depends on
 anything, such as `if (process.env.CI) return;`, may be right on another machine and is not reported, and an assertion that
 was in such a place before the session is no loss. A test with no assertion Chalko reads that is disabled in one of these
 ways reads as emptied.
@@ -153,7 +153,7 @@ The cases of a table are followed one by one: the rows of `test.each([…])`, it
 `parametrize`, the `[InlineData(…)]`, `[TestCase(…)]` and `[DataRow(…)]` attributes of C# and rstest's `#[case(…)]`, and the
 items of a list that a loop with a test or an assertion in it runs over, written in the loop or given to a name defined
 once in the file. A row removed or changed is reported, unless the same row is in another table of the file or new in
-another test file a required check runs. Rows added, reordered or laid out again are no change. A list built by code, or
+another test file a required check runs. Rows added, reordered or laid out again are no change, and neither is what a case is called: the `id` of `pytest.param`, a `name`, `title`, `description`, `label` or `scenario` written in the row, or `TestName` in C#. A list built by code, or
 read from another file, is not followed.
 
 A Python test class that only inherits its tests, such as `class TestDisk(TestStore):` with a fixture in it, is followed as

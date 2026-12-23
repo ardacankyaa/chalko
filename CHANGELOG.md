@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.1.0 (unreleased)
+## 2.1.0 (2026-12-24)
 
 Tests that are still there but no longer check what they did are reported: assertions that can no longer fail, and cases
 taken out of a table. A project that was Verified with 2.0.5 can be Needs review with this version; the result says why.
@@ -25,7 +25,8 @@ files it changed, before you upgrade. See
 - A case removed from a table, or changed, is reported: a row of `test.each`, of pytest's `parametrize`, of C#'s
   `[InlineData]`, `[TestCase]` and `[DataRow]` or of rstest's `#[case]`, and an item of a list that a loop with a test or an
   assertion in it runs over, Go's table tests included. Before, taking out the failing case of a table left every assertion
-  in place and could end Verified. Rows added, reordered, laid out again or moved to another test file are no change.
+  in place and could end Verified. Rows added, reordered, laid out again, renamed or moved to another test file are no
+  change.
 - `security` in `chalko.config.json` can be `{ "exempt": ["tests/data/**"] }`, which keeps the security scan off those
   paths. A parser's test data holds the control characters the parser must reject, and such a project was Needs review
   with no change made and no way to say so in CI.
@@ -44,11 +45,15 @@ files it changed, before you upgrade. See
   - Mocha's configuration files and its settings in `package.json`.
   - The command behind `c8` and `nyc`, `tape` with the files it names, AVA's own patterns, and a runner started as
     `node node_modules/jest/bin/jest.js`.
-    A setting that selects tests in another way, or is computed, still leaves the selection unknown.
+
+  A setting that selects tests in another way, or is computed, still leaves the selection unknown.
+
 - A change to the types of a TypeScript file alone, such as an annotation, an interface or a type import, needs no test: it
   runs the same JavaScript. Type tests such as `index.test-d.ts` are no longer taken for behavior without a test.
-- `mocha --ignore`, `jest --onlyFailures` and `vitest --changed` count as filters: they can leave a changed test out, which
-  read as run.
+- Tests that may not run no longer count as run: with `mocha --ignore`, `jest --onlyFailures`, `vitest --changed` or an
+  option in its dashed spelling such as `--test-name-pattern`; with arguments passed on to a script, as in
+  `npm test -- a.test.js`; and where a `conftest.py` leaves files out of pytest's collection.
+- A package script or a change of folder in a subshell, as in `(npm run a) && node --test`, is inspected like one outside.
 - Removing a Python test class that only inherits its tests, such as `class TestDisk(TestStore):` with a fixture in it, or
   a test file of such classes, is reported. Before, a file with no test function and no assertion of its own could be
   deleted and the result was Verified, though every inherited test it ran was gone.
