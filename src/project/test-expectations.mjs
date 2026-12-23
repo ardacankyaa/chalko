@@ -168,6 +168,15 @@ const DECLARATIONS = [
 const TEST_CLASS = /^[ \t]*class[ \t]+(Test\w*|\w+Tests?)[ \t]*\(([^()]*)\)[ \t]*:/dgm;
 const TEST_BASE = /(?:^|[\s,.])(?:Test\w*|\w+Tests?)(?=\s*(?:,|$))/;
 const FRAMEWORK_BASE = /TestCase$/;
+const PYTHON = /\.pyi?$/i;
+/** The Python test classes that inherit tests, with ones of their own or not. */
+const inheritingClasses = bare =>
+  [...bare.matchAll(TEST_CLASS)].filter(match =>
+    match[2]
+      .split(',')
+      .map(base => base.trim())
+      .some(base => TEST_BASE.test(base) && !FRAMEWORK_BASE.test(base)),
+  );
 // The other titles a test file gives: a suite's, a subtest's, a test class's. Renaming one changes what the runner prints, not
 // what the tests check.
 const TITLES = [
@@ -190,7 +199,6 @@ const titleSpan = match => (match.length > 2 ? [match.indices[1][0], match.index
  * call written in a string is not one, and read from the text.
  */
 function declarationSpans(code, bare, path) {
-  const python = /\.pyi?$/i.test(path);
   const found = [];
   for (const { pattern, code: where } of DECLARATIONS)
     for (const match of bare.matchAll(pattern)) {
@@ -220,11 +228,9 @@ function declarationSpans(code, bare, path) {
         body,
       });
     }
-  for (const match of python ? bare.matchAll(TEST_CLASS) : []) {
+  for (const match of PYTHON.test(path) ? inheritingClasses(bare) : []) {
     const start = lineStartOf(bare, match.index);
     const end = blockEnd(bare, match.index, indentOf(match[0]));
-    const bases = match[2].split(',').map(base => base.trim());
-    if (!bases.some(base => TEST_BASE.test(base) && !FRAMEWORK_BASE.test(base))) continue;
     if (found.some(test => test.at > start && test.at < end)) continue;
     found.push({ at: match.index, name: match[1], title: match.indices[1], start, end, body: null });
   }
@@ -254,6 +260,20 @@ function callBody(bare, from, end) {
     else if (')]}'.includes(bare[i])) depth--;
   }
   return [last, end];
+}
+
+// test.each(table)('title', code) and test.each`table`('title', code)
+const TABLE_TEST = /(?<![\w$.])(?:xit|xtest|test|it|specify)(?:\.\w+)*\.each\s*(?=[(`])/g;
+/** Where the code of each test over a table is, as offsets. */
+function tableBodies(bare) {
+  return [...bare.matchAll(TABLE_TEST)].flatMap(match => {
+    const at = match.index + match[0].length;
+    const close = bare[at] === '(' ? closing(bare, at) : bare.indexOf('`', at + 1);
+    const call = close < 0 ? null : /^\s*\(/.exec(bare.slice(close + 1));
+    if (!call) return [];
+    const open = close + call[0].length;
+    return [callBody(bare, open + 1, closing(bare, open))];
+  });
 }
 
 // Words that do nothing on their own: a test whose code holds no other word, such as () => {}, a comment, return, pass or a
@@ -518,6 +538,7 @@ function readTestFile(text, path) {
   const markers = skipMarkers(bare, path);
   const regions = markers.map(marker => marker.region).filter(Boolean);
   const quotes = SAME_QUOTES.test(path);
+  const python = PYTHON.test(path);
   const skipped = markers.map(({ at, region }) => {
     const [start, end] = region ?? [at, code.indexOf('\n', at) < 0 ? code.length : code.indexOf('\n', at)];
     return normalize(code.slice(Math.min(start, at), end + 1), { quotes });
@@ -525,7 +546,7 @@ function readTestFile(text, path) {
   const names = markers.map(({ name: [start, end] }) => normalize(code.slice(start, end), { quotes }));
   const constants = literalConstants(code, bare, path, quotes);
   const spans = declarationSpans(code, bare, path);
-  const idleAt = idleRegions(bare, path, spans.map(({ body }) => body).filter(Boolean));
+  const idleAt = idleRegions(bare, path, [...spans.map(({ body }) => body).filter(Boolean), ...tableBodies(bare)]);
   const assertions = [];
   const hidden = [];
   const idle = [];
@@ -563,11 +584,15 @@ function readTestFile(text, path) {
     empty: runsNothing(live, body),
   }));
   const checks = (start, end) => holdsAny(positions, start, end) || spans.some(({ at }) => at >= start && at <= end);
+  const { rows: cases, tables } = casesOf(code, bare, path, checks, { quotes });
+  const inheriting = python ? inheritingClasses(bare).map(match => match[1]) : [];
   return {
     assertions,
     hidden,
     idle,
-    cases: casesOf(code, bare, path, checks, { quotes }),
+    cases,
+    tables,
+    inheriting,
     skips: markers.length,
     skipped,
     names,
@@ -877,7 +902,8 @@ const RECORD_FORMAT = 11;
 
 /**
  * What is kept of a test file between evaluations: digests, so the record stays small. idle holds the hidden assertions that no
- * skip hides but that cannot fail (test-idle.mjs), and cases the rows of its tables (test-cases.mjs). tests holds each declared test's title
+ * skip hides but that cannot fail (test-idle.mjs), and cases the rows of its tables, which tables counts (test-cases.mjs). inheriting names the Python test classes that
+ * inherit tests. tests holds each declared test's title
  * and code, with plain, skipped and empty only when true. tokens holds the digests of the file's tokens, one after another, and
  * pieces the file's statements in order, a statement as often as the file has it, each token as its index in tokens
  * (indexText), with a space between statements: one string each, rather than a list of strings, keeps a session record of a
@@ -885,7 +911,10 @@ const RECORD_FORMAT = 11;
  * script without test code the check itself.
  */
 const recorded = (text, path, runByCheck = new Set()) => {
-  const { assertions, hidden, idle, cases, skips, skipped, names, tests, pieces } = readTestFile(text, path);
+  const { assertions, hidden, idle, cases, tables, inheriting, skips, skipped, names, tests, pieces } = readTestFile(
+    text,
+    path,
+  );
   const tokens = new Map();
   const index = token => {
     const key = tokenDigest(token);
@@ -898,7 +927,8 @@ const recorded = (text, path, runByCheck = new Set()) => {
     assertions: assertions.map(digest),
     hidden: hidden.map(digest),
     ...(idle.length ? { idle: idle.map(digest) } : {}),
-    ...(cases.length ? { cases: cases.map(digest) } : {}),
+    ...(cases.length ? { cases: cases.map(digest), tables } : {}),
+    ...(inheriting.length ? { inheriting: inheriting.map(digest) } : {}),
     skips,
     skipped: skipped.map(digest),
     names: names.map(digest),
@@ -921,7 +951,7 @@ const recorded = (text, path, runByCheck = new Set()) => {
  * @param {string} root
  * @param {{ files?: string[] }} manifest
  * @returns {Promise<{ format: number, files: Record<string, { assertions: string[], hidden: string[], skips: number,
- *   skipped: string[], names: string[], idle?: string[], cases?: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean,
+ *   skipped: string[], names: string[], idle?: string[], cases?: string[], tables?: number, inheriting?: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean,
  *   empty?: boolean }[], tokens: string, pieces: string }>, unrecorded: number }>}
  */
 export async function recordTestExpectations(root, manifest, { runByCheck = new Set() } = {}) {
@@ -1203,7 +1233,10 @@ export async function weakenedTests(
     const { gone, added, pairs } = pairTests(earlier, current);
     const newlySkipped = (newly.get(path) ?? 0) > 0;
     lostTests.set(path, [
-      ...gone.filter(followed).map(test => ({ test, emptied: false })),
+      // A class that inherits its tests still runs them once it has one of its own.
+      ...gone
+        .filter(test => followed(test) && !(exists(path) && now.get(path)?.inheriting?.includes(test.name)))
+        .map(test => ({ test, emptied: false })),
       ...pairs
         .filter(([old, test]) => followed(old) && test.skipped && !newlySkipped)
         .map(([test]) => ({ test, emptied: false })),
@@ -1214,16 +1247,25 @@ export async function weakenedTests(
     for (const test of added) if (!test.skipped && !test.empty) (runs(path) ? spareTests : unrunTests).add(test);
   }
 
-  // A case is kept by the same row in any table of its file, or by one that is new in another test file, as an assertion is.
+  // A case is kept by the same row in any table of its file, or by one that is new in another test file, as an assertion is. Where
+  // two loops over a table became one, the row that is still there stands for both.
   const spareCases = new Map();
   const unrunCases = new Map();
   const lostCases = new Map();
   for (const path of new Set([...before.keys(), ...now.keys()])) {
     const own = counts(exists(path) ? now.get(path)?.cases : []);
     const earlier = before.has(path) && !unread.includes(path) ? (before.get(path).cases ?? []) : [];
+    const still = new Set(own.keys());
+    const merged = Math.max(0, (before.get(path)?.tables ?? 0) - (now.get(path)?.tables ?? 0));
+    const kept = new Map();
     lostCases.set(
       path,
-      earlier.filter(row => !take(own, row)),
+      earlier.filter(row => {
+        if (take(own, row)) return false;
+        const times = kept.get(row) ?? 0;
+        kept.set(row, times + 1);
+        return !(still.has(row) && times < merged);
+      }),
     );
     for (const [row, n] of own) if (n) add(runs(path) ? spareCases : unrunCases, row, n);
   }

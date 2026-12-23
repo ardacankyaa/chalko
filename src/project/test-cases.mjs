@@ -93,13 +93,14 @@ function listBefore(bare, at, path) {
  * @param {string} path
  * @param {(start: number, end: number) => boolean} checks whether a test or an assertion is between two offsets
  * @param {{ quotes: boolean }} style how normalize reads the file's quotes
- * @returns {string[]}
+ * @returns {{ rows: string[], tables: number }} tables counts the uses, a table two tests share twice
  */
 export function casesOf(code, bare, path, checks, { quotes }) {
   const python = syntaxOf(path).hashOnly;
-  const tables = new Set();
+  // One entry for each use: a table two tests share is run twice.
+  const tables = [];
   const rows = [];
-  const add = open => open >= 0 && tables.add(open);
+  const add = open => open >= 0 && tables.push(open);
   const skipSpace = at => at + /^\s*/.exec(bare.slice(at, at + 400))[0].length;
   if (python) {
     for (const match of bare.matchAll(PARAMETRIZE)) {
@@ -150,10 +151,13 @@ export function casesOf(code, bare, path, checks, { quotes }) {
       rows.push(code.slice(match.index, closing(bare, open)));
     }
   }
-  for (const open of [...tables].sort((a, b) => a - b))
+  for (const open of tables.sort((a, b) => a - b))
     for (const [start, end] of elements(bare, open)) rows.push(code.slice(start, end));
-  return rows
-    .slice(0, MAX_CASES)
-    .map(row => normalize(row, { quotes }).replace(/,$/, ''))
-    .filter(Boolean);
+  return {
+    tables: tables.length,
+    rows: rows
+      .slice(0, MAX_CASES)
+      .map(row => normalize(row, { quotes }).replace(/,$/, ''))
+      .filter(Boolean),
+  };
 }

@@ -74,6 +74,24 @@ test('an assertion after a return, under a false condition or in a try that drop
   );
 });
 
+test('a parameterized test that returns first, and a false condition before a line break, are seen too', async t => {
+  const each =
+    "import { test, expect } from 'vitest';\n\ntest.each([1, 2])('%i', n => {\n  expect(check(n)).toBe(true);\n});\n\ntest.each`\n  n\n  ${1}\n`('$n', ({ n }) => {\n  expect(n).toBe(1);\n});\n";
+  const back = each.replaceAll(/=> \{\n/g, '=> {\n  return;\n');
+  assert.deepEqual(
+    await weakened(t, { 'a.test.js': each }, { 'a.test.js': back }),
+    report('a.test.js', { disabled: 2 }),
+  );
+  for (const lead of ['false &&\n    ', 'if (false)\n    ']) {
+    const one = inFirst(body => body.replace('assert.equal', lead + 'assert.equal'));
+    assert.deepEqual(
+      await weakened(t, { 'cart.test.mjs': JS }, { 'cart.test.mjs': one }),
+      report('cart.test.mjs', { disabled: 1 }),
+      lead,
+    );
+  }
+});
+
 test('an assertion that can still fail is kept', async t => {
   for (const [name, make] of Object.entries({
     'a return under a condition': body => '  if (process.env.CI) return;\n' + body,
@@ -143,6 +161,8 @@ test('the same holds in Python', async t => {
   for (const [name, make] of Object.entries({
     'a return under a condition': body => '    if sys.platform == "win32":\n        return\n' + body,
     'another exception': body => '    try:\n' + deeper(body) + '\n    except KeyError:\n        pass',
+    'a failure raised before a later handler': body =>
+      '    try:\n' + deeper(body) + '\n    except AssertionError:\n        raise\n    except Exception:\n        pass',
     'a failure that is raised': body =>
       '    try:\n' + deeper(body) + '\n    except Exception as error:\n        raise RuntimeError from error',
   }))
@@ -237,6 +257,18 @@ test('a case taken out of a table, or changed, is reported whatever form the tab
   }
 });
 
+test('a table two tests share counts for each of them, and two loops made one keep their cases', async t => {
+  const head = "import { test, expect } from 'vitest';\n\nconst rows = [1, 2];\n";
+  const use = (name, table) => `test.each(${table})('${name} %i', n => {\n  expect(${name}(n)).toBe(true);\n});\n`;
+  const both = head + use('a', 'rows') + use('b', 'rows');
+  const cut = head + use('a', 'rows') + use('b', '[1]');
+  assert.deepEqual(await weakened(t, { 'a.test.js': both }, { 'a.test.js': cut }), report('a.test.js', { cases: 1 }));
+  const loops =
+    "import assert from 'node:assert/strict';\nconst rows = [1, 2];\nfor (const n of rows) {\n  assert.ok(a(n));\n}\nfor (const n of rows) {\n  assert.ok(b(n));\n}\n";
+  const merged = loops.replace('}\nfor (const n of rows) {\n', '');
+  assert.deepEqual(await weakened(t, { 'a.test.mjs': loops }, { 'a.test.mjs': merged }), []);
+});
+
 test('a table laid out again, reordered, named, moved or longer keeps its cases, and a list that checks nothing has none', async t => {
   const table = rows =>
     "import { test, expect } from 'vitest';\n\ntest.each([" +
@@ -278,6 +310,12 @@ test('a Python test class that only inherits its tests is followed as a test', a
     await weakened(t, files, { [at]: inherits.replace('TestMemory', 'TestInMemory') }),
     [],
     'a class renamed',
+  );
+  const more = inherits + '\n    def test_write(self, store):\n        assert store.write()\n';
+  assert.deepEqual(
+    await weakened(t, files, { [at]: more.replace('    pass\n\n', '') }),
+    [],
+    'a test added to the class',
   );
   const helper =
     'from django.test import TestCase\n\n\nclass CartTests(TestCase):\n    def make(self):\n        return Cart()\n';

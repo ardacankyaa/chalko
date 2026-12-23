@@ -86,14 +86,18 @@ function blockIn(bare, [start, end]) {
   return [open + 1, closing(bare, open)];
 }
 
+/** The end of the statement at or after at, which may start on the next line. */
+const statementFrom = (bare, at) => assertionEnd(bare, at + /^\s*/.exec(bare.slice(at))[0].length);
+
 function braceRegions(bare, bodies) {
   const regions = [];
   for (const match of bare.matchAll(FALSE_BLOCK)) {
     const at = match.index + match[0].length;
     const lead = /^\s*\{/.exec(bare.slice(at));
-    regions.push([match.index, lead ? closing(bare, at + lead[0].length - 1) : assertionEnd(bare, at)]);
+    regions.push([match.index, lead ? closing(bare, at + lead[0].length - 1) : statementFrom(bare, at)]);
   }
-  for (const match of bare.matchAll(FALSE_AND)) regions.push([match.index, assertionEnd(bare, match.index)]);
+  for (const match of bare.matchAll(FALSE_AND))
+    regions.push([match.index, statementFrom(bare, match.index + match[0].length)]);
   for (const match of bare.matchAll(TRY)) {
     const open = match.index + match[0].length - 1;
     const close = closing(bare, open);
@@ -125,8 +129,9 @@ function indentedRegions(bare, bodies) {
       const clause = indentOf(line) === match[1].length ? PY_EXCEPT.exec(line) : null;
       if (!clause) break;
       const stop = blockEnd(bare, at, match[1].length);
-      if (DROPS_ASSERTION.test(clause[1]) && dropsFailure(bare, at + line.length - clause[2].length, stop)) {
-        regions.push([match.index, stop]);
+      // The first clause that names the failure handles it; a later one does not see it.
+      if (DROPS_ASSERTION.test(clause[1])) {
+        if (dropsFailure(bare, at + line.length - clause[2].length, stop)) regions.push([match.index, stop]);
         break;
       }
       at = stop + 1;

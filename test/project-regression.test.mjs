@@ -7,6 +7,7 @@ import module from 'node:module';
 import { join } from 'node:path';
 import { discover } from '../src/project/discovery.mjs';
 import { installHashes } from '../src/project/validators.mjs';
+import { onlyTypesDiffer } from '../src/project/behavior.mjs';
 import { exemptPattern } from '../src/project/exempt-paths.mjs';
 import { regressionCoverage } from '../src/project/regression.mjs';
 import { recordTestExpectations } from '../src/project/test-expectations.mjs';
@@ -118,6 +119,13 @@ test('a type beside a decorator can be read at run time, so changing it is behav
   });
   await writeFile(join(root, 'cart.ts'), service.replace('store: Store', 'store: Disk'));
   assert.deepEqual((await coverage(root, { base: 'HEAD' })).behavior, ['cart.ts']);
+});
+
+test('a decorator in brackets and a constant enum carry types into the code that runs', () => {
+  const service = '@(Injectable())\nexport class Cart {\n  constructor(store: Store) {}\n}\n';
+  assert.equal(onlyTypesDiffer(service, service.replace('Store', 'Disk'), 'cart.ts'), false);
+  const flag = 'declare const enum Flag { On = 1 }\nexport const enabled = Flag.On;\n';
+  assert.equal(onlyTypesDiffer(flag, flag.replace('1', '2'), 'cart.ts'), false);
 });
 
 test('a type test such as index.test-d.ts is no behavior that needs a test', async t => {

@@ -207,6 +207,8 @@ function exportedObject({ name, text }) {
     }
     const exports = [...code.matchAll(/(?:^|[\n;])\s*(?:export\s+default\b|module\.exports\s*=)\s*/g)];
     if (exports.length !== 1) return null;
+    // What a CommonJS file exports can be changed after the object: module.exports.testMatch = [].
+    if ((code.match(/(?<![\w$.])(?:module\.)?exports\b/g) ?? []).length > 1) return null;
     let at = exports[0].index + exports[0][0].length;
     const named = /^([A-Za-z_$][\w$]*)\s*;?\s*$/.exec(code.slice(at))?.[1];
     if (named) {

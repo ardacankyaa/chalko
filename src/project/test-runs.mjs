@@ -1,7 +1,7 @@
 import { readFile, stat, lstat } from 'node:fs/promises';
 import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { delegatedScript, scriptTokens, npmWorkspaceArgs } from './script-policy.mjs';
+import { delegatedScript, scriptTokens, npmWorkspaceArgs, passesArguments } from './script-policy.mjs';
 import { cargoTestPackages } from './repository.mjs';
 import {
   configSelection,
@@ -310,6 +310,13 @@ export async function testRuns(root, { entries, tests }) {
         opaque.push('`' + id + '`: ' + why);
         if (tests) unread.push('`' + id + '`: ' + why);
       };
+    // The script is read apart from the command that runs it, so with words of that command's added it may run fewer tests than
+    // it says. None of what the check says it runs counts then.
+    let narrowed = false;
+    const passed = name => {
+      narrowed = true;
+      unknown(name + ' passes arguments to a script, which can choose its tests');
+    };
     // One shell command: a known test runner, a script file, an npm delegation (already resolved into entry.scripts) or unknown.
     const segment = async (text, cwd) => {
       let words;
@@ -336,11 +343,14 @@ export async function testRuns(root, { entries, tests }) {
             args.slice(args.indexOf(sub) + 1).filter(a => a !== '--'),
             cwd,
           );
+        if (['run', 'run-script', 'test', 't', 'tst'].includes(sub ?? '') && passesArguments(words))
+          return passed(name);
         return;
       }
       if (name === 'pnpm' || name === 'yarn') {
         // As with npm, the package script is already in entry.scripts.
         const script = delegatedScript(words);
+        if (script && passesArguments(words)) return passed(name);
         if (script && (entry.scripts ?? []).length) return;
         if (args[0] === 'exec') return segment(args.slice(1), cwd);
       }
@@ -578,11 +588,14 @@ export async function testRuns(root, { entries, tests }) {
         );
       }
       if (name === 'mocha') {
-        const config =
-          (await configText(
-            cwd,
-            ['.js', '.cjs', '.json', '.jsonc', '.yml', '.yaml'].map(ext => '.mocharc' + ext),
-          )) ?? packageConfig(await read(shown(cwd, 'package.json')), 'mocha');
+        const rc = await configText(
+          cwd,
+          ['.js', '.cjs', '.json', '.jsonc', '.yml', '.yaml'].map(ext => '.mocharc' + ext),
+        );
+        const own = packageConfig(await read(shown(cwd, 'package.json')), 'mocha');
+        // Mocha merges the two.
+        if (rc && own) return unknown('mocha patterns set in ' + rc.name + ' and ' + shown(cwd, 'package.json'));
+        const config = rc ?? own;
         const selection = config ? mochaSelection(config) : { spec: [], recursive: false, extension: null };
         if (!selection) return unknown('mocha patterns set in ' + config.name);
         const specs2 = [];
@@ -885,6 +898,7 @@ export async function testRuns(root, { entries, tests }) {
       return unknown('cannot read what ' + words.slice(0, 2).join(' ') + ' runs');
     };
     const cwd = entry.cwd ?? '';
+    const before = [specs.length, locations.length];
     const scripts = (entry.scripts ?? []).map(segments);
     if (scripts.includes(null)) {
       unknown('shell control flow or working-directory changes');
@@ -892,6 +906,7 @@ export async function testRuns(root, { entries, tests }) {
     }
     await segment(entry.command ?? [], cwd);
     for (const commands of scripts) for (const command of commands) await segment(command, cwd);
+    if (narrowed) [specs.length, locations.length] = before;
   }
   const run = new Set(tests.filter(t => specs.some(m => m(t))));
   return {

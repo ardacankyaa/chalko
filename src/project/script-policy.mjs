@@ -26,6 +26,18 @@ export function scriptTokens(text) {
   if (result.length > 4096) throw Error('Validation token discovery bound exceeded');
   return result;
 }
+const GROUP_OPENS = /^[({!]+/;
+const GROUP_CLOSES = /[)}]+$/;
+const NPM_RUN = ['run', 'run-script', 'rum', 'urn'];
+// Options that leave the choice of tests as it is, whatever runner gets them.
+const PASSED_HARMLESS =
+  /^--(?:coverage|ci|run|silent|quiet|verbose|if-present|passWithNoTests|no-[\w-]+|watch=false|watchAll=false|reporters?=.+|color)$|^-s$/;
+/** Whether an npm, pnpm or yarn command passes a package script words that may choose what it runs, as npm test -- cart does. */
+export function passesArguments(words) {
+  const at = words.findIndex((word, i) => i > 0 && !word.startsWith('-'));
+  const last = NPM_RUN.includes(words[at]) ? at + 1 : at;
+  return at > 0 && words.slice(last + 1).some(word => word !== '--' && !PASSED_HARMLESS.test(word));
+}
 const COMPUTED_NAME = /[\x00-\x1f$\x60*?]|%[^%]+%/;
 // Names pnpm and yarn have no command of their own for, so that without run they are the package's script.
 const OWN_NAME = /:|^(?:lint|build|typecheck|type-check|types|unit|coverage|e2e|compile|format)$/;
@@ -34,8 +46,13 @@ const OWN_NAME = /:|^(?:lint|build|typecheck|type-check|types|unit|coverage|e2e|
 export function delegatedScript(words) {
   let at = 1;
   while (/^(?:--silent|-s)$/.test(words[at] ?? '')) at++;
-  const command = words[at] ?? '';
-  const name = command === 'run' ? words[at + 1] : command === 'test' || OWN_NAME.test(command) ? command : null;
+  const command = (words[at] ?? '').replace(GROUP_CLOSES, '');
+  const name =
+    command === 'run'
+      ? words[at + 1]?.replace(GROUP_CLOSES, '')
+      : command === 'test' || OWN_NAME.test(command)
+        ? command
+        : null;
   return name && !name.startsWith('-') && !COMPUTED_NAME.test(name) ? name : null;
 }
 /** The package scripts a script runs through npm, pnpm or yarn. scripts are the package's own. */
@@ -44,13 +61,13 @@ export function npmScriptReferences(text, scripts = {}) {
     names = [];
   const blocked = reason => ({ names, blockedReason: reason });
   for (let i = 0; i < words.length; i++) {
-    const manager = words[i].replaceAll('\\', '/').split('/').at(-1).toLowerCase();
+    // A manager in a subshell or a group is one too: (yarn run a) && node --test.
+    const manager = words[i].replace(GROUP_OPENS, '').replaceAll('\\', '/').split('/').at(-1).toLowerCase();
     if (!/^(?:npm|pnpm|yarn)(?:\.cmd|\.exe)?$/.test(manager)) continue;
     const npm = /^npm(?:\.cmd|\.exe)?$/.test(manager);
-    // npm accepts context options after the script name too. Conservatively
+    // npm accepts context options after the script name too, and pnpm and yarn pass them on. Conservatively
     // refuse them anywhere rather than pretending to interpret shell forwarding.
     if (
-      npm &&
       words.some(w =>
         /^(?:--prefix|--cwd|--workspace|--workspaces|--global|--userconfig|--globalconfig|--script-shell|--location)(?:=|$)|^-[wCg]/.test(
           w,
@@ -88,9 +105,9 @@ export function npmScriptReferences(text, scripts = {}) {
       }
       return blocked('Validation changes package context or uses unreviewed npm options.');
     }
-    const command = words[j],
-      name = ['run', 'run-script', 'rum', 'urn'].includes(command)
-        ? words[j + 1]
+    const command = words[j]?.replace(GROUP_CLOSES, ''),
+      name = NPM_RUN.includes(command)
+        ? words[j + 1]?.replace(GROUP_CLOSES, '')
         : ['test', 't', 'tst'].includes(command)
           ? 'test'
           : null;

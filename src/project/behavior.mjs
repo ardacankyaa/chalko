@@ -137,7 +137,8 @@ export function behaviorHash(text, path) {
 }
 
 // A decorator can read the types beside it at run time, as dependency injection does, so there a type is not only a type.
-const DECORATOR = /(?<!['"`\w$.])@[\p{L}_$]/u;
+// The value of a constant enum is written into the code that uses it, though stripping leaves nothing of its declaration.
+const TYPES_RUN = /(?<!['"`\w$.])@|\bconst enum\b/;
 /** The text of what a TypeScript file runs, its types left out, or null: for another file, a Node.js that cannot strip types, and
  * TypeScript that is more than JavaScript with types, such as an enum. */
 function withoutTypes(text, path) {
@@ -147,8 +148,8 @@ function withoutTypes(text, path) {
   const warn = process.emitWarning;
   process.emitWarning = () => {};
   try {
-    const code = behaviorText(strip(text), path.replace(/ts$/i, 'js'));
-    return code === null || DECORATOR.test(code) ? null : code;
+    if (TYPES_RUN.test(behaviorText(text, path) ?? '@')) return null;
+    return behaviorText(strip(text), path.replace(/ts$/i, 'js'));
   } catch {
     return null;
   } finally {

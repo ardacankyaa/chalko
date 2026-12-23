@@ -233,3 +233,26 @@ test('a glob reads character lists and the groups of Jest and Vitest defaults', 
   for (const path of ['a.tests.js', 'src/a.js', 'src/contest.ts']) assert.equal(jest.test(path), false, path);
   assert.equal(globRegex('src/@(a|b)/*.js').test('src/b/x.js'), true);
 });
+
+test('arguments passed on to a script can choose its tests, so the script alone does not say which run', async t => {
+  const tests = ['a.test.js', 'b.test.js'];
+  const run = (script, command) => runs(t, { tests, scripts: [script, 'node --test'], command });
+  for (const script of ['pnpm run unit a.test.js', 'npm run unit -- a.test.js', 'yarn unit --test-name-pattern=x'])
+    assert.match(String(await run(script)), /passes arguments/, script);
+  assert.match(
+    String(await runs(t, { tests, scripts: ['node --test'], command: ['npm', 'test', '--', 'a.test.js'] })),
+    /passes arguments/,
+  );
+  assert.deepEqual(await run('npm run unit --silent -- --coverage'), tests);
+});
+
+test('a config changed after it is exported, and two Mocha configurations, stay unknown', async t => {
+  const tests = ['test/a.test.js', 'test/b.test.js'];
+  const jest = "module.exports = {};\nmodule.exports.testMatch = ['**/a.test.js'];\n";
+  assert.match(
+    String(await runs(t, { files: { 'jest.config.cjs': jest }, tests, scripts: ['jest'] })),
+    /jest patterns set in/,
+  );
+  const files = { '.mocharc.json': '{"timeout":5000}', 'package.json': '{"mocha":{"spec":"test/a.test.js"}}' };
+  assert.match(String(await runs(t, { files, tests, scripts: ['mocha'] })), /mocha patterns set in/);
+});
