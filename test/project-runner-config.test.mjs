@@ -222,7 +222,6 @@ test('pytest settings that leave tests out, or that Chalko does not read, stay u
     { 'pyproject.toml': '[tool.pytest.ini_options]\ntestpaths = [ "tests" ] + more\n' },
     { 'pyproject.toml': '[tool.pytest]\nminversion = "9"\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n' },
     { 'tests/conftest.py': 'collect_ignore = ["test_a.py"]\n' },
-    { 'pytest.ini': '', 'pyproject.toml': '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n' },
   ])
     assert.match(String(await run(files)), /pytest execution or selection depends on/, JSON.stringify(files));
 });
@@ -269,4 +268,29 @@ test('an option is read in both spellings, and its value is not a path', async t
     ['pytest', '--timeout', '60', '-W', 'error', '--cov-config', 'x.cfg'],
   ])
     assert.deepEqual(await runs(t, { files, tests: python, command }), ['tests/test_a.py'], command.join(' '));
+});
+
+test('with two pytest settings, a test both of them select runs, and another one may', async t => {
+  const tests = ['tests/test_a.py', 'other/test_b.py'];
+  const pyproject = {
+    'tests/data.txt': '',
+    'pyproject.toml': '[tool.pytest]\naddopts = ["-ra"]\ntestpaths = ["tests"]\n',
+  };
+  const run = (files, only = tests) => runs(t, { files, tests: only, command: ['pytest'] });
+  const tox = { 'tox.ini': '[tox]\nenv_list = py\n\n[pytest]\naddopts = --color=yes\n' };
+  assert.deepEqual(await run({ ...pyproject, ...tox }, ['tests/test_a.py']), ['tests/test_a.py']);
+  const both = /pytest execution or selection depends on pyproject.toml and tox.ini/;
+  assert.deepEqual(await run({ ...pyproject, ...tox }), ['tests/test_a.py']);
+  assert.match(String(await run({ ...pyproject, ...tox }, ['other/test_b.py'])), both, 'only tox.ini selects it');
+  const empty = { ...pyproject, 'pytest.ini': '' };
+  assert.match(String(await run(empty, ['other/test_b.py'])), /depends on pytest.ini and pyproject.toml/);
+  const named = { 'tox.ini': '[pytest]\npython_files = check_*.py\n' };
+  assert.match(String(await run({ ...pyproject, ...named }, ['tests/test_a.py'])), both);
+  assert.deepEqual(await run({ ...pyproject, 'tox.ini': '[pytest]\ntestpaths = tests other\n' }, ['tests/test_a.py']), [
+    'tests/test_a.py',
+  ]);
+  assert.match(
+    String(await run({ ...pyproject, 'tox.ini': '[pytest]\naddopts = -k one\n' }, ['tests/test_a.py'])),
+    /depends on tox.ini/,
+  );
 });

@@ -224,7 +224,7 @@ Which tests a command runs is read for `node --test`, Vitest, Jest, Mocha, AVA, 
 unittest, `go test` and `cargo test`, also behind `c8` or `nyc` and in package scripts run through npm, pnpm or yarn. The
 runner's settings count where they are written out: pytest's `testpaths`, `python_files`, `norecursedirs` and `addopts`,
 `include` and `exclude` of Vitest, `testMatch`, `roots` and `testPathIgnorePatterns` of Jest, and Mocha's `spec`,
-`recursive` and `extension`. A setting that filters tests, is computed or is not one of these leaves the selection unknown.
+`recursive` and `extension`. With pytest settings in two files, a test runs when both of them select it. A setting that filters tests, is computed or is not one of these leaves the selection unknown.
 Then set the command under `checks` in `chalko.config.json` to one Chalko reads.
 
 A test file counts only when it adds to what the tests check. Chalko reads each test file, its comments and its test, suite

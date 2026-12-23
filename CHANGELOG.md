@@ -45,7 +45,8 @@ files it changed, before you upgrade. See
   did not.
 - Which tests a check runs is read in more projects, and the same finding no longer comes up for a tested change in them:
   - pytest settings: `testpaths`, `python_files`, `norecursedirs`, and `addopts` whose options leave no test out, such as
-    `-ra`, `--strict-markers` or `--cov`. Any of these keys made the selection unknown before.
+    `-ra`, `--strict-markers` or `--cov`, in pytest 9's `[tool.pytest]` table too. Any of these keys made the selection
+    unknown before. With settings in two files, a test runs when both select it.
   - Vitest, Vite and Jest configs with other settings beside the ones that select tests, plugins included; a typed or named
     config object; `...configDefaults.exclude`; Jest's `roots`, `testPathIgnorePatterns` and `ts-jest` preset; and Jest's
     settings in `package.json`.

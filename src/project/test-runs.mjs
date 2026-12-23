@@ -702,9 +702,9 @@ export async function testRuns(root, { entries, tests }) {
           }
           paths.push(a.split('::')[0]);
         }
-        let targets = (paths.length ? paths : ['.']).map(path => within(cwd, path));
+        const targets = (paths.length ? paths : ['.']).map(path => within(cwd, path));
         if (targets.includes(null)) return unknown('pytest target outside the project');
-        let isDirectory = await Promise.all(targets.map(path => exists(path, true)));
+        const isDirectory = await Promise.all(targets.map(path => exists(path, true)));
         const configDirs = new Set();
         for (const start of [cwd, ...targets.map((path, index) => (isDirectory[index] ? path : parentDir(path)))]) {
           for (let dir = start; !configDirs.has(dir); dir = parentDir(dir)) {
@@ -730,52 +730,61 @@ export async function testRuns(root, { entries, tests }) {
             if (selection.section) sections.push({ ...selection, dir, path });
           }
         }
-        // pytest reads one file, by rules of its own, so with two the settings that select tests may not be the ones in use.
-        const chosen = sections.find(section => section.selects);
-        if (chosen && sections.length > 1)
-          return unknown(
-            'pytest execution or selection depends on ' + sections.map(section => section.path).join(' and '),
-          );
-        // testpaths count for pytest without a path, run from the folder of the config; the ones that do not exist are left out.
-        if (chosen?.testpaths.length && !paths.length && chosen.dir === cwd) {
-          const named = chosen.testpaths.map(path => within(cwd, path));
-          const folders = await Promise.all(named.map(path => exists(path, true)));
-          const files = await Promise.all(named.map(path => exists(path, false)));
-          const there = named
-            .map((path, index) => ({ path, folder: folders[index] }))
-            .filter((_, i) => folders[i] || files[i]);
-          if (there.length) {
-            targets = there.map(target => target.path);
-            isDirectory = there.map(target => target.folder);
-          }
-        }
         const testFolders = new Set(['']);
         for (const test of tests)
           if (/\.py$/.test(test)) for (let dir = parentDir(test); dir; dir = parentDir(dir)) testFolders.add(dir);
         for (const dir of testFolders)
           if (CONFTEST_SELECTS.test((await read(shown(dir, 'conftest.py'))) ?? ''))
             return unknown('pytest execution or selection depends on ' + shown(dir, 'conftest.py'));
-        const collects = (path, test) =>
+        const collects = (section, path, test) =>
           under(path, test) &&
           NOT_DEPS(test) &&
           /\.py$/.test(test) &&
-          (chosen?.files ? chosen.files.test(posix.basename(test)) : PYTEST_DEFAULT.test(test)) &&
+          (section?.files ? section.files.test(posix.basename(test)) : PYTEST_DEFAULT.test(test)) &&
           !(
-            chosen?.skipped &&
+            section?.skipped &&
             parentDir(test)
               .slice(path ? path.length + 1 : 0)
               .split('/')
-              .some(folder => chosen.skipped.test(folder))
+              .some(folder => section.skipped.test(folder))
           );
-        for (const [index, path] of targets.entries()) {
-          if (/\.py$/.test(path) && !isDirectory[index]) add(test => test === path, null);
-          else
-            add(
-              test => collects(path, test),
-              shown(path, chosen?.files ? '**/*.py named as in ' + chosen.path : '**/test_*.py or **/*_test.py') +
-                ' under pytest',
-            );
+        /** What pytest runs with one of the settings, or with none. */
+        const selected = async section => {
+          let own = { paths: targets, folders: isDirectory };
+          // testpaths count for pytest without a path, run from the folder of the config; the ones that do not exist are left out.
+          if (section?.testpaths.length && !paths.length && section.dir === cwd) {
+            const named = section.testpaths.map(path => within(cwd, path));
+            const folders = await Promise.all(named.map(path => exists(path, true)));
+            const files = await Promise.all(named.map(path => exists(path, false)));
+            const there = named
+              .map((path, i) => ({ path, folder: folders[i] }))
+              .filter((_, i) => folders[i] || files[i]);
+            if (there.length)
+              own = { paths: there.map(({ path }) => path), folders: there.map(({ folder }) => folder) };
+          }
+          return own.paths.map((path, i) =>
+            /\.py$/.test(path) && !own.folders[i]
+              ? { test: test => test === path, where: null }
+              : {
+                  test: test => collects(section, path, test),
+                  where:
+                    shown(
+                      path,
+                      section?.files ? '**/*.py named as in ' + section.path : '**/test_*.py or **/*_test.py',
+                    ) + ' under pytest',
+                },
+          );
+        };
+        if (sections.length < 2 || !sections.some(section => section.selects)) {
+          for (const { test, where } of await selected(sections.find(section => section.selects))) add(test, where);
+          return;
         }
+        // pytest reads one file, by rules that differ between its versions, so a test runs for certain when it does with each.
+        const readings = await Promise.all(sections.map(selected));
+        const picks = (reading, path) => reading.some(({ test }) => test(path));
+        add(path => readings.every(reading => picks(reading, path)), null);
+        if (tests.some(path => readings.some(r => picks(r, path)) && !readings.every(r => picks(r, path))))
+          return unknown('pytest execution or selection depends on ' + sections.map(({ path }) => path).join(' and '));
         return;
       }
       if (python) {
