@@ -166,6 +166,8 @@ export function onlyTypesDiffer(before, now, path) {
 
 // A program can print its docstrings, as click, typer and fire do for help, or read its options from them, as docopt does.
 const READS_DOCSTRINGS = /\b(?:__doc__|getdoc|docopt|click|typer|fire)\b/;
+// From >>> to the next blank line, or the docstring's end.
+const EXAMPLE = />>>[^]*?(?=\n[ \t]*\n|$)/g;
 const PYTHON_HEADER = /^[ \t]*(?:async[ \t]+def|def|class)\b/gm;
 /** A Python text with its comments and what is in its strings blanked, at the same offsets, and where each string ends. */
 function blankPython(text) {
@@ -193,7 +195,7 @@ function blankPython(text) {
 }
 
 /** The behavior text of a Python file without its docstrings, or null: for another file, and one whose docstrings are read. A
- * docstring with examples stays, since doctest runs them. */
+ * docstring's examples stay, since doctest runs them. */
 function withoutDocstrings(text, path) {
   if (!/\.py$/i.test(path) || text.length > MAX_BYTES || READS_DOCSTRINGS.test(text)) return null;
   const source = text.replace(/\r\n?/g, '\n');
@@ -220,8 +222,9 @@ function withoutDocstrings(text, path) {
     const quote = lead.lastIndex;
     const end = ends.get(quote) ?? quote;
     rest.lastIndex = end;
-    if (!rest.test(bare) || source.slice(quote, end).includes('>>>')) continue;
-    kept += source.slice(from, start + match[1].length);
+    if (!rest.test(bare)) continue;
+    const examples = source.slice(quote, end).match(EXAMPLE) ?? [];
+    kept += source.slice(from, start + match[1].length) + (examples.length ? JSON.stringify(examples) : '');
     from = end;
   }
   return behaviorText(kept + source.slice(from), path);

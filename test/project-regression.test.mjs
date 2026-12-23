@@ -180,6 +180,9 @@ test('only a docstring that nothing reads is no behavior', () => {
     ['Never negative.', '>>> Tax().rate("a")\n        1'],
   ])
     assert.equal(same(from, to), false, from + ' -> ' + to);
+  const examples = TAX_PY.replace('Never negative.', '>>> Tax().rate("a")\n        1\n\n        More.');
+  assert.equal(same('More.', 'Less.', examples), true, 'text beside an example');
+  assert.equal(same('  1\n', '  2\n', examples), false, 'an example');
   const template = TAX_PY + 'CODE = """\ndef made():\n    "one"\n"""\n';
   assert.equal(same('"one"', '"two"', template), false, 'code in a string is no docstring');
   assert.equal(same('#!/a\n', '#!/b\n', '#!/a\n' + TAX_PY), false, 'the first line');
