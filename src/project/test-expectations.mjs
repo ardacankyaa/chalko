@@ -414,6 +414,46 @@ function nameOf(bare, at, python) {
 
 const SKIPPED_CALL = new RegExp('^(?:[\\w.]+\\.(?:' + SKIPPING + ')|x\\w+\\s*\\()$');
 
+// What follows test.skip when it is called, or its .each is. Without a call it is a value: win ? test.skip : test.
+const CALLED = /^\s*(?:(?:\.\w+|<[^()]{0,200}>)\s*)*[(`]/;
+const GIVEN_NAME = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?::[^=;(){}]{0,100})?=(?![=>])/g;
+
+/** The test the call at from skips, by its last arguments: test.skip(…), and test.skipIf(condition)(…) or test.skip.each(…)(…). */
+function skippedCall(bare, from) {
+  let open = bare.indexOf('(', from);
+  if (open < 0) return null;
+  const after = closing(bare, open) + 1;
+  const second = /^\s*\(/.exec(bare.slice(after, after + 80));
+  if (second) open = after + second[0].length - 1;
+  return { region: [from, closing(bare, open)], name: firstArgument(bare, open), curried: Boolean(second) };
+}
+
+/**
+ * The tests skipped by a marker that is a value, not a call: const testOrSkip = win ? test.skip : test skips those called by
+ * that name, and (win ? test.skip : test)(…) its own. Null when it is passed on in another way.
+ */
+function skippedByValue(bare, at) {
+  const group = innermost(bare, at);
+  if (group >= 0 && bare[group] === '(') {
+    const after = closing(bare, group) + 1;
+    if (/^\s*\(/.test(bare.slice(after, after + 80))) {
+      const { region, name } = skippedCall(bare, after);
+      return [{ at, region: [at, region[1]], name }];
+    }
+  }
+  const before = bare.slice(Math.max(0, at - 400), at);
+  const given = [...before.matchAll(GIVEN_NAME)].at(-1);
+  if (!given || /[;{}]|=>/.test(before.slice(given.index))) return null;
+  const uses = new RegExp('(?<![\\w$.])' + given[1].replaceAll('$', '\\$') + '(?![\\w$])', 'g');
+  const found = [...bare.matchAll(uses)];
+  // Nothing in the file runs by a name used once, where it is given, unless another file takes it from here.
+  if (found.length === 1 && !/\bexport\b[^;\n]*$/.test(before.slice(0, given.index))) return [];
+  const calls = found
+    .filter(({ index }) => CALLED.test(bare.slice(index + given[1].length, index + given[1].length + 300)))
+    .map(({ index }) => ({ at: index, ...skippedCall(bare, index) }));
+  return calls.length ? calls : null;
+}
+
 // Each skip marker and what it hides: [start, end] offsets of the test, suite or function it skips. test.skip(…) and xit(…) skip
 // their call, and test.skipIf(condition)(…) and test.skip.each(table)(…) the call after it; { skip: … } the call it is an option
 // of; a decorator or attribute (@pytest.mark.skip, @Disabled, #[ignore], [Ignore]) the definition after it; Pest's ->skip() the
@@ -421,7 +461,9 @@ const SKIPPED_CALL = new RegExp('^(?:[\\w.]+\\.(?:' + SKIPPING + ')|x\\w+\\s*\\(
 // skip the other tests and hide none here.
 function skipMarkers(bare, path) {
   const python = syntaxOf(path).hashOnly;
+  const script = SCRIPT.test(path);
   const markers = [];
+  const byValue = new Set();
   for (const match of bare.matchAll(skipsIn(path))) {
     const at = match.index;
     const marker = match[0];
@@ -437,24 +479,29 @@ function skipMarkers(bare, path) {
         markers.push({ at, region: marker.includes('only') ? null : [open, at], name: firstArgument(bare, open) });
       continue;
     }
+    const called =
+      !script || marker.endsWith('(') || CALLED.test(bare.slice(at + marker.length, at + marker.length + 300));
     if (/\.only$|^f\w+\s*\(/.test(marker)) {
-      const open = bare.indexOf('(', at);
+      const open = called ? bare.indexOf('(', at) : -1;
       // A project can have a function named fit, as in fit('linear', points): a focused test is given a function to run.
-      if (/^f/.test(marker) && !(SCRIPT.test(path) && /=>|\bfunction\b/.test(bare.slice(open, closing(bare, open)))))
-        continue;
+      if (/^f/.test(marker) && !(script && /=>|\bfunction\b/.test(bare.slice(open, closing(bare, open))))) continue;
       markers.push({ at, region: null, name: open >= 0 ? firstArgument(bare, open) : lineOf(bare, at) });
       continue;
     }
     // pytestmark = pytest.mark.skip is no call that holds its test: what follows it is skipped, as after pytest.skip(…).
     if (SKIPPED_CALL.test(marker) && !marker.startsWith('pytest.')) {
-      let open = bare.indexOf('(', at);
-      if (open >= 0) {
-        const after = closing(bare, open) + 1;
-        const second = /^\s*\(/.exec(bare.slice(after, after + 80));
-        if (second) open = after + second[0].length - 1;
-        region = [at, closing(bare, open)];
+      const call = called ? skippedCall(bare, at) : null;
+      if (script && (!call || (/if$/i.test(marker) && !call.curried))) {
+        const tests = skippedByValue(bare, at);
+        // A name can be given two markers, as in win ? test.skip : mac ? test.todo : test.
+        for (const test of tests ?? []) if (!byValue.has(test.at)) markers.push(test);
+        for (const test of tests ?? []) byValue.add(test.at);
+        if (tests) continue;
+      }
+      if (call) {
+        region = call.region;
         // t.skip() and ctx.todo() skip the test they run in; test.skip('title', …) and xit('title', …) name the test.
-        name = /^(?:t|ctx)\./.test(marker) ? nameOf(bare, at, python) : firstArgument(bare, open);
+        name = /^(?:t|ctx)\./.test(marker) ? nameOf(bare, at, python) : call.name;
       }
     } else if (/^(?:skip|todo)/.test(marker)) {
       const open = optionCall(bare, at);
@@ -564,6 +611,12 @@ function readTestFile(text, path) {
     return normalize(code.slice(Math.min(start, at), end + 1), { quotes });
   });
   const names = markers.map(({ name: [start, end] }) => normalize(code.slice(start, end), { quotes }));
+  // A skipped test without its title or defining line: what a renamed one keeps.
+  const untitled = markers.map(({ region, name: [start, end] }) =>
+    region && start >= region[0] && end <= region[1]
+      ? normalize(code.slice(region[0], start) + ' ' + code.slice(end, region[1] + 1), { quotes })
+      : null,
+  );
   const constants = literalConstants(code, bare, path, quotes);
   const spans = declarationSpans(code, bare, path);
   const idleAt = idleRegions(bare, path, [...spans.map(({ body }) => body).filter(Boolean), ...tableBodies(bare)]);
@@ -616,6 +669,7 @@ function readTestFile(text, path) {
     skips: markers.length,
     skipped,
     names,
+    untitled,
     tests,
     pieces: piecesOf(titleless, path, quotes),
   };
@@ -931,10 +985,8 @@ const RECORD_FORMAT = 11;
  * script without test code the check itself.
  */
 const recorded = (text, path, runByCheck = new Set()) => {
-  const { assertions, hidden, idle, cases, tables, inheriting, skips, skipped, names, tests, pieces } = readTestFile(
-    text,
-    path,
-  );
+  const { assertions, hidden, idle, cases, tables, inheriting, skips, skipped, names, untitled, tests, pieces } =
+    readTestFile(text, path);
   const tokens = new Map();
   const index = token => {
     const key = tokenDigest(token);
@@ -952,6 +1004,7 @@ const recorded = (text, path, runByCheck = new Set()) => {
     skips,
     skipped: skipped.map(digest),
     names: names.map(digest),
+    ...(untitled.some(Boolean) ? { untitled: untitled.map(text => text && digest(text)) } : {}),
     tests: tests.map(({ name, body, plain, skipped, empty }) => ({
       name: digest(name),
       body: digest(body),
@@ -971,7 +1024,7 @@ const recorded = (text, path, runByCheck = new Set()) => {
  * @param {string} root
  * @param {{ files?: string[] }} manifest
  * @returns {Promise<{ format: number, files: Record<string, { assertions: string[], hidden: string[], skips: number,
- *   skipped: string[], names: string[], idle?: string[], cases?: string[], tables?: number, inheriting?: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean,
+ *   skipped: string[], names: string[], untitled?: (string | null)[], idle?: string[], cases?: string[], tables?: number, inheriting?: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean,
  *   empty?: boolean }[], tokens: string, pieces: string }>, unrecorded: number }>}
  */
 export async function recordTestExpectations(root, manifest, { runByCheck = new Set() } = {}) {
@@ -1181,13 +1234,19 @@ export async function weakenedTests(
   };
 
   // A skip is the same as before when the test it skips is there, word for word, or, in the same file, has the same title or
-  // defining line, so a skipped test reformatted or edited keeps its skip. A skipped test that left one test file and is in
+  // defining line, so a skipped test reformatted or edited keeps its skip, or the same code under another. A skipped test that left one test file and is in
   // another word for word moved with its skip: a file renamed, or a skipped test moved between files. Nothing else stands in
   // for a skip: a test unskipped and another skipped, in the same file or another, are two changes and the new skip is
   // reported, however the total number of skips came out. A skipped test whose text changed as it moved is a new skip.
   const skipsOf = (entry, present = true) =>
-    present ? (entry?.skipped ?? []).map((text, i) => ({ text, name: entry.names?.[i] ?? null })) : [];
-  /** The skips of before and now that match none of the other, first by text, then by name. */
+    present
+      ? (entry?.skipped ?? []).map((text, i) => ({
+          text,
+          name: entry.names?.[i] ?? null,
+          code: entry.untitled?.[i] ?? null,
+        }))
+      : [];
+  /** The skips of before and now that match none of the other, first by text, then by name, then by code. */
   const unmatched = (earlier, current) => {
     const gone = [...earlier];
     const pass = (list, key) =>
@@ -1196,7 +1255,7 @@ export async function weakenedTests(
         if (i >= 0) gone.splice(i, 1);
         return i < 0;
       });
-    const added = pass(pass(current, 'text'), 'name');
+    const added = pass(pass(pass(current, 'text'), 'name'), 'code');
     return { gone, added };
   };
   const left = new Map();

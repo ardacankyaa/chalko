@@ -452,3 +452,41 @@ test('the finding says what became of the assertions and the cases', async t => 
     ],
   );
 });
+
+test('a skip kept under a name of its own hides the tests called by that name, and no other', async t => {
+  const file = (run, title = 'a', other = 'assert.ok(b);') =>
+    `import test from 'node:test';\nimport assert from 'node:assert/strict';\n\nconst testOrSkip = process.platform === 'none' ? test.skip : test;\n\ntest('b', () => {\n  ${other}\n});\n\n${run}('${title}', () => {\n  assert.ok(a);\n});\n`;
+  const from = (before, after) => weakened(t, { 'a.test.mjs': before }, { 'a.test.mjs': after });
+  assert.deepEqual(await from(file('testOrSkip'), file('testOrSkip', 'z')), [], 'renamed');
+  assert.deepEqual(
+    await from(file('testOrSkip'), file('testOrSkip').replace("test('b'", "test('y'")),
+    [],
+    'the next test renamed',
+  );
+  assert.deepEqual(await from(file('test.skip'), file('test.skip', 'z')), [], 'a test with the skip itself renamed');
+  assert.deepEqual(
+    await from(file('testOrSkip'), file('testOrSkip', 'a', '')),
+    report('a.test.mjs', { removed: 1 }),
+    'the next test emptied',
+  );
+  assert.deepEqual(
+    await from(file('test'), file('testOrSkip')),
+    report('a.test.mjs', { skipped: 1 }),
+    'a test skipped by the name',
+  );
+  assert.deepEqual(await from(file('testOrSkip'), file('test')), [], 'and run again');
+  for (const [definition, run] of [
+    ['const run = test.skipIf(slow);', 'run'],
+    ['let run = test;\nif (slow) run = test.skip;', 'run'],
+    ['const run = test.skip', 'run.each([1])'],
+    ['', '(slow ? test.skip : test)'],
+  ]) {
+    const text = call =>
+      `${definition}\n\ntest('b', () => {\n  assert.ok(b);\n});\n\n${call}('a', () => {\n  assert.ok(a);\n});\n`;
+    assert.deepEqual(
+      await from(text(run.includes('each') ? 'test.each([1])' : 'test'), text(run)),
+      report('a.test.mjs', { skipped: 1 }),
+      definition + ' ' + run,
+    );
+  }
+});
