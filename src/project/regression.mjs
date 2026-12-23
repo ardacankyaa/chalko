@@ -8,11 +8,11 @@ import { blobAt, changedSince, deletedSince, git, presentAt } from '../platform/
 import { behaviorHash, onlyTypesDiffer } from './behavior.mjs';
 import { CONFIG_FILE, readConfig } from './config.mjs';
 import { checkEntries, checkTargetFiles } from './protection.mjs';
-import { moduleImports } from './repository.mjs';
+import { loadedThroughEntries, moduleImports } from './module-graph.mjs';
 import { pythonModules, testRuns } from './test-runs.mjs';
 import { TEST_FILE, testFiles } from './test-files.mjs';
 import { exemptPaths } from './exempt-paths.mjs';
-import { newStatements, recordedTestPieces, testPieces } from './test-expectations.mjs';
+import { checkingPieces, newStatements, recordedTestPieces, testPieces } from './test-expectations.mjs';
 
 const clip = (v, n) => {
   const s = String(v ?? '')
@@ -113,7 +113,8 @@ function baseTexts(root, base, run) {
  * (newStatements): one the session's earlier test files had, or one of those cut down where it occurs fewer times now. Their
  * earlier versions are its own and those of the test files the session changed or deleted, where a moved test came from. A
  * relative path is read as the file it names, so an import that follows a moved file is the same statement. A test renamed,
- * emptied, cut down, reordered, reformatted, copied or moved, and a test file renamed, add nothing. A file whose earlier version
+ * emptied, cut down, reordered, reformatted, copied or moved, and a test file renamed, add nothing, and neither does code that
+ * names nothing, such as assert.ok(true). A file whose earlier version
  * cannot be read, that is too large to read now, or whose comparison passes the matching budget is uncompared, with why: it is
  * no evidence, and the rule is not met on its account. A file is new only when the snapshot did not hold it or Git lists it as
  * not at base: a read that failed is a version that cannot be read. Without every earlier version, or without the list of
@@ -147,7 +148,9 @@ async function newTests(root, tests, texts, { snapshot, base, hashes, run, earli
     );
   const incomplete = deleted === null || [...own.values()].includes(null);
   const now = new Map(
-    tests.filter(path => typeof texts.get(path) === 'string').map(path => [path, testPieces(texts.get(path), path)]),
+    tests
+      .filter(path => typeof texts.get(path) === 'string')
+      .map(path => [path, checkingPieces(texts.get(path), path)]),
   );
   // A file whose earlier version cannot be read is not told, while what it has now is there for the others.
   const told = [...now.keys()].filter(path => own.get(path) !== null);
@@ -169,9 +172,9 @@ async function newTests(root, tests, texts, { snapshot, base, hashes, run, earli
   return { adding, preserved, uncompared };
 }
 /** For each changed behavior file, the added or changed test files that reference it: a resolved JS/TS import, a named path or module
- * path, or for Go a _test.go file in the same package directory. A reference is evidence the test exercises the file, not proof.
- * texts holds each test file's text (readTests). */
-function referencedFiles(texts, behavior) {
+ * path, or for Go a _test.go file in the same package directory; or one that loads it through the entry of its package. A reference
+ * is evidence the test exercises the file, not proof. texts holds each test file's text (readTests), loaded what each loads. */
+function referencedFiles(texts, behavior, loaded) {
   const imports = moduleImports([...new Set([...texts.keys(), ...behavior])], f => texts.get(f) ?? ''),
     python = new Map([...texts].filter(([t]) => /\.py$/i.test(t)).map(([t, text]) => [t, pythonModules(text, t)]));
   const dir = p => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
@@ -182,6 +185,7 @@ function referencedFiles(texts, behavior) {
         .filter(
           ([t, text]) =>
             (imports[t] ?? []).includes(b) ||
+            loaded.get(t)?.has(b) ||
             (/\.go$/i.test(b) && /_test\.go$/i.test(t) && dir(t) === dir(b)) ||
             namesFile(text, b, python.get(t)),
         )
@@ -284,8 +288,9 @@ export async function regressionCoverage(
     : { adding: changedTests, preserved: [], uncompared: [] };
   const unsure = uncompared.map(({ file }) => file);
   const read = [...tests, ...unsure];
+  const readable = new Map(read.filter(t => texts.has(t)).map(t => [t, texts.get(t) ?? '']));
   const referenced = read.length
-    ? referencedFiles(new Map(read.filter(t => texts.has(t)).map(t => [t, texts.get(t) ?? ''])), required)
+    ? referencedFiles(readable, required, await loadedThroughEntries(root, manifest?.files ?? [], readable.keys()))
     : new Map();
   // Unknown test selection provides no evidence that a test ran.
   const runs = entries

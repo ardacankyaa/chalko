@@ -5,8 +5,9 @@
 Tests that are still there but no longer check what they did are reported: assertions that can no longer fail, and cases
 taken out of a table. A project that was Verified with 2.0.5 can be Needs review with this version; the result says why.
 
-In the other direction, a change that comes with its test can now be Verified in many projects where it never could: Chalko
-reads which tests run from the usual settings of pytest, Jest, Vitest and Mocha, and through c8 and nyc.
+In the other direction, a change that comes with its test can now be Verified in many projects where it never could: a test
+that uses a package through its public entry counts for the modules behind it, and Chalko reads which tests run from the
+usual settings of pytest, Jest, Vitest and Mocha, and through c8 and nyc.
 
 ### Upgrading during a session
 
@@ -27,6 +28,8 @@ files it changed, before you upgrade. See
   assertion in it runs over, Go's table tests included. Before, taking out the failing case of a table left every assertion
   in place and could end Verified. Rows added, reordered, laid out again, renamed or moved to another test file are no
   change.
+- New test code that names nothing, such as an empty test or `assert.ok(true)`, is no longer evidence for a behavior change
+  in JavaScript, TypeScript and Python.
 - `security` in `chalko.config.json` can be `{ "exempt": ["tests/data/**"] }`, which keeps the security scan off those
   paths. A parser's test data holds the control characters the parser must reject, and such a project was Needs review
   with no change made and no way to say so in CI.
@@ -36,6 +39,10 @@ files it changed, before you upgrade. See
 - A project with `jest` or `mocha` among the dependencies in its `package.json` no longer reads as one that configures the
   runner there. Chalko took the dependency's line for the runner's settings and could not tell which tests ran, so a
   behavior change that came with its test was Needs review in every such project.
+- A test that uses a package through its public entry counts for the modules behind it. In a library whose tests import
+  `../index.js`, `require('../')` or the Python package, every change to another module read as "changed behavior without a
+  new or updated test", whatever test came with it. `require('../')` also finds the root's index file or `main`, which it
+  did not.
 - Which tests a check runs is read in more projects, and the same finding no longer comes up for a tested change in them:
   - pytest settings: `testpaths`, `python_files`, `norecursedirs`, and `addopts` whose options leave no test out, such as
     `-ra`, `--strict-markers` or `--cov`. Any of these keys made the selection unknown before.

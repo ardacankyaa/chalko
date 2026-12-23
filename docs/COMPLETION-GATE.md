@@ -200,6 +200,11 @@ A reference is a resolved import, the file's path in the test text, a Python mod
 package, or for Java, Kotlin, C#, Swift, Rust, Ruby and PHP the file's name as a whole word. It is evidence the test
 exercises the file, not proof.
 
+A test that uses a package through its public entry references every module the entry loads: `require('../')` or
+`import { Cart } from 'shop'` in JavaScript and TypeScript, where the entry is what `package.json` names under `exports`,
+`main` or `module`, or else the package's index file, and `import shop` in Python, where it is the package's `__init__.py`.
+The entry's imports are followed through the project's files. A module a test imports itself stands for that module alone.
+
 A behavior file without such a test is a regression finding, and the finding says which case it is:
 
 - No added or changed test references the file: it changed behavior without a new or updated test.
@@ -229,7 +234,8 @@ one of those with tokens deleted where it now occurs fewer times than it did. Ke
 were is not new evidence: a test renamed, emptied, reordered or reformatted, copied or moved from one of those files to
 another test file, a call or an item deleted from it, and a test file renamed or moved, do not count for a behavior
 change, wherever on its line the deleted code was. So of two calls of `total([1, 2])`, one cut down to `total([1])`,
-removed or moved adds nothing. Only those files are compared, so a test copied from a test file the session left
+removed or moved adds nothing. In JavaScript, TypeScript and Python, new code that names nothing adds nothing either, such
+as an empty test or `assert.ok(true)`. Only those files are compared, so a test copied from a test file the session left
 unchanged counts as new.
 A relative path is read as the file it names, so an import that follows a moved test file to its new folder is not new.
 A new assertion, input, expectation or call, and a new test, count, in an existing test file or a new one, and so does

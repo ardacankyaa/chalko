@@ -1,0 +1,242 @@
+// Which project files a test loads. A test names the modules it imports; one that uses a package through its public entry, as
+// require('../') and import tomli do, exercises the modules that entry loads, and its text names none of them.
+import { readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { TEST_FILE } from './test-files.mjs';
+
+const MODULE_SOURCE = /\.(?:[cm]?[jt]sx?|vue|svelte)$/i;
+const SPECIFIER = /\b(?:from|import|require)\s*\(?\s*['"]([^'"\n]{1,300})['"]/g;
+const ALIAS = /^[@~#]\//;
+const PACKAGE_FILE = /(?:^|\/)package\.json$/;
+const PYTHON = /\.py$/i;
+
+// What following entries may read for one evaluation. A module past it is not known to be loaded, so its change still needs a
+// test that names it.
+const MAX_FILE_BYTES = 1048576;
+const MAX_READ_BYTES = 32 * 1048576;
+const MAX_READ_FILES = 5000;
+
+const folderOf = path => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+const nameOf = path => path.slice(path.lastIndexOf('/') + 1);
+
+/** The project path a relative one leads to from a folder, or null outside the project. '' is the project's root. */
+function resolvePath(folder, path) {
+  const out = [];
+  for (const part of (folder + '/' + path).split('/')) {
+    if (part === '..') {
+      if (!out.length) return null;
+      out.pop();
+    } else if (part && part !== '.') out.push(part);
+  }
+  return out.join('/');
+}
+
+/** Module files by their path without its extension; an index file also by its folder, which is '' at the root. */
+function moduleKeys(files) {
+  const byKey = new Map();
+  const add = (key, file) => byKey.set(key, [...(byKey.get(key) ?? []), file]);
+  for (const file of files.filter(f => MODULE_SOURCE.test(f))) {
+    add(file.replace(/\.[^./]+$/, ''), file);
+    if (/^index\.[^.]+$/.test(nameOf(file))) add(folderOf(file), file);
+  }
+  return byKey;
+}
+
+/**
+ * Finds the files a specifier in a module stands for. Relative ones resolve exactly (with or without an extension or /index), a
+ * folder with a package.json to its entry, and a package's own name to that too. With any, other specifiers match by trailing
+ * path segments after an alias prefix such as "@/" or "~/", so "@/domain/lists" finds src/domain/lists.ts; without it, those
+ * with an alias prefix do.
+ * @param {string[]} files
+ * @param {{ folder: string, name: string | null, entries: string[], subpaths: Map<string, string[]> }[]} [packages]
+ */
+function resolver(files, packages = []) {
+  const exact = new Set(files);
+  const byKey = moduleKeys(files);
+  const byName = new Map();
+  for (const key of byKey.keys()) {
+    const name = nameOf(key);
+    byName.set(name, [...(byName.get(name) ?? []), key]);
+  }
+  const byFolder = new Map(packages.map(entry => [entry.folder, entry]));
+  const at = path => {
+    if (path === null) return [];
+    if (path && exact.has(path)) return [path];
+    const own = byFolder.get(path)?.entries;
+    return own?.length ? own : (byKey.get(path) ?? byKey.get(path.replace(/\.[^./]+$/, '')) ?? []);
+  };
+  return (file, specifier, any = false) => {
+    if (specifier.startsWith('.')) return at(resolvePath(folderOf(file), specifier));
+    for (const entry of packages) {
+      if (!entry.name) continue;
+      if (specifier === entry.name) return entry.entries;
+      if (specifier.startsWith(entry.name + '/')) {
+        const rest = '.' + specifier.slice(entry.name.length);
+        return entry.subpaths.get(rest) ?? at(resolvePath(entry.folder, rest));
+      }
+    }
+    const rest = specifier.replace(ALIAS, '').replace(/\/$/, '');
+    if (!rest || (!any && !ALIAS.test(specifier))) return [];
+    return (byName.get(nameOf(rest)) ?? [])
+      .filter(key => key === rest || key.endsWith('/' + rest))
+      .flatMap(key => byKey.get(key));
+  };
+}
+
+const specifiersIn = text => [...text.matchAll(SPECIFIER)].map(match => match[1]);
+
+/** The files each JS/TS module of the list imports, its own specifiers matched as resolver does with any. */
+export function moduleImports(files, read) {
+  const resolve = resolver(files);
+  const result = {};
+  for (const file of files.filter(f => MODULE_SOURCE.test(f))) {
+    const found = new Set(specifiersIn(read(file)).flatMap(specifier => resolve(file, specifier, true)));
+    found.delete(file);
+    if (found.size) result[file] = [...found].sort();
+  }
+  return result;
+}
+
+const stringsIn = value =>
+  typeof value === 'string'
+    ? [value]
+    : value && typeof value === 'object'
+      ? Object.values(value).flatMap(stringsIn)
+      : [];
+
+/** Each package.json's folder, name and entries, as far as its fields lead to files of the project. */
+async function readPackages(files, read) {
+  const exact = new Set(files);
+  const byKey = moduleKeys(files);
+  const packages = [];
+  for (const path of files.filter(file => PACKAGE_FILE.test(file))) {
+    const folder = folderOf(path);
+    let data = null;
+    try {
+      data = JSON.parse(await read(path));
+    } catch {}
+    if (!data || typeof data !== 'object') continue;
+    const target = value => {
+      const file = resolvePath(folder, value);
+      if (file === null || value.includes('*')) return [];
+      return exact.has(file) && MODULE_SOURCE.test(file) ? [file] : (byKey.get(file.replace(/\.[cm]?js$/, '')) ?? []);
+    };
+    const found = value => [...new Set(stringsIn(value).flatMap(target))];
+    const given = data.exports;
+    const paths = given && typeof given === 'object' && Object.keys(given).some(key => key.startsWith('.'));
+    const named = [paths ? given['.'] : given, data.main, data.module].filter(Boolean);
+    let entries = found(named);
+    // The entry can be a build's output, which is not in the project: its source is the index of the package or of its folder.
+    for (const place of ['', 'src', ...(named.length ? ['lib'] : [])])
+      if (!entries.length && (!place || named.length)) entries = byKey.get(resolvePath(folder, place)) ?? [];
+    const subpaths = new Map(
+      paths
+        ? Object.entries(given)
+            .filter(([key]) => key !== '.')
+            .map(([key, value]) => [key, found(value)])
+        : [],
+    );
+    packages.push({ folder, name: typeof data.name === 'string' ? data.name : null, entries, subpaths });
+  }
+  return packages;
+}
+
+/** Python files by the name they are imported by: the path from the topmost folder with an __init__.py around them. */
+function pythonNames(files) {
+  const exact = new Set(files);
+  const byName = new Map();
+  const names = new Map();
+  for (const file of files.filter(f => PYTHON.test(f))) {
+    const stem = nameOf(file).replace(PYTHON, '');
+    const parts = stem === '__init__' ? [] : [stem];
+    let folder = folderOf(file);
+    for (; folder && exact.has(folder + '/__init__.py'); folder = folderOf(folder)) parts.unshift(nameOf(folder));
+    const name = parts.join('.');
+    if (!name) continue;
+    names.set(file, name);
+    byName.set(name, [...(byName.get(name) ?? []), file]);
+  }
+  return { byName, names };
+}
+
+/** The files a Python file's imports lead to. from package import name is the module of that name, or else the package. */
+function pythonImports(text, file, { byName, names }) {
+  const found = [];
+  const own = names.get(file) ?? '';
+  const inside = nameOf(file) === '__init__.py' ? own.split('.') : own.split('.').slice(0, -1);
+  for (const [, dots, module, list] of text.matchAll(
+    /^[ \t]*from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n#;]+)/gm,
+  )) {
+    if (dots.length > inside.length) continue;
+    const base = [...(dots ? inside.slice(0, inside.length - dots.length + 1) : []), module].filter(Boolean).join('.');
+    for (const item of list.replace(/[()\\]|#[^\n]*/g, ' ').split(',')) {
+      const name = item.trim().split(/\s+/)[0];
+      if (name) found.push(...(byName.get(base + '.' + name) ?? byName.get(base) ?? []));
+    }
+  }
+  for (const [, list] of text.matchAll(/^[ \t]*import[ \t]+([^\n#;]+)/gm))
+    for (const item of list.split(',')) found.push(...(byName.get(item.trim().split(/\s+/)[0]) ?? []));
+  return found;
+}
+
+/**
+ * For each test, the files it loads through the entry of a package: the entry and every module that one leads to. The entry is
+ * what package.json names or the index beside it, or a top-level Python package's __init__.py; the test imports it, or a test
+ * file it imports does. A module a test imports itself is no entry, and what that module loads is not counted.
+ * @param {string} root
+ * @param {string[]} files the project's files
+ * @param {Iterable<string>} tests
+ * @returns {Promise<Map<string, Set<string>>>}
+ */
+export async function loadedThroughEntries(root, files, tests) {
+  let bytes = MAX_READ_BYTES;
+  let count = MAX_READ_FILES;
+  const read = async path => {
+    try {
+      const { size } = await stat(join(root, path));
+      if (size > Math.min(MAX_FILE_BYTES, bytes) || count <= 0) return '';
+      bytes -= size;
+      count--;
+      return await readFile(join(root, path), 'utf8');
+    } catch {
+      return '';
+    }
+  };
+  const packages = await readPackages(files, read);
+  const resolve = resolver(files, packages);
+  const python = pythonNames(files);
+  const entries = new Set(packages.flatMap(({ entries, subpaths }) => [...entries, ...[...subpaths.values()].flat()]));
+  for (const [file, name] of python.names)
+    if (nameOf(file) === '__init__.py' && !name.includes('.') && !TEST_FILE.test(file)) entries.add(file);
+  const imported = new Map();
+  const importsOf = async file => {
+    if (!imported.has(file)) {
+      const text = MODULE_SOURCE.test(file) || PYTHON.test(file) ? await read(file) : '';
+      const found = PYTHON.test(file)
+        ? pythonImports(text, file, python)
+        : specifiersIn(text).flatMap(specifier => resolve(file, specifier));
+      imported.set(
+        file,
+        [...new Set(found)].filter(target => target !== file),
+      );
+    }
+    return imported.get(file);
+  };
+  const follow = async (start, into) => {
+    const seen = new Set([start]);
+    for (const file of seen) for (const target of await importsOf(file)) if (into(target)) seen.add(target);
+    return seen;
+  };
+  const loaded = new Map();
+  const result = new Map();
+  for (const test of tests) {
+    const reached = new Set();
+    for (const file of await follow(test, target => TEST_FILE.test(target)))
+      for (const entry of (await importsOf(file)).filter(target => entries.has(target))) {
+        if (!loaded.has(entry)) loaded.set(entry, await follow(entry, target => !TEST_FILE.test(target)));
+        for (const module of loaded.get(entry)) reached.add(module);
+      }
+    result.set(test, reached);
+  }
+  return result;
+}

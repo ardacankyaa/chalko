@@ -129,59 +129,6 @@ const hashFile = path =>
       });
   });
 const SCRIPT_ROLES = ['typecheck', 'lint', 'test', 'build'];
-const MODULE_SOURCE = /\.(?:[cm]?[jt]sx?|vue|svelte)$/i;
-const SPECIFIER = /\b(?:from|import|require)\s*\(?\s*['"]([^'"\n]{1,300})['"]/g;
-
-/**
- * Inventory files each JS/TS module imports. Relative specifiers resolve exactly (with or without an extension or /index);
- * other specifiers match by trailing path segments after an alias prefix such as "@/" or "~/", so "@/domain/lists" finds
- * src/domain/lists.ts.
- */
-export function moduleImports(files, read) {
-  const modules = files.filter(f => MODULE_SOURCE.test(f)),
-    byKey = new Map(),
-    byName = new Map();
-  const add = (key, file) => {
-    byKey.set(key, [...(byKey.get(key) ?? []), file]);
-    const name = key.split('/').pop();
-    byName.set(name, [...new Set([...(byName.get(name) ?? []), key])]);
-  };
-  for (const file of modules) {
-    add(file.replace(/\.[^./]+$/, ''), file);
-    if (/\/index\.[^./]+$/.test(file)) add(file.replace(/\/index\.[^./]+$/, ''), file);
-  }
-  const exact = new Set(files),
-    result = {};
-  const normalize = path => {
-    const out = [];
-    for (const part of path.split('/')) {
-      if (part === '..') {
-        if (!out.length) return null;
-        out.pop();
-      } else if (part && part !== '.') out.push(part);
-    }
-    return out.join('/');
-  };
-  for (const file of modules) {
-    const found = new Set();
-    for (const [, spec] of read(file).matchAll(SPECIFIER)) {
-      if (spec.startsWith('.')) {
-        const path = normalize(file.split('/').slice(0, -1).concat(spec).join('/'));
-        if (path === null) continue;
-        if (exact.has(path)) found.add(path);
-        else for (const target of byKey.get(path) ?? byKey.get(path.replace(/\.[^./]+$/, '')) ?? []) found.add(target);
-        continue;
-      }
-      const rest = spec.replace(/^[@~#]\//, '').replace(/\/$/, '');
-      if (!rest) continue;
-      for (const key of byName.get(rest.split('/').pop()) ?? [])
-        if (key === rest || key.endsWith('/' + rest)) for (const target of byKey.get(key)) found.add(target);
-    }
-    found.delete(file);
-    if (found.size) result[file] = [...found].sort();
-  }
-  return result;
-}
 // A check id names its folder, and chalko.config.json takes only these characters in one (discovery.mjs validCheckId), so a check
 // init --write saves is one discovery reads back. A folder such as "my app" gets "my-app".
 const checkId = (folder, role) => (folder ? folder.replace(/[^a-zA-Z0-9_./-]+/g, '-') + ':' + role : role);

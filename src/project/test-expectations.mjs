@@ -850,6 +850,40 @@ function piecesOf(titleless, path, quotes) {
  */
 export const testPieces = (text, path = '') => readTestFile(text, path).pieces.map(piece => piece.map(tokenDigest));
 
+// Words a test has whatever it tests: those that declare it, those of the language and the assertion's own.
+const DECLARING =
+  /^(?:test|it|describe|suite|context|specify|async|await|function|def|return|pass|not|t|self|true|false|null|undefined|None|True|False)$/;
+const ASSERTING = /^(?:assert|expect)$/;
+// The methods of self and t that assert, beside which another one leads to what is tested: self.client, t.context.
+const ASSERT_METHOD =
+  /^(?:assert\w*|expect|fail|pass|ok|notOk|is|not|true|truthy|false|falsy|equals?|same|(?:deep|strict|loose|not)\w*|plan|end)$/;
+const LITERAL_TOKEN = /^(?:['"`\d]|\.\d)/;
+
+/** Whether a statement of a JavaScript or Python test names nothing but the test: test('a', () => and assert.ok(true) do. */
+function namesNothing(piece) {
+  let asserts = false;
+  for (let i = 0; i < piece.length; i++) {
+    const token = piece[i];
+    if (!/^[\p{L}_$]/u.test(token)) continue;
+    if (piece[i - 1] === '.') {
+      // total in t.context.total and self.total, where toBe in expect(1).toBe(1) is the assertion's.
+      if (/^(?:t|self)$/.test(piece[i - 2]) && !ASSERT_METHOD.test(token)) return false;
+      asserts ||= ASSERT_METHOD.test(token);
+      continue;
+    }
+    if (ASSERTING.test(token)) asserts = true;
+    else if (!DECLARING.test(token)) return false;
+  }
+  return asserts || !piece.some(token => LITERAL_TOKEN.test(token));
+}
+
+/** The statements of testPieces that can be evidence of what a test checks: assert.ok(true) added to a test checks nothing. */
+export const checkingPieces = (text, path) => {
+  const { pieces } = readTestFile(text, path);
+  const kept = SCRIPT.test(path) || PYTHON.test(path) ? pieces.filter(piece => !namesNothing(piece)) : pieces;
+  return kept.map(piece => piece.map(tokenDigest));
+};
+
 /**
  * The statements a test record holds for a file (testPieces), or null when it cannot tell: a record of another format, an entry
  * without them, or a file left out for its size. A record that holds every test file and not this one says it had none.
