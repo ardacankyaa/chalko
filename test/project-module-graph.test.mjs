@@ -246,6 +246,13 @@ test('a test whose new code names nothing is no evidence', async t => {
     false,
     'a function',
   );
+  assert.equal(await counts('test/a.test.js', "\ndescribe('b', suite => {});\n"), false, 'a suite');
+  const quotes = "\ntest('b', function (done) {\n  get('/').expect('ETag', /^(?:W\\/)?\"[^\"]+\"$/, done)\n})\n";
+  assert.equal(
+    await counts('test/a.test.js', quotes + "test('c', () => {})\n"),
+    true,
+    'quotes in a regular expression',
+  );
   assert.equal(
     await counts('test/a.test.js', "\ntest('b', () => {\n  expect(t('es')).toBe('hola');\n});\n"),
     true,

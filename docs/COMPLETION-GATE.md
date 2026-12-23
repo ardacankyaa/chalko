@@ -174,11 +174,13 @@ anywhere else is test data.
 
 In JavaScript and TypeScript, a skip kept under a name, as in `const testOnUnix = windows ? test.skip : test`, skips the tests
 called by that name. A new test called by a name the file already had is not reported; a test that was there and is now
-called by it is.
+called by it is. The name counts in the block that declares it, and where it is called as a test is: with a title, a function or
+more than one argument.
 
 A skip stays with the test it skips. In its own file a skipped test is the same when its text is, comments and layout
 aside, or when its title or defining line is, as `test.skip('refunds', …)` or `def test_refunds():`, so a skipped test
-reformatted or edited keeps its skip, as does one that is renamed and otherwise the same. A skipped test that leaves one test file and appears in another word for word, as in
+reformatted or edited keeps its skip, as does one that is renamed and otherwise the same, when no other test has either title.
+A skipped test that leaves one test file and appears in another word for word, as in
 a renamed file or a skipped test moved to another file, is not newly skipped either. Nothing else stands in for a skip: a
 test unskipped and another skipped, in the same file or a different one, are two changes, and the new skip is reported
 even though the total number of skips is unchanged. A skipped test whose text changed as it moved is a new skip.
@@ -203,7 +205,10 @@ exercises the file, not proof.
 A test that uses a package through its public entry references every module the entry loads: `require('../')` or
 `import { Cart } from 'shop'` in JavaScript and TypeScript, where the entry is what `package.json` names under `exports`,
 `main` or `module`, or else the package's index file, and `import shop` in Python, where it is the package's `__init__.py`.
-The entry's imports are followed through the project's files. A module a test imports itself stands for that module alone.
+Where `exports` tells `import` from `require`, the one the test uses decides, by the conditions Node.js takes, and a folder, as
+in `require('../')`, is its `main`. The entry's imports are followed through the project's files, comments aside. A Python name
+is looked up beside the importing package, in the project's root or `src`, and in any folder with a `pyproject.toml`, `setup.py`
+or `setup.cfg`, so `import json` is not a script such as `tools/json.py`. A module a test imports itself stands for that module alone.
 
 A benchmark such as `total.bench.ts` needs no test, and neither do the settings of ESLint, Prettier, Vitest, Jest and
 Playwright: a change to those is reported as a changed validator.
@@ -238,7 +243,7 @@ were is not new evidence: a test renamed, emptied, reordered or reformatted, cop
 another test file, a call or an item deleted from it, and a test file renamed or moved, do not count for a behavior
 change, wherever on its line the deleted code was. So of two calls of `total([1, 2])`, one cut down to `total([1])`,
 removed or moved adds nothing. In JavaScript, TypeScript and Python, new code that names nothing adds nothing either, such
-as an empty test or `assert.ok(true)`. Only those files are compared, so a test copied from a test file the session left
+as an empty test, whatever its parameters are called, or `assert.ok(true)`. Only those files are compared, so a test copied from a test file the session left
 unchanged counts as new.
 A relative path is read as the file it names, so an import that follows a moved test file to its new folder is not new.
 A new assertion, input, expectation or call, and a new test, count, in an existing test file or a new one, and so does

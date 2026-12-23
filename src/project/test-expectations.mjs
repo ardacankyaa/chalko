@@ -700,7 +700,7 @@ function readTestFile(text, path, { headers = true } = {}) {
     untitled,
     given,
     tests,
-    pieces: piecesOf(headers ? titleless : withoutHeaders(titleless, spans), path, quotes),
+    pieces: piecesOf(headers ? titleless : withoutHeaders(titleless, bare), path, quotes),
   };
 }
 
@@ -899,16 +899,36 @@ function namesNothing(piece) {
   return asserts || !piece.some(token => LITERAL_TOKEN.test(token));
 }
 
-/** The text without what stands between a test's title and its code: its options and the parameters it names, used or not. */
-function withoutHeaders(titleless, spans) {
-  let text = titleless;
-  for (const { title, body } of spans) {
-    if (!body || body[0] <= title[1]) continue;
-    const opens = /[{:]$/.test(text.slice(title[1], body[0])) ? 1 : 0;
-    const header = text.slice(title[1], body[0] - opens);
-    text = text.slice(0, title[1]) + header.replace(/[^\n]/g, ' ') + text.slice(title[1] + header.length);
+/**
+ * Where the parameters of the function after a title end, or -1. Read forward from the title: a bracket or a quote in a regular
+ * expression further down can put the end of the call, and with it the function's body, in the wrong place.
+ */
+function headerEnd(bare, from) {
+  if (bare[from] === '(') return topLevel(bare, closing(bare, from) + 1, bare.length, ':');
+  for (let i = from; ;) {
+    const start = /\s*,\s*(?:async\b\s*)?(?:function\b[^({]*)?/y;
+    start.lastIndex = i;
+    const comma = start.exec(bare);
+    if (!comma) return -1;
+    i = start.lastIndex;
+    const close = '([{'.includes(bare[i]) ? closing(bare, i) + 1 : i + /^[\w$]*/.exec(bare.slice(i, i + 200))[0].length;
+    if (comma[0].includes('function')) return bare[i] === '(' ? close : -1;
+    if (/^\s*(?::[^={]*)?=>/.test(bare.slice(close, close + 200))) return close;
+    if (close === i) return -1;
+    i = close;
   }
-  return text;
+}
+
+/** The text without what stands between a title and its code: options and the parameters a test or suite names, used or not. */
+function withoutHeaders(titleless, bare) {
+  let text = '';
+  for (const { index, 0: title } of titleless.matchAll(/\0 */g)) {
+    const from = index + title.length;
+    const end = from < text.length ? -1 : headerEnd(bare, from);
+    if (end < 0) continue;
+    text += titleless.slice(text.length, from) + titleless.slice(from, end).replace(/[^\n]/g, ' ');
+  }
+  return text + titleless.slice(text.length);
 }
 
 /** The statements of testPieces that can be evidence of what a test checks: assert.ok(true) added to a test checks nothing. */
