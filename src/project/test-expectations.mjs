@@ -444,13 +444,14 @@ function skippedByValue(bare, at) {
   const before = bare.slice(Math.max(0, at - 400), at);
   const given = [...before.matchAll(GIVEN_NAME)].at(-1);
   if (!given || /[;{}]|=>/.test(before.slice(given.index))) return null;
+  const definition = [at - before.length + given.index, assertionEnd(bare, at)];
   const uses = new RegExp('(?<![\\w$.])' + given[1].replaceAll('$', '\\$') + '(?![\\w$])', 'g');
   const found = [...bare.matchAll(uses)];
   // Nothing in the file runs by a name used once, where it is given, unless another file takes it from here.
   if (found.length === 1 && !/\bexport\b[^;\n]*$/.test(before.slice(0, given.index))) return [];
   const calls = found
     .filter(({ index }) => CALLED.test(bare.slice(index + given[1].length, index + given[1].length + 300)))
-    .map(({ index }) => ({ at: index, ...skippedCall(bare, index) }));
+    .map(({ index }) => ({ at: index, definition, ...skippedCall(bare, index) }));
   return calls.length ? calls : null;
 }
 
@@ -617,6 +618,10 @@ function readTestFile(text, path) {
       ? normalize(code.slice(region[0], start) + ' ' + code.slice(end, region[1] + 1), { quotes })
       : null,
   );
+  // For a test skipped by a name: what gives the name its skip, and the test's title as declared tests have it.
+  const given = markers.map(({ definition, name: [start, end] }) =>
+    definition ? [normalize(code.slice(...definition), { quotes }), code.slice(start, end).trim().slice(1, -1)] : null,
+  );
   const constants = literalConstants(code, bare, path, quotes);
   const spans = declarationSpans(code, bare, path);
   const idleAt = idleRegions(bare, path, [...spans.map(({ body }) => body).filter(Boolean), ...tableBodies(bare)]);
@@ -670,6 +675,7 @@ function readTestFile(text, path) {
     skipped,
     names,
     untitled,
+    given,
     tests,
     pieces: piecesOf(titleless, path, quotes),
   };
@@ -985,7 +991,7 @@ const RECORD_FORMAT = 11;
  * script without test code the check itself.
  */
 const recorded = (text, path, runByCheck = new Set()) => {
-  const { assertions, hidden, idle, cases, tables, inheriting, skips, skipped, names, untitled, tests, pieces } =
+  const { assertions, hidden, idle, cases, tables, inheriting, skips, skipped, names, untitled, given, tests, pieces } =
     readTestFile(text, path);
   const tokens = new Map();
   const index = token => {
@@ -1004,6 +1010,7 @@ const recorded = (text, path, runByCheck = new Set()) => {
     skips,
     skipped: skipped.map(digest),
     names: names.map(digest),
+    ...(given.some(Boolean) ? { given: given.map(texts => texts && texts.map(digest)) } : {}),
     ...(untitled.some(Boolean) ? { untitled: untitled.map(text => text && digest(text)) } : {}),
     tests: tests.map(({ name, body, plain, skipped, empty }) => ({
       name: digest(name),
@@ -1024,7 +1031,7 @@ const recorded = (text, path, runByCheck = new Set()) => {
  * @param {string} root
  * @param {{ files?: string[] }} manifest
  * @returns {Promise<{ format: number, files: Record<string, { assertions: string[], hidden: string[], skips: number,
- *   skipped: string[], names: string[], untitled?: (string | null)[], idle?: string[], cases?: string[], tables?: number, inheriting?: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean,
+ *   skipped: string[], names: string[], untitled?: (string | null)[], given?: (string[] | null)[], idle?: string[], cases?: string[], tables?: number, inheriting?: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean,
  *   empty?: boolean }[], tokens: string, pieces: string }>, unrecorded: number }>}
  */
 export async function recordTestExpectations(root, manifest, { runByCheck = new Set() } = {}) {
@@ -1244,6 +1251,7 @@ export async function weakenedTests(
           text,
           name: entry.names?.[i] ?? null,
           code: entry.untitled?.[i] ?? null,
+          given: entry.given?.[i] ?? null,
         }))
       : [];
   /** The skips of before and now that match none of the other, first by text, then by name, then by code. */
@@ -1263,7 +1271,14 @@ export async function weakenedTests(
   for (const [file, earlier] of compared) {
     const result = unmatched(skipsOf(earlier), skipsOf(now.get(file), exists(file)));
     for (const { text } of result.gone) add(left, text);
-    added.set(file, result.added);
+    // A new test called by a name that skipped tests before, such as testOnUnix(…), is one more test for some machines. One that
+    // was there under its title has newly come to be skipped.
+    const names = new Set((earlier.given ?? []).map(given => given?.[0]));
+    const titles = new Set((earlier.tests ?? []).map(({ name }) => name));
+    added.set(
+      file,
+      result.added.filter(({ given }) => !given || !names.has(given[0]) || titles.has(given[1])),
+    );
   }
   for (const file of fresh) added.set(file, skipsOf(now.get(file), exists(file)));
   const newly = new Map();

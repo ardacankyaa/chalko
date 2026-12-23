@@ -475,6 +475,18 @@ test('a skip kept under a name of its own hides the tests called by that name, a
     'a test skipped by the name',
   );
   assert.deepEqual(await from(file('testOrSkip'), file('test')), [], 'and run again');
+  const more = "testOrSkip('c', () => {\n  assert.ok(c);\n});\n";
+  assert.deepEqual(await from(file('testOrSkip'), file('testOrSkip') + more), [], 'a new test called by the name');
+  assert.deepEqual(
+    await from(file('test').replace(/const testOrSkip.*/, ''), file('test') + more),
+    report('a.test.mjs', { skipped: 1 }),
+    'a new name for a skip',
+  );
+  assert.deepEqual(
+    await from(file('test') + more, file('testOrSkip', 'z') + more),
+    report('a.test.mjs', { removed: 1 }),
+    'renamed and skipped',
+  );
   for (const [definition, run] of [
     ['const run = test.skipIf(slow);', 'run'],
     ['let run = test;\nif (slow) run = test.skip;', 'run'],
