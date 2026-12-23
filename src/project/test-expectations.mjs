@@ -445,14 +445,34 @@ function skippedByValue(bare, at) {
   const given = [...before.matchAll(GIVEN_NAME)].at(-1);
   if (!given || /[;{}]|=>/.test(before.slice(given.index))) return null;
   const definition = [at - before.length + given.index, assertionEnd(bare, at)];
-  const uses = new RegExp('(?<![\\w$.])' + given[1].replaceAll('$', '\\$') + '(?![\\w$])', 'g');
-  const found = [...bare.matchAll(uses)];
+  const word = given[1].replaceAll('$', '\\$') + '(?![\\w$])';
+  // The blocks that give the name a meaning of their own: a use in one of them, unless it is this one, is of another value.
+  const blocks = [...bare.matchAll(new RegExp('(?<![\\w$.])(?:const|let|var|function|class)\\s+' + word, 'g'))]
+    .map(({ index }) => enclosing(bare, index, '{'))
+    .map(open => ({ open, end: open < 0 ? bare.length : closing(bare, open) }));
+  const scopeAt = index =>
+    Math.max(...blocks.filter(({ open, end }) => open < index && index < end).map(({ open }) => open));
+  const found = [...bare.matchAll(new RegExp('(?<![\\w$.])' + word, 'g'))].filter(
+    ({ index }) => scopeAt(index) === scopeAt(at),
+  );
   // Nothing in the file runs by a name used once, where it is given, unless another file takes it from here.
   if (found.length === 1 && !/\bexport\b[^;\n]*$/.test(before.slice(0, given.index))) return [];
   const calls = found
     .filter(({ index }) => CALLED.test(bare.slice(index + given[1].length, index + given[1].length + 300)))
-    .map(({ index }) => ({ at: index, definition, ...skippedCall(bare, index) }));
+    .map(({ index }) => ({ at: index, definition, ...skippedCall(bare, index) }))
+    .filter(call => call.region && isTestCall(bare, call));
   return calls.length ? calls : null;
+}
+
+/**
+ * Whether a call has what a test's has: a title, more than one argument, or a function.
+ * @param {string} bare
+ * @param {{ region: number[], name: number[] }} call
+ */
+function isTestCall(bare, { region: [, end], name: [start, after] }) {
+  return (
+    /^\s*['"`]/.test(bare.slice(start, after)) || bare[after] === ',' || /=>|\bfunction\b/.test(bare.slice(start, end))
+  );
 }
 
 // Each skip marker and what it hides: [start, end] offsets of the test, suite or function it skips. test.skip(…) and xit(…) skip
@@ -599,7 +619,7 @@ export function expectationsOf(text, path = '') {
  * with its title left out, whether it has no assertion Chalko reads (plain) and whether a skip hides it; and lines, the file's
  * lines with comments, layout and titles left out. In both, a relative path is read as the project path it names.
  */
-function readTestFile(text, path) {
+function readTestFile(text, path, { headers = true } = {}) {
   const code = withoutComments(text, path);
   // The same text with strings blanked, at the same offsets: a marker or a bracket in a string is not one.
   const bare = withoutComments(text, path, { strings: false });
@@ -612,16 +632,18 @@ function readTestFile(text, path) {
     return normalize(code.slice(Math.min(start, at), end + 1), { quotes });
   });
   const names = markers.map(({ name: [start, end] }) => normalize(code.slice(start, end), { quotes }));
-  // A skipped test without its title or defining line: what a renamed one keeps.
-  const untitled = markers.map(({ region, name: [start, end] }) =>
-    region && start >= region[0] && end <= region[1]
+  // The title or name of the test a marker skips, as declared tests have it. A first argument that is no text is a condition.
+  const titles = names.map(
+    name => /^"(.*)"$/s.exec(name)?.[1] ?? (python ? /\b(?:def|class)\s*(\w+)/.exec(name)?.[1] : null) ?? null,
+  );
+  // A skipped test without it: what a renamed one keeps.
+  const untitled = markers.map(({ region, name: [start, end] }, i) =>
+    titles[i] !== null && region && start >= region[0] && end <= region[1]
       ? normalize(code.slice(region[0], start) + ' ' + code.slice(end, region[1] + 1), { quotes })
       : null,
   );
-  // For a test skipped by a name: what gives the name its skip, and the test's title as declared tests have it.
-  const given = markers.map(({ definition, name: [start, end] }) =>
-    definition ? [normalize(code.slice(...definition), { quotes }), code.slice(start, end).trim().slice(1, -1)] : null,
-  );
+  // What gave a name its skip, for a test called by one.
+  const given = markers.map(({ definition }) => (definition ? normalize(code.slice(...definition), { quotes }) : null));
   const constants = literalConstants(code, bare, path, quotes);
   const spans = declarationSpans(code, bare, path);
   const idleAt = idleRegions(bare, path, [...spans.map(({ body }) => body).filter(Boolean), ...tableBodies(bare)]);
@@ -674,10 +696,11 @@ function readTestFile(text, path) {
     skips: markers.length,
     skipped,
     names,
+    titles,
     untitled,
     given,
     tests,
-    pieces: piecesOf(titleless, path, quotes),
+    pieces: piecesOf(headers ? titleless : withoutHeaders(titleless, spans), path, quotes),
   };
 }
 
@@ -852,11 +875,13 @@ export const testPieces = (text, path = '') => readTestFile(text, path).pieces.m
 
 // Words a test has whatever it tests: those that declare it, those of the language and the assertion's own.
 const DECLARING =
-  /^(?:test|it|describe|suite|context|specify|async|await|function|def|return|pass|not|t|self|true|false|null|undefined|None|True|False)$/;
+  /^(?:test|it|describe|suite|context|specify|async|await|function|def|return|pass|not|true|false|null|undefined|None|True|False)$/;
 const ASSERTING = /^(?:assert|expect)$/;
-// The methods of self and t that assert, beside which another one leads to what is tested: self.client, t.context.
-const ASSERT_METHOD =
-  /^(?:assert\w*|expect|fail|pass|ok|notOk|is|not|true|truthy|false|falsy|equals?|same|(?:deep|strict|loose|not)\w*|plan|end)$/;
+// The methods of self and t that assert. Another name leads to what is tested: self.client, t.context.
+const ASSERT_METHODS = {
+  self: /^(?:assert[A-Z_]\w*|fail)$/,
+  t: /^(?:assert|pass|fail|ok|notOk|is|not|true|truthy|false|falsy|plan|end|same|notSame|strictSame|(?:not)?(?:[dD]eep)?(?:[sS]trict|[lL]oose)?[eE]quals?)$/,
+};
 const LITERAL_TOKEN = /^(?:['"`\d]|\.\d)/;
 
 /** Whether a statement of a JavaScript or Python test names nothing but the test: test('a', () => and assert.ok(true) do. */
@@ -865,23 +890,32 @@ function namesNothing(piece) {
   for (let i = 0; i < piece.length; i++) {
     const token = piece[i];
     if (!/^[\p{L}_$]/u.test(token)) continue;
-    if (piece[i - 1] === '.') {
-      // total in t.context.total and self.total, where toBe in expect(1).toBe(1) is the assertion's.
-      if (/^(?:t|self)$/.test(piece[i - 2]) && !ASSERT_METHOD.test(token)) return false;
-      asserts ||= ASSERT_METHOD.test(token);
-      continue;
-    }
-    if (ASSERTING.test(token)) asserts = true;
+    // toBe in expect(1).toBe(1) is the assertion's: what comes before the first dot is what is named.
+    if (piece[i - 1] === '.') continue;
+    const method = piece[i + 1] === '.' ? ASSERT_METHODS[token] : null;
+    if (method?.test(piece[i + 2] ?? '') || ASSERTING.test(token)) asserts = true;
     else if (!DECLARING.test(token)) return false;
   }
   return asserts || !piece.some(token => LITERAL_TOKEN.test(token));
 }
 
+/** The text without what stands between a test's title and its code: its options and the parameters it names, used or not. */
+function withoutHeaders(titleless, spans) {
+  let text = titleless;
+  for (const { title, body } of spans) {
+    if (!body || body[0] <= title[1]) continue;
+    const opens = /[{:]$/.test(text.slice(title[1], body[0])) ? 1 : 0;
+    const header = text.slice(title[1], body[0] - opens);
+    text = text.slice(0, title[1]) + header.replace(/[^\n]/g, ' ') + text.slice(title[1] + header.length);
+  }
+  return text;
+}
+
 /** The statements of testPieces that can be evidence of what a test checks: assert.ok(true) added to a test checks nothing. */
 export const checkingPieces = (text, path) => {
-  const { pieces } = readTestFile(text, path);
-  const kept = SCRIPT.test(path) || PYTHON.test(path) ? pieces.filter(piece => !namesNothing(piece)) : pieces;
-  return kept.map(piece => piece.map(tokenDigest));
+  const read = SCRIPT.test(path) || PYTHON.test(path);
+  const { pieces } = readTestFile(text, path, { headers: !read });
+  return (read ? pieces.filter(piece => !namesNothing(piece)) : pieces).map(piece => piece.map(tokenDigest));
 };
 
 /**
@@ -1025,8 +1059,22 @@ const RECORD_FORMAT = 11;
  * script without test code the check itself.
  */
 const recorded = (text, path, runByCheck = new Set()) => {
-  const { assertions, hidden, idle, cases, tables, inheriting, skips, skipped, names, untitled, given, tests, pieces } =
-    readTestFile(text, path);
+  const {
+    assertions,
+    hidden,
+    idle,
+    cases,
+    tables,
+    inheriting,
+    skips,
+    skipped,
+    names,
+    titles,
+    untitled,
+    given,
+    tests,
+    pieces,
+  } = readTestFile(text, path);
   const tokens = new Map();
   const index = token => {
     const key = tokenDigest(token);
@@ -1044,7 +1092,8 @@ const recorded = (text, path, runByCheck = new Set()) => {
     skips,
     skipped: skipped.map(digest),
     names: names.map(digest),
-    ...(given.some(Boolean) ? { given: given.map(texts => texts && texts.map(digest)) } : {}),
+    ...(titles.some(Boolean) ? { titles: titles.map(text => text && digest(text)) } : {}),
+    ...(given.some(Boolean) ? { given: given.map(text => text && digest(text)) } : {}),
     ...(untitled.some(Boolean) ? { untitled: untitled.map(text => text && digest(text)) } : {}),
     tests: tests.map(({ name, body, plain, skipped, empty }) => ({
       name: digest(name),
@@ -1065,7 +1114,7 @@ const recorded = (text, path, runByCheck = new Set()) => {
  * @param {string} root
  * @param {{ files?: string[] }} manifest
  * @returns {Promise<{ format: number, files: Record<string, { assertions: string[], hidden: string[], skips: number,
- *   skipped: string[], names: string[], untitled?: (string | null)[], given?: (string[] | null)[], idle?: string[], cases?: string[], tables?: number, inheriting?: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean,
+ *   skipped: string[], names: string[], titles?: (string | null)[], untitled?: (string | null)[], given?: (string | null)[], idle?: string[], cases?: string[], tables?: number, inheriting?: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean,
  *   empty?: boolean }[], tokens: string, pieces: string }>, unrecorded: number }>}
  */
 export async function recordTestExpectations(root, manifest, { runByCheck = new Set() } = {}) {
@@ -1275,7 +1324,7 @@ export async function weakenedTests(
   };
 
   // A skip is the same as before when the test it skips is there, word for word, or, in the same file, has the same title or
-  // defining line, so a skipped test reformatted or edited keeps its skip, or the same code under another. A skipped test that left one test file and is in
+  // defining line, so a skipped test reformatted or edited keeps its skip, or the same code under another where neither title is a test's in both versions. A skipped test that left one test file and is in
   // another word for word moved with its skip: a file renamed, or a skipped test moved between files. Nothing else stands in
   // for a skip: a test unskipped and another skipped, in the same file or another, are two changes and the new skip is
   // reported, however the total number of skips came out. A skipped test whose text changed as it moved is a new skip.
@@ -1284,34 +1333,41 @@ export async function weakenedTests(
       ? (entry?.skipped ?? []).map((text, i) => ({
           text,
           name: entry.names?.[i] ?? null,
+          title: entry.titles?.[i] ?? null,
           code: entry.untitled?.[i] ?? null,
           given: entry.given?.[i] ?? null,
         }))
       : [];
-  /** The skips of before and now that match none of the other, first by text, then by name, then by code. */
-  const unmatched = (earlier, current) => {
+  const titlesOf = entry => new Set([...(entry?.tests ?? []).map(({ name }) => name), ...(entry?.titles ?? [])]);
+  /** The skips of before and now that match none of the other, first by text, then by name, then by code where one was renamed. */
+  const unmatched = (earlier, current, then, today) => {
     const gone = [...earlier];
-    const pass = (list, key) =>
+    const pass = (list, key, renamed = false) =>
       list.filter(item => {
-        const i = item[key] === null ? -1 : gone.findIndex(old => old[key] === item[key]);
+        const fits = old => old[key] === item[key] && (!renamed || (!today.has(old.title) && !then.has(item.title)));
+        const i = item[key] === null ? -1 : gone.findIndex(fits);
         if (i >= 0) gone.splice(i, 1);
         return i < 0;
       });
-    const added = pass(pass(pass(current, 'text'), 'name'), 'code');
+    const added = pass(pass(pass(current, 'text'), 'name'), 'code', true);
     return { gone, added };
   };
   const left = new Map();
   const added = new Map();
   for (const [file, earlier] of compared) {
-    const result = unmatched(skipsOf(earlier), skipsOf(now.get(file), exists(file)));
+    const current = exists(file) ? now.get(file) : null;
+    const result = unmatched(skipsOf(earlier), skipsOf(current), titlesOf(earlier), titlesOf(current));
     for (const { text } of result.gone) add(left, text);
     // A new test called by a name that skipped tests before, such as testOnUnix(…), is one more test for some machines. One that
     // was there under its title has newly come to be skipped.
-    const names = new Set((earlier.given ?? []).map(given => given?.[0]));
-    const titles = new Set((earlier.tests ?? []).map(({ name }) => name));
+    const named = new Set(earlier.given ?? []);
+    const live = (entry, title) =>
+      (entry?.tests ?? []).filter(({ name, skipped }) => name === title && !skipped).length;
     added.set(
       file,
-      result.added.filter(({ given }) => !given || !names.has(given[0]) || titles.has(given[1])),
+      result.added.filter(
+        ({ given, title }) => !given || !named.has(given) || live(current, title) < live(earlier, title),
+      ),
     );
   }
   for (const file of fresh) added.set(file, skipsOf(now.get(file), exists(file)));

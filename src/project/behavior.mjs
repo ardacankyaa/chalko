@@ -170,7 +170,7 @@ const READS_DOCSTRINGS = /\b(?:__doc__|getdoc|docopt|click|typer|fire)\b/;
 const EXAMPLE = />>>[^]*?(?=\n[ \t]*\n|$)/g;
 const PYTHON_HEADER = /^[ \t]*(?:async[ \t]+def|def|class)\b/gm;
 /** A Python text with its comments and what is in its strings blanked, at the same offsets, and where each string ends. */
-function blankPython(text) {
+export function blankPython(text) {
   const ends = new Map();
   let bare = '';
   for (let i = 0; i < text.length;) {

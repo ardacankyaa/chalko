@@ -502,3 +502,54 @@ test('a skip kept under a name of its own hides the tests called by that name, a
     );
   }
 });
+
+test('a name for a skip is that name in its own scope, called as a test is', async t => {
+  const from = (before, after) => weakened(t, { 'a.test.js': before }, { 'a.test.js': after });
+  const smoke = "test('smoke', () => {\n  const run = build();\n  run();\n});\n";
+  const named = "const run = test.skip;\nrun('slow', slow);\n";
+  assert.deepEqual(await from("test.skip('slow', slow);\n" + smoke, named + smoke), [], 'another run');
+  assert.deepEqual(await from(named + smoke, named), report('a.test.js', { tests: 1 }), 'and its test removed');
+  const param = "test('smoke', () => {\n  each(run => run());\n});\n";
+  assert.deepEqual(await from(named + param, named), report('a.test.js', { tests: 1 }), 'a call without a title');
+  const assigned = call =>
+    `let run = test;\nif (slow) {\n  run = test.skip;\n}\n${call}('a', () => {\n  assert.ok(a);\n});\n`;
+  assert.deepEqual(
+    await from(assigned('test'), assigned('run')),
+    report('a.test.js', { skipped: 1 }),
+    'given in a block',
+  );
+  const table = '`\n  a | b\n  ${1} | ${2}\n`;\n';
+  assert.deepEqual(
+    await from(
+      'export const rows = test.skip.each' + table,
+      'const run = test.skip;\nexport const rows = run.each' + table,
+    ),
+    report('a.test.js', { skipped: 1 }),
+    'a table that is not called',
+  );
+});
+
+test('a renamed skip is the one test under another title, not another test or condition', async t => {
+  const from = (before, after) => weakened(t, { 'a.test.js': before }, { 'a.test.js': after });
+  const page = when =>
+    `test('buy', async ({ page }) => {\n  test.skip(${when}, 'bug');\n  await expect(page).toHaveTitle('Buy');\n});\n`;
+  assert.deepEqual(await from(page("browserName === 'webkit'"), page('true')), report('a.test.js', { skipped: 1 }));
+  const suites = (old, fresh) =>
+    `describe('v1', () => {\n  ${old}('old', () => assert.ok(ping()));\n});\ndescribe('v2', () => {\n  ${fresh}('new', () => assert.ok(ping()));\n});\n`;
+  assert.deepEqual(
+    await from(suites('test.skip', 'test'), suites('test', 'test.skip')),
+    report('a.test.js', { skipped: 1 }),
+  );
+  const unix =
+    "const unix = win ? test.skip : test;\nunix('foo', foo);\n\ndescribe('A', () => {\n  test('works', a);\n});\n";
+  assert.deepEqual(
+    await from(unix, unix + "describe('B', () => {\n  unix('works', b);\n});\n"),
+    [],
+    'a title used twice',
+  );
+  const py = (skipped, name = 'old') =>
+    `import pytest\n\n\n${skipped === 'old' ? '@pytest.mark.skip\n' : ''}def test_${name}():\n    assert ping()\n\n\n${skipped === 'new' ? '@pytest.mark.skip\n' : ''}def test_new():\n    assert ping()\n`;
+  const python = (before, after) => weakened(t, { 'test_a.py': before }, { 'test_a.py': after });
+  assert.deepEqual(await python(py('old'), py('new')), report('test_a.py', { skipped: 1 }));
+  assert.deepEqual(await python(py('old'), py('old', 'renamed')), []);
+});

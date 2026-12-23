@@ -178,8 +178,8 @@ async function newTests(root, tests, texts, { snapshot, base, hashes, run, earli
 /** For each changed behavior file, the added or changed test files that reference it: a resolved JS/TS import, a named path or module
  * path, or for Go a _test.go file in the same package directory; or one that loads it through the entry of its package. A reference
  * is evidence the test exercises the file, not proof. texts holds each test file's text (readTests), loaded what each loads. */
-function referencedFiles(texts, behavior, loaded) {
-  const imports = moduleImports([...new Set([...texts.keys(), ...behavior])], f => texts.get(f) ?? ''),
+function referencedFiles(texts, behavior, { loaded, packages }) {
+  const imports = moduleImports([...new Set([...texts.keys(), ...behavior])], f => texts.get(f) ?? '', packages),
     python = new Map([...texts].filter(([t]) => /\.py$/i.test(t)).map(([t, text]) => [t, pythonModules(text, t)]));
   const dir = p => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
   return new Map(

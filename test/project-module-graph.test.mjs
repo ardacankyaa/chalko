@@ -27,13 +27,13 @@ async function loaded(t, files) {
   const names = Object.keys(files);
   const tests = names.filter(name => /test/.test(name) && !/package\.json|__init__|helper/.test(name));
   const found = await loadedThroughEntries(root, names, tests);
-  return Object.fromEntries([...found].map(([test, modules]) => [test, [...modules].sort()]));
+  return Object.fromEntries([...found.loaded].map(([test, modules]) => [test, [...modules].sort()]));
 }
 
 test('a test that imports a package by its entry loads what the entry loads', async t => {
   const lib = {
     'package.json': { name: 'shop', main: './index.js' },
-    'index.js': "exports.Cart = require('./lib/cart').Cart;\n",
+    'index.js': "exports.Cart = require('./lib/cart').Cart;\n// require('./lib/unused')\n",
     'lib/cart.js': "const { total } = require('./total.js');\nconst fs = require('fs');\n",
     'lib/total.js': 'exports.total = () => 1;\n',
     'lib/unused.js': 'exports.unused = 1;\n',
@@ -97,17 +97,45 @@ test('the entry is what package.json names, or the source of a build it names', 
   );
 });
 
+test('require and import take their own condition, and a folder its main', async t => {
+  const files = {
+    'package.json': {
+      name: 'shop',
+      main: 'main.js',
+      exports: { types: './index.d.ts', import: './esm.mjs', require: { node: './cjs.cjs' }, default: './index.js' },
+    },
+    'index.js': '',
+    'main.js': '',
+    'cjs.cjs': '',
+    'esm.mjs': "import './rates.js';\n",
+    'rates.js': '',
+  };
+  for (const [text, expected] of [
+    ["const shop = require('shop');", ['cjs.cjs']],
+    ["import shop from 'shop';", ['esm.mjs', 'rates.js']],
+    ["const shop = await import('shop');", ['esm.mjs', 'rates.js']],
+    ["const shop = require('..');", ['main.js']],
+    ["import '../esm.mjs';", ['esm.mjs', 'rates.js']],
+  ])
+    assert.deepEqual(
+      await loaded(t, { ...files, 'test/a.test.mjs': text + '\n' }),
+      { 'test/a.test.mjs': expected },
+      text,
+    );
+});
+
 test("a Python package's entry is its __init__.py", async t => {
   const files = {
     'src/shop/__init__.py': 'from ._cart import (\n    Cart,  # the cart\n    total,\n)\n',
-    'src/shop/_cart.py': 'from shop import _tax\nfrom . import _names as n\nimport re\n',
+    'src/shop/_cart.py': 'from shop import _tax\nfrom . import _names as n\nimport tables\nimport json\n',
     'src/shop/_tax.py': '',
     'src/shop/_names.py': '',
     'src/shop/other.py': 'from ._tax import RATE\n',
-    'src/re.py': '',
+    'src/tables.py': '# from shop import other\nTEXT = """\nimport shop.other\n"""\n',
+    'tools/json.py': '',
     'tests/__init__.py': 'import shop as lib\n',
   };
-  const all = ['src/re.py', 'src/shop/__init__.py', 'src/shop/_cart.py', 'src/shop/_names.py', 'src/shop/_tax.py'];
+  const all = ['src/shop/__init__.py', 'src/shop/_cart.py', 'src/shop/_names.py', 'src/shop/_tax.py', 'src/tables.py'];
   const result = await loaded(t, {
     ...files,
     'tests/test_a.py': 'import shop\n',
@@ -154,6 +182,25 @@ test('a changed module needs a new test that names it or loads it through the en
   assert.deepEqual(result.uncovered, ['lib/unused.js'], 'the entry does not load it');
 });
 
+test('an index beside the main module is not what the folder stands for', async t => {
+  const files = { 'package.json': { main: 'main.js' }, 'main.js': '', 'index.js': '', 'test/a.test.js': '' };
+  const { root, write } = await project(t, files);
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' }).toString().trim();
+  git('init', '-q');
+  git('add', '.');
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'base');
+  await write({
+    'main.js': '1;',
+    'index.js': '1;',
+    'test/a.test.js': "const shop = require('..');\ntest('a', () => shop.a());\n",
+  });
+  const result = await regressionCoverage(root, {
+    base: git('rev-parse', 'HEAD'),
+    manifest: { root, files: Object.keys(files) },
+  });
+  assert.deepEqual([result.covered, result.uncovered], [['main.js'], ['index.js']]);
+});
+
 test('a test whose new code names nothing is no evidence', async t => {
   const files = {
     'src/total.js': 'export const total = 1;\n',
@@ -192,12 +239,36 @@ test('a test whose new code names nothing is no evidence', async t => {
     'const rows = [1];',
   ])
     assert.equal(await counts('test/a.test.js', js(text)), true, text);
+  for (const params of ['ctx', '{ page }', '{ page, context: { a } }, info', 'done'])
+    assert.equal(await counts('test/a.test.js', `\ntest('b', async (${params}) => {});\n`), false, params);
+  assert.equal(
+    await counts('test/a.test.js', "\ntest('b', { timeout: 5 }, function (done) {});\n"),
+    false,
+    'a function',
+  );
+  assert.equal(
+    await counts('test/a.test.js', "\ntest('b', () => {\n  expect(t('es')).toBe('hola');\n});\n"),
+    true,
+    'a function t',
+  );
   assert.equal(await counts('test/a.test.js', "\ntest.each([[1, 2]])('%i', () => {});\n"), true, 'a table');
   const py = text => `\n    def test_b(self):\n        ${text}\n`;
   for (const text of ['pass', 'assert True', 'self.assertTrue(True)', 'assert 1 + 1 == 2'])
     assert.equal(await counts('tests/test_tax.py', py(text)), false, text);
-  for (const text of ['assert RATE', 'self.client.get("/")', 'self.assertEqual(self.rate, 2)'])
+  for (const text of [
+    'assert RATE',
+    'self.client.get("/")',
+    'self.assertEqual(self.rate, 2)',
+    'assert self.notes == 2',
+    'self.notify()',
+    'assert self.end == 1',
+  ])
     assert.equal(await counts('tests/test_tax.py', py(text)), true, text);
+  assert.equal(
+    await counts('tests/test_tax.py', '\n    def test_b(self, client, rate=1):\n        pass\n'),
+    false,
+    'fixtures',
+  );
 });
 
 test('a benchmark and the settings of a test runner or linter need no test', async t => {
