@@ -50,8 +50,10 @@ files it changed, before you upgrade. See
 - Removing a Python test class that only inherits its tests, such as `class TestDisk(TestStore):` with a fixture in it, or
   a test file of such classes, is reported. Before, a file with no test function and no assertion of its own could be
   deleted and the result was Verified, though every inherited test it ran was gone.
-- A check that runs another script through pnpm or yarn is still Blocked, and the reason now says what to do: set the
-  command the script ends in under `checks` in `chalko.config.json`.
+- A script that runs another of the package's scripts through pnpm or yarn, as `pnpm run test:unit`, `yarn test` or
+  `yarn test:unit` do, is followed and checked as one run through npm. Such a check was Blocked. Another use of the two,
+  such as `pnpm -r` or `yarn workspace`, is still Blocked, and the reason says to set the command under `checks` in
+  `chalko.config.json`.
 
 ## 2.0.5 (2026-12-23)
 

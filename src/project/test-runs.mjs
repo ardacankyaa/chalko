@@ -1,7 +1,7 @@
 import { readFile, stat, lstat } from 'node:fs/promises';
 import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { scriptTokens, npmWorkspaceArgs } from './script-policy.mjs';
+import { delegatedScript, scriptTokens, npmWorkspaceArgs } from './script-policy.mjs';
 import { cargoTestPackages } from './repository.mjs';
 import {
   configSelection,
@@ -335,6 +335,12 @@ export async function testRuns(root, { entries, tests }) {
             cwd,
           );
         return;
+      }
+      if (name === 'pnpm' || name === 'yarn') {
+        // As with npm, the package script is already in entry.scripts.
+        const script = delegatedScript(words);
+        if (script && (entry.scripts ?? []).length) return;
+        if (args[0] === 'exec') return segment(args.slice(1), cwd);
       }
       if (
         [

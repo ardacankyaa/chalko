@@ -26,20 +26,31 @@ export function scriptTokens(text) {
   if (result.length > 4096) throw Error('Validation token discovery bound exceeded');
   return result;
 }
-export function npmScriptReferences(text) {
+const COMPUTED_NAME = /[\x00-\x1f$\x60*?]|%[^%]+%/;
+// Names pnpm and yarn have no command of their own for, so that without run they are the package's script.
+const OWN_NAME = /:|^(?:lint|build|typecheck|type-check|types|unit|coverage|e2e|compile|format)$/;
+/** The package script a pnpm or yarn command runs in its own folder, or null. An option before the name, such as --filter or
+ * -r, can choose other packages, and any other command does something else. */
+export function delegatedScript(words) {
+  let at = 1;
+  while (/^(?:--silent|-s)$/.test(words[at] ?? '')) at++;
+  const command = words[at] ?? '';
+  const name = command === 'run' ? words[at + 1] : command === 'test' || OWN_NAME.test(command) ? command : null;
+  return name && !name.startsWith('-') && !COMPUTED_NAME.test(name) ? name : null;
+}
+/** The package scripts a script runs through npm, pnpm or yarn. scripts are the package's own. */
+export function npmScriptReferences(text, scripts = {}) {
   const words = scriptTokens(text),
     names = [];
   const blocked = reason => ({ names, blockedReason: reason });
   for (let i = 0; i < words.length; i++) {
     const manager = words[i].replaceAll('\\', '/').split('/').at(-1).toLowerCase();
     if (!/^(?:npm|pnpm|yarn)(?:\.cmd|\.exe)?$/.test(manager)) continue;
-    if (!/^npm(?:\.cmd|\.exe)?$/.test(manager))
-      return blocked(
-        'The script runs another through a package manager other than npm, which Chalko does not follow. Set the command it ends in under checks in chalko.config.json.',
-      );
+    const npm = /^npm(?:\.cmd|\.exe)?$/.test(manager);
     // npm accepts context options after the script name too. Conservatively
     // refuse them anywhere rather than pretending to interpret shell forwarding.
     if (
+      npm &&
       words.some(w =>
         /^(?:--prefix|--cwd|--workspace|--workspaces|--global|--userconfig|--globalconfig|--script-shell|--location)(?:=|$)|^-[wCg]/.test(
           w,
@@ -55,6 +66,20 @@ export function npmScriptReferences(text) {
       return blocked('Validation overrides lifecycle-script policy; explicit review is required.');
     if (words.some(w => /^(?:cd|chdir|pushd|popd)$/i.test(w)))
       return blocked('Validation changes directory before package delegation; explicit review is required.');
+    if (!npm) {
+      const name = delegatedScript(words.slice(i));
+      if (!name)
+        return blocked(
+          'The script uses pnpm or yarn in a way Chalko does not follow. Set the command it ends in under checks in chalko.config.json.',
+        );
+      // npm is told to skip these; whether pnpm and yarn run them depends on their version and settings.
+      if (Object.hasOwn(scripts, 'pre' + name) || Object.hasOwn(scripts, 'post' + name))
+        return blocked(
+          'Validation runs a script that has a pre or post script through pnpm or yarn; explicit review is required.',
+        );
+      names.push(name);
+      continue;
+    }
     let j = i + 1;
     while (words[j]?.startsWith('-')) {
       if (/^(?:--silent|-s|--ignore-scripts|--if-present|--foreground-scripts|--loglevel=[a-z]+)$/.test(words[j])) {
@@ -69,7 +94,7 @@ export function npmScriptReferences(text) {
         : ['test', 't', 'tst'].includes(command)
           ? 'test'
           : null;
-    if (!name || name.startsWith('-') || /[\x00-\x1f$\x60*?]|%[^%]+%/.test(name))
+    if (!name || name.startsWith('-') || COMPUTED_NAME.test(name))
       return blocked('Validation npm delegation cannot be resolved statically.');
     names.push(name);
   }
@@ -96,7 +121,7 @@ export function inspectValidationChain(scripts, entry) {
       return 'Validation overrides lifecycle-script policy; explicit review is required.';
     let refs;
     try {
-      refs = npmScriptReferences(text);
+      refs = npmScriptReferences(text, scripts);
     } catch {
       return 'Validation script syntax requires human review.';
     }
