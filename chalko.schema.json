@@ -43,8 +43,22 @@
       "items": { "type": "string" }
     },
     "security": {
-      "description": "false turns the security scan off. It is on by default.",
-      "type": "boolean"
+      "description": "The security scan. It is on by default; false turns it off.",
+      "oneOf": [
+        { "type": "boolean" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "exempt": {
+              "description": "Files the scan does not read, such as test data that has to hold control characters, as globs: ** crosses folders, * and ? stay within one. Only a person should add these.",
+              "type": "array",
+              "maxItems": 100,
+              "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+            }
+          }
+        }
+      ]
     },
     "regressionTests": {
       "type": "object",

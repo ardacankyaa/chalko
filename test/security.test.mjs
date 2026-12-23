@@ -256,7 +256,7 @@ test('past 5,000 files, the files a session changed are scanned and the unchange
   assert.deepEqual([unknown.findings.length, unknown.skipped], [0, ['104 files past the first 5000']]);
 });
 
-test('security: false turns the check off, and anything but a boolean is refused', async t => {
+test('security: false turns the check off, and an unknown key is refused', async t => {
   const root = await project(t, {
     'src/a.js': 'export const t = "' + TOKEN + '";\n',
     'chalko.config.json': JSON.stringify({ security: false }),
@@ -264,7 +264,33 @@ test('security: false turns the check off, and anything but a boolean is refused
   const result = await evaluate({ root, baseline: null, options: OPTIONS });
   assert.deepEqual([result.findings, result.coverage.filter(line => /security/.test(line))], [[], []]);
   await writeFile(join(root, 'chalko.config.json'), JSON.stringify({ security: { packs: ['secrets'] } }));
-  await assert.rejects(discover(root), /Invalid security config in chalko\.config\.json: expected true or false/);
+  await assert.rejects(discover(root), /security in chalko\.config\.json must be an object whose only key is exempt/);
+});
+
+test('security.exempt keeps the scan off test data, and nothing else', async t => {
+  const hidden = 'key = "a\u202Eb"\n';
+  const files = {
+    'tests/data/bad.toml': hidden,
+    'tests/data/deep/key.txt': TOKEN + '\n',
+    'src/bad.toml': hidden,
+    '.mcp.json': JSON.stringify({ mcpServers: { files: { command: 'npx', args: ['-y', '@example/mcp-files'] } } }),
+  };
+  const all = ['agent.hidden-text src/bad.toml', 'agent.mcp-unpinned .mcp.json'];
+  const root = await project(t, files);
+  assert.deepEqual(
+    rules(await scan(root)),
+    [...all, 'agent.hidden-text tests/data/bad.toml', 'secret.token tests/data/deep/key.txt'].sort(),
+  );
+  const exempt = value => writeFile(join(root, 'chalko.config.json'), JSON.stringify({ security: value }));
+  await exempt({ exempt: ['tests/data/**', '.mcp.json'] });
+  assert.deepEqual(rules(await scan(root)), all);
+  const manifest = await discover(root);
+  const changed = new Set(['tests/data/bad.toml', 'src/bad.toml']);
+  assert.deepEqual(rules(await scanSecurity(manifest, { changed })), all, 'a changed file is exempt too');
+  await exempt({ exempt: 'tests/data/**' });
+  await assert.rejects(discover(root), /security\.exempt in chalko\.config\.json must be an array/);
+  await exempt('off');
+  await assert.rejects(discover(root), /security in chalko\.config\.json must be true, false or an object/);
 });
 
 test("Chalko's own repository has no security findings and no file the scan could not read", async () => {

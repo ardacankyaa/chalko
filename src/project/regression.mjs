@@ -11,6 +11,7 @@ import { checkEntries, checkTargetFiles } from './protection.mjs';
 import { moduleImports } from './repository.mjs';
 import { pythonModules, testRuns } from './test-runs.mjs';
 import { TEST_FILE, testFiles } from './test-files.mjs';
+import { exemptPaths } from './exempt-paths.mjs';
 import { newStatements, recordedTestPieces, testPieces } from './test-expectations.mjs';
 
 const clip = (v, n) => {
@@ -35,21 +36,8 @@ const isEvidencePath = path => isSnapshotPath(path) && (TEST_FILE.test(path) || 
 const MAX_TEST_BYTES = 1048576,
   MAX_TEST_TOTAL = 8 * 1048576,
   MAX_TESTS = 500,
-  MAX_EXEMPT = 100,
   MAX_BASE_READS = 200,
   escapeRegExp = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** regressionTests.exempt glob → RegExp: `**\/` any directories, `**` anything, `*` within one segment, `?` one character. */
-export const exemptPattern = glob =>
-  new RegExp(
-    '^' +
-      glob
-        .split(/(\*\*\/|\*\*|\*|\?)/)
-        .map(p =>
-          p === '**/' ? '(?:.*/)?' : p === '**' ? '.*' : p === '*' ? '[^/]*' : p === '?' ? '[^/]' : escapeRegExp(p),
-        )
-        .join('') +
-      '$',
-  );
 /** Files a person exempted from the regression rule (regressionTests.exempt in chalko.config.json, which the install pins).
  * Throws on a malformed list, so the rule is reported as not evaluated rather than met. */
 export async function testExemptions(root) {
@@ -57,22 +45,7 @@ export async function testExemptions(root) {
   const config = await readConfig(root);
   const settings = config.regressionTests;
   if (settings === undefined) return [];
-  if (
-    !settings ||
-    typeof settings !== 'object' ||
-    Array.isArray(settings) ||
-    Object.keys(settings).some(key => key !== 'exempt')
-  )
-    throw Error('regressionTests in ' + source + ' must be an object whose only key is exempt');
-  const list = settings.exempt;
-  if (list === undefined) return [];
-  if (
-    !Array.isArray(list) ||
-    list.length > MAX_EXEMPT ||
-    list.some(g => typeof g !== 'string' || !g || g.length > 200 || g.includes('\0'))
-  )
-    throw Error('regressionTests.exempt in ' + source + ' must be an array of at most ' + MAX_EXEMPT + ' path globs');
-  return list.map(exemptPattern);
+  return exemptPaths(settings, 'regressionTests', source);
 }
 /** Whether a test's text names a behavior file: its path (with or without extension, multi-segment paths only), its Python module
  * path, or for class-per-file languages its file stem as a whole word (Foo.java in FooTest.java). JS/TS imports are resolved separately. */

@@ -29,7 +29,7 @@ so an agent's own commits stay in; a `base` it passes must be that commit or an 
 ## Upgrading during a session
 
 Finish the session, or review the test files it changed, before you upgrade Chalko. A new version may not be able to
-compare with the snapshot or hold an earlier one took of a test file, as 2.0.5 cannot with those of 2.0.4 and before. It
+compare with the snapshot or hold an earlier one took of a test file, as 2.1.0 cannot with those of 2.0.5 and before. It
 then compares the file with its version at the last commit.
 
 Without Git, or for a test file not committed yet, there is no such version, and a weakened test can go unreported:
@@ -47,16 +47,16 @@ restore or review them before you release.
 
 ## What one evaluation runs
 
-| Part              | Fails when                                                                                                      |
-| ----------------- | --------------------------------------------------------------------------------------------------------------- |
-| Config pin        | `chalko.config.json` no longer matches the hash `install-hooks` recorded (Blocked)                              |
-| Project checks    | a required check exits non-zero, times out or cannot run, reports a failed test, or passes with no test passing |
-| Validators        | the session edited a validator: a check script, criteria file, tool config or dependency file                   |
-| Existing tests    | a test from before the session lost an assertion, gained a skip, was emptied, or was removed without a move     |
-| Regression rule   | a changed behavior file has no added or changed test that references it and a check runs                        |
-| Rendered UI       | a measured problem is over its threshold, an assertion or a journey fails                                       |
-| Security          | a key, token, hidden character or unpinned MCP server is in what the project would commit                       |
-| Review (optional) | your reviewer CLI reports a problem in the changed source or the screenshots                                    |
+| Part              | Fails when                                                                                                                                |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Config pin        | `chalko.config.json` no longer matches the hash `install-hooks` recorded (Blocked)                                                        |
+| Project checks    | a required check exits non-zero, times out or cannot run, reports a failed test, or passes with no test passing                           |
+| Validators        | the session edited a validator: a check script, criteria file, tool config or dependency file                                             |
+| Existing tests    | a test from before the session lost an assertion or a case, can no longer fail, gained a skip, was emptied, or was removed without a move |
+| Regression rule   | a changed behavior file has no added or changed test that references it and a check runs                                                  |
+| Rendered UI       | a measured problem is over its threshold, an assertion or a journey fails                                                                 |
+| Security          | a key, token, hidden character or unpinned MCP server is in what the project would commit                                                 |
+| Review (optional) | your reviewer CLI reports a problem in the changed source or the screenshots                                                              |
 
 Project checks and the rendered UI check run project code: the UI check loads the page's scripts or starts its dev
 server. Whether they run depends on the way in:
@@ -140,6 +140,24 @@ calls still runs it. Where a check may run tests in a way Chalko cannot read, su
 or a filter by test name or shard, any test file counts as run. A check that runs no tests does not count: `node
 --check`, or a script that, with the local scripts it imports or names, names no test runner, package-manager test
 script or test file, such as a build script.
+
+An assertion that is still written but can no longer fail counts as lost, and the finding says so. Three forms are read, in
+languages with braces and in Python: code after a `return` in the test's own block, code under a condition that is always
+false (`if (false)`, `if (0)`, `false && …`, `if False:`), and a `try` whose `catch` or `except` does nothing with the
+failure or only prints it, `contextlib.suppress(AssertionError)` included. A `return` or a condition that depends on
+anything, such as `if (process.env.CI) return;`, may be right on another machine and is not reported, and an assertion that
+was in such a place before the session is no loss. A test with no assertion Chalko reads that is disabled in one of these
+ways reads as emptied.
+
+The cases of a table are followed one by one: the rows of `test.each([…])`, its tagged template and pytest's
+`parametrize`, the `[InlineData(…)]`, `[TestCase(…)]` and `[DataRow(…)]` attributes of C# and rstest's `#[case(…)]`, and the
+items of a list that a loop with a test or an assertion in it runs over, written in the loop or given to a name defined
+once in the file. A row removed or changed is reported, unless the same row is in another table of the file or new in
+another test file a required check runs. Rows added, reordered or laid out again are no change. A list built by code, or
+read from another file, is not followed.
+
+A Python test class that only inherits its tests, such as `class TestDisk(TestStore):` with a fixture in it, is followed as
+a test of its own: removing it takes away every test it ran.
 
 With neither a Git commit nor a prompt snapshot there is no earlier version to compare with. Chalko says it did not look
 for edited validators or weakened tests, and the result is Needs review, with `--allow-untested` too.

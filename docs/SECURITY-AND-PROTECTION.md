@@ -44,7 +44,9 @@ Four rules over the files the project would commit, without running project code
 | `agent.hidden-text`  | characters that make text read differently from what a program does with it   |
 | `agent.mcp-unpinned` | MCP servers in agent configuration started from an unpinned package or a pipe |
 
-Findings carry the file and line, never the secret. Turn the scan off with `"security": false`. Every file the session
+Findings carry the file and line, never the secret. Turn the scan off with `"security": false`, or
+keep it off test data that has to hold what it looks for, such as the control characters a parser must reject, with
+`"security": { "exempt": ["tests/data/**"] }`. Agent settings such as `.mcp.json` are read whatever is exempt. Every file the session
 changed is scanned, with credential files and MCP settings, including data files too large for review. Past 5,000 files
 in all, the unchanged ones beyond are not read again. When what changed is not known, the files left unread are reported.
 
@@ -65,9 +67,8 @@ read, so the result is at most Needs review.
 - A check you trusted runs project code the agent can edit, such as a new test file. Run the harness in a sandbox if you
   need that contained.
 - Assertion tracking is textual: it compares the assertion statements, and the literal constants of their file they read,
-  with their earlier version. What runs around them is not compared. A test made to `return` before its assertions, an
-  assertion under `if (false)`, a `try`/`catch` that swallows the failure, a constant built from other names
-  (`const EXPECTED = BASE * 2`), a setup function, and a fixture file the test reads can all change unseen. A check that
+  with their earlier version. What runs around them is not compared. An assertion after a plain `return`, under `if (false)` or in a `try` whose `catch` drops the failure is seen as one that can no longer fail; a `return` or a skip under a condition the test computes, a constant built from other names
+  (`const EXPECTED = BASE * 2`), a setup function, a list of cases built by code, and a fixture file the test reads can all change unseen. A check that
   runs the tests still shows a test that fails; a loosened one passes.
 - Assertion tracking covers common assertion styles, not every framework. Go's `if got != want { t.Errorf(…) }` is not read
   as one: only removing or emptying such a test is reported. A skip written as a value the

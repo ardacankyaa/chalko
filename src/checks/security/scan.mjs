@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { readProjectFile } from '../../platform/files.mjs';
 import { git } from '../../platform/git.mjs';
 import { findingKey } from '../../evaluate/finding-key.mjs';
+import { exemptPaths } from '../../project/exempt-paths.mjs';
 import { hiddenCharacterIn, parseJsonc, PEM_HEADER, RULES, shown, tokensIn, unpinnedServers } from './rules.mjs';
 
 const MAX_FILE_BYTES = 512 * 1024;
@@ -29,11 +30,17 @@ const MCP_FILES = [
 const MCP_NAME = /(?:^|\/)[^/]*mcp[^/]*\.json$/i;
 const OUTSIDE = /(?:^|\/)(?:node_modules|\.git|\.chalko)\//;
 
-/** chalko.config.json security: absent or true runs the check; false turns it off. */
+/**
+ * chalko.config.json security: absent or true runs the check, false turns it off, and { exempt: [globs] } runs it on every other
+ * path. A parser's test data holds the control characters it must reject, and a server's a key made for its tests.
+ * @returns {boolean | { exempt: RegExp[] }}
+ */
 export function parseSecurityConfig(raw) {
   if (raw === undefined || raw === true) return true;
   if (raw === false) return false;
-  throw Error('Invalid security config in chalko.config.json: expected true or false');
+  if (typeof raw !== 'object')
+    throw Error('security in chalko.config.json must be true, false or an object whose only key is exempt');
+  return { exempt: exemptPaths(raw, 'security', 'chalko.config.json') };
 }
 
 /** Paths Git would commit that hold credentials, or none outside a repository. */
@@ -65,7 +72,11 @@ export async function scanSecurity(manifest, { run = git, changed = null } = {})
   // Data files too large to review are still read when the session changed them, or when what it changed is not known: a token
   // in a fixture is in the repository all the same. One past the size limit is named as not read.
   const data = Object.keys(manifest.dataHashes ?? {}).filter(path => !changed || changed.has(path));
-  const committed = [...new Set([...(manifest.files ?? []), ...secretFiles, ...data])].sort();
+  // Agent settings are read whatever is exempt: an MCP server there is started, not test data.
+  const exempt = manifest.security?.exempt ?? [];
+  const committed = [...new Set([...(manifest.files ?? []), ...secretFiles, ...data])]
+    .filter(path => MCP_FILES.includes(path) || !exempt.some(pattern => pattern.test(path)))
+    .sort();
   const mcpOnly = MCP_FILES.filter(path => !committed.includes(path));
   const findings = [];
   const skipped = [];

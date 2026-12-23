@@ -1,5 +1,40 @@
 # Changelog
 
+## 2.1.0 (unreleased)
+
+Tests that are still there but no longer check what they did are reported: assertions that can no longer fail, and cases
+taken out of a table. A project that was Verified with 2.0.5 can be Needs review with this version; the result says why.
+
+### Upgrading during a session
+
+As with 2.0.5, a prompt snapshot or hold taken by an earlier version records test files in a format this version does not
+compare; a test file it covers is compared with its version at the last commit. Finish the session, or review the test
+files it changed, before you upgrade. See
+[Upgrading during a session](docs/COMPLETION-GATE.md#upgrading-during-a-session).
+
+### Added
+
+- An assertion from before the session that is still written but can no longer fail is reported: one after a `return` in
+  the test's own block, under a condition that is always false, such as `if (false)`, or in a `try` whose `catch` or
+  `except` does nothing with the failure or only prints it. Before, such a test read as unchanged and the result could be
+  Verified. A test with no assertion Chalko reads that is disabled this way is reported as emptied. A `return` under a
+  condition the test computes is not reported.
+- A case removed from a table, or changed, is reported: a row of `test.each`, of pytest's `parametrize`, of C#'s
+  `[InlineData]`, `[TestCase]` and `[DataRow]` or of rstest's `#[case]`, and an item of a list that a loop with a test or an
+  assertion in it runs over, Go's table tests included. Before, taking out the failing case of a table left every assertion
+  in place and could end Verified. Rows added, reordered, laid out again or moved to another test file are no change.
+- `security` in `chalko.config.json` can be `{ "exempt": ["tests/data/**"] }`, which keeps the security scan off those
+  paths. A parser's test data holds the control characters the parser must reject, and such a project was Needs review
+  with no change made and no way to say so in CI.
+
+### Fixed
+
+- Removing a Python test class that only inherits its tests, such as `class TestDisk(TestStore):` with a fixture in it, or
+  a test file of such classes, is reported. Before, a file with no test function and no assertion of its own could be
+  deleted and the result was Verified, though every inherited test it ran was gone.
+- A check that runs another script through pnpm or yarn is still Blocked, and the reason now says what to do: set the
+  command the script ends in under `checks` in `chalko.config.json`.
+
 ## 2.0.5 (2026-12-23)
 
 More edits that make tests check less are reported, in more languages and test frameworks, and what Chalko could not read,

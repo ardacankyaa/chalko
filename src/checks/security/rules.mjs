@@ -12,7 +12,7 @@ export const RULES = Object.freeze({
   },
   'agent.hidden-text': {
     severity: 'high',
-    fix: 'Remove the character: it makes the text read differently from what a program or a terminal does with it',
+    fix: 'Remove the character: it makes the text read differently from what a program or a terminal does with it. If the file is test data that has to hold it, a person can add its path to security.exempt in chalko.config.json',
   },
   'agent.mcp-unpinned': {
     severity: 'high',

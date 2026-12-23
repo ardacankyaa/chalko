@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { discover } from '../src/project/discovery.mjs';
 import { installHashes } from '../src/project/validators.mjs';
-import { exemptPattern, regressionCoverage } from '../src/project/regression.mjs';
+import { exemptPattern } from '../src/project/exempt-paths.mjs';
+import { regressionCoverage } from '../src/project/regression.mjs';
 import { recordTestExpectations } from '../src/project/test-expectations.mjs';
 import { git as realGit } from '../src/platform/git.mjs';
 

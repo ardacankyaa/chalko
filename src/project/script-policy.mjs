@@ -34,7 +34,9 @@ export function npmScriptReferences(text) {
     const manager = words[i].replaceAll('\\', '/').split('/').at(-1).toLowerCase();
     if (!/^(?:npm|pnpm|yarn)(?:\.cmd|\.exe)?$/.test(manager)) continue;
     if (!/^npm(?:\.cmd|\.exe)?$/.test(manager))
-      return blocked('Validation delegates to an unsupported package manager; explicit review is required.');
+      return blocked(
+        'The script runs another through a package manager other than npm, which Chalko does not follow. Set the command it ends in under checks in chalko.config.json.',
+      );
     // npm accepts context options after the script name too. Conservatively
     // refuse them anywhere rather than pretending to interpret shell forwarding.
     if (
