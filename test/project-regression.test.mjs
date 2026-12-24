@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import module from 'node:module';
 import { join } from 'node:path';
 import { discover } from '../src/project/discovery.mjs';
 import { installHashes } from '../src/project/validators.mjs';
-import { exemptPattern, regressionCoverage } from '../src/project/regression.mjs';
+import { onlyDocstringsDiffer, onlyTypesDiffer } from '../src/project/behavior.mjs';
+import { exemptPattern } from '../src/project/exempt-paths.mjs';
+import { regressionCoverage } from '../src/project/regression.mjs';
 import { recordTestExpectations } from '../src/project/test-expectations.mjs';
 import { git as realGit } from '../src/platform/git.mjs';
 
@@ -60,6 +63,158 @@ test('a comment or layout edit since the Git base needs no test', async t => {
   const real = await coverage(root, { base });
   assert.deepEqual(real.behavior, ['cart.mjs']);
   assert.deepEqual(real.uncovered, ['cart.mjs']);
+});
+
+const CART_TS =
+  'export function total(items: any[], rate?: number): number {\n  const n = items.length as number;\n  return n * (rate ?? 1);\n}\n';
+const CART_TYPED =
+  "import type { Item } from './item';\n\nexport interface Options {\n  rate: number;\n}\n\n" +
+  'export function total(items: readonly Item[], rate?: Options["rate"]): number {\n  const n = items.length;\n  return n * (rate ?? 1);\n}\n';
+test(
+  'a change to TypeScript types alone needs no test, with Git and with a prompt snapshot',
+  {
+    skip: typeof (/** @type {any} */ (module).stripTypeScriptTypes) !== 'function' && 'this Node.js cannot strip types',
+  },
+  async t => {
+    const { root } = await gitProject(t);
+    await writeFile(join(root, 'cart.ts'), CART_TS);
+    execFileSync('git', ['add', '.'], { cwd: root, stdio: 'pipe' });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'ts'], {
+      cwd: root,
+      stdio: 'pipe',
+    });
+    const before = await discover(root);
+    const snapshot = { files: installHashes(before), behavior: before.behaviorHashes };
+    const both = async text => {
+      await writeFile(join(root, 'cart.ts'), text);
+      const byGit = await coverage(root, { base: 'HEAD' });
+      assert.deepEqual((await coverage(root, { base: 'HEAD', snapshot })).behavior, byGit.behavior, text);
+      return byGit.behavior;
+    };
+    assert.deepEqual(await both(CART_TYPED), []);
+    for (const text of [
+      CART_TYPED.replace('?? 1', '?? 2'),
+      CART_TYPED.replace('import type', 'import'),
+      CART_TYPED + 'export enum Kind {\n  Book,\n}\n',
+    ])
+      assert.deepEqual(await both(text), ['cart.ts'], text);
+    // A snapshot of a file changed since the commit: Git's version is not the one the session started from.
+    await writeFile(join(root, 'cart.ts'), CART_TS.replace('?? 1', '?? 2'));
+    const dirty = await discover(root);
+    await writeFile(join(root, 'cart.ts'), CART_TYPED.replace('?? 1', '?? 2'));
+    const later = { files: installHashes(dirty), behavior: dirty.behaviorHashes };
+    assert.deepEqual((await coverage(root, { base: 'HEAD', snapshot: later })).behavior, ['cart.ts']);
+  },
+);
+
+test('a type beside a decorator can be read at run time, so changing it is behavior', async t => {
+  const { root } = await gitProject(t);
+  const service =
+    "@Injectable()\nexport class Cart {\n  constructor(store: Store) {}\n}\nexport const mail = 'a@b.example';\n";
+  await writeFile(join(root, 'cart.ts'), service);
+  execFileSync('git', ['add', '.'], { cwd: root, stdio: 'pipe' });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'ts'], {
+    cwd: root,
+    stdio: 'pipe',
+  });
+  await writeFile(join(root, 'cart.ts'), service.replace('store: Store', 'store: Disk'));
+  assert.deepEqual((await coverage(root, { base: 'HEAD' })).behavior, ['cart.ts']);
+});
+
+const TAX_PY = `"""Taxes."""
+
+import re
+
+
+class Tax(Base):
+    # The rate.
+    '''A tax.'''
+
+    def rate(
+        self, name: str = ":", rates={"a": 1}
+    ) -> int:
+        """The rate of a name.
+
+        Never negative.
+        """
+        return "1" if name else 0
+
+    async def names(self): r"""All \\names"""
+`;
+
+test('a change to Python docstrings alone needs no test, with Git and with a prompt snapshot', async t => {
+  const { root } = await gitProject(t);
+  await writeFile(join(root, 'tax.py'), TAX_PY);
+  execFileSync('git', ['add', '.'], { cwd: root, stdio: 'pipe' });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'py'], {
+    cwd: root,
+    stdio: 'pipe',
+  });
+  const found = await discover(root);
+  const snapshot = { files: installHashes(found), behavior: found.behaviorHashes };
+  await writeFile(join(root, 'tax.py'), TAX_PY.replace('Never negative.', 'Always positive.'));
+  assert.deepEqual((await coverage(root, { base: 'HEAD' })).behavior, []);
+  assert.deepEqual((await coverage(root, { base: 'HEAD', snapshot })).behavior, []);
+  await writeFile(join(root, 'tax.py'), TAX_PY.replace('else 0', 'else 1'));
+  assert.deepEqual((await coverage(root, { base: 'HEAD' })).behavior, ['tax.py']);
+});
+
+test('only a docstring that nothing reads is no behavior', () => {
+  const same = (from, to, text = TAX_PY) => {
+    assert.ok(text.includes(from), from);
+    return onlyDocstringsDiffer(text, text.replace(from, to), 'tax.py');
+  };
+  for (const [from, to] of [
+    ['"""Taxes."""', "'''Taxes, and\nmore.'''"],
+    ["    '''A tax.'''\n", ''],
+    ['The rate of a name.', 'def rate(): return "2"'],
+    ['All \\names', 'Every name'],
+    ['import re\n\n\nclass Tax(Base):', 'import re\n\n\nclass Tax(Base):\n    # Why.'],
+  ])
+    assert.equal(same(from, to), true, from);
+  for (const [from, to] of [
+    ['return "1"', 'return "2"'],
+    ['name: str = ":"', 'name: str = ";"'],
+    ['return "1" if', '"text"\n        return "1" if'],
+    ['"""Taxes."""', '"Taxes." + print("x")'],
+    ['Never negative.', '>>> Tax().rate("a")\n        1'],
+    ['"""Taxes."""', '""">>> 1\n1"""'],
+  ])
+    assert.equal(same(from, to), false, from + ' -> ' + to);
+  const examples = TAX_PY.replace('Never negative.', '>>> Tax().rate("a")\n        1\n\n        More.');
+  assert.equal(same('More.', 'Less.', examples), true, 'text beside an example');
+  assert.equal(same('  1\n', '  2\n', examples), false, 'an example');
+  assert.equal(same('>>> Tax', '# >>> Tax', examples), false, 'an example commented out');
+  const escaped = '"""Example:\\n>>> add(1, 2)\\n3"""\n' + TAX_PY.slice(TAX_PY.indexOf('import'));
+  assert.equal(same('\\n>>> add(1, 2)\\n3', '', escaped), false, 'an example on one line of the source');
+  const template = TAX_PY + 'CODE = """\ndef made():\n    "one"\n"""\n';
+  assert.equal(same('"one"', '"two"', template), false, 'code in a string is no docstring');
+  assert.equal(same('#!/a\n', '#!/b\n', '#!/a\n' + TAX_PY), false, 'the first line');
+  for (const read of ['print(__doc__)', 'import click', 'from docopt import docopt'])
+    assert.equal(same('Taxes.', 'All taxes.', TAX_PY + read + '\n'), false, read);
+  assert.equal(onlyDocstringsDiffer('"a"\n', '"b"\n', 'a.js'), false);
+});
+
+test('a decorator in brackets and a constant enum carry types into the code that runs', () => {
+  const service = '@(Injectable())\nexport class Cart {\n  constructor(store: Store) {}\n}\n';
+  assert.equal(onlyTypesDiffer(service, service.replace('Store', 'Disk'), 'cart.ts'), false);
+  const imported = "import { Injectable } from './di'\n\n" + service.replace('@(Injectable())', '@Injectable()');
+  assert.equal(onlyTypesDiffer(imported, imported.replace('Store', 'Disk'), 'cart.ts'), false);
+  const flag = 'declare const enum Flag { On = 1 }\nexport const enabled = Flag.On;\n';
+  assert.equal(onlyTypesDiffer(flag, flag.replace('1', '2'), 'cart.ts'), false);
+  const mail = "import '@scope/a';\nexport const mail: string = ' @a'; // @see b\n";
+  if (/** @type {any} */ (module).stripTypeScriptTypes)
+    assert.equal(
+      onlyTypesDiffer(mail, mail.replace(': string', ''), 'cart.ts'),
+      true,
+      'an @ in a string or a comment is none',
+    );
+});
+
+test('a type test such as index.test-d.ts is no behavior that needs a test', async t => {
+  const { root, base } = await gitProject(t);
+  await writeFile(join(root, 'index.test-d.ts'), "import { expectType } from 'tsd';\nexpectType<number>(total([]));\n");
+  assert.equal((await coverage(root, { base })).status, 'not_needed');
 });
 
 test('a comment edit after the prompt snapshot needs no test', async t => {

@@ -10,6 +10,8 @@
 // Comments that change what a program does count as code: Go directives such as //go:embed, a Python coding line or shebang.
 // Files where a comment can carry code are not covered at all: Go with cgo, Java with Unicode escapes.
 import { createHash } from 'node:crypto';
+import module from 'node:module';
+import { withoutComments } from './test-text.mjs';
 
 const MAX_BYTES = 1024 * 1024;
 
@@ -133,6 +135,107 @@ export function behaviorHash(text, path) {
   return normalized === null
     ? null
     : createHash('sha256').update('chalko-behavior-v2\0').update(normalized).digest('hex');
+}
+
+// A decorator can read the types beside it at run time, as dependency injection does, so there a type is not only a type.
+// The value of a constant enum is written into the code that uses it, though stripping leaves nothing of its declaration.
+const TYPES_RUN = /@|\bconst\s+enum\b/;
+/** The text of what a TypeScript file runs, its types left out, or null: for another file, a Node.js that cannot strip types, and
+ * TypeScript that is more than JavaScript with types, such as an enum. */
+function withoutTypes(text, path) {
+  // Older versions of Node.js 22 have no such function, and the ones that do warn that it is experimental.
+  const strip = /** @type {any} */ (module).stripTypeScriptTypes;
+  if (!/(?<!\.d)\.[cm]?ts$/i.test(path) || typeof strip !== 'function' || text.length > MAX_BYTES) return null;
+  const warn = process.emitWarning;
+  process.emitWarning = () => {};
+  try {
+    if (TYPES_RUN.test(withoutComments(text, path, { strings: false }))) return null;
+    return behaviorText(strip(text), path.replace(/ts$/i, 'js'));
+  } catch {
+    return null;
+  } finally {
+    process.emitWarning = warn;
+  }
+}
+
+/** Whether two versions of a TypeScript file differ in types alone, so that both run the same code. */
+export function onlyTypesDiffer(before, now, path) {
+  const code = withoutTypes(now, path);
+  return code !== null && code === withoutTypes(before, path);
+}
+
+// A program can print its docstrings, as click, typer and fire do for help, or read its options from them, as docopt does.
+const READS_DOCSTRINGS = /\b(?:__doc__|getdoc|docopt|click|typer|fire)\b/;
+// From a line's >>> to the next blank line, or the docstring's end. The text starts with the docstring's quotes.
+const EXAMPLE = /(?<=^[ \t]*|\\n[ \t]*|^(?:"""|'''|["'])[ \t]*)>>>[^]*?(?=\n[ \t]*\n|(?![^]))/gm;
+// Past this length a header with a bracket left open is given up; its docstring then counts as behavior.
+const MAX_HEADER = 2000;
+const PYTHON_HEADER = /^[ \t]*(?:async[ \t]+def|def|class)\b/gm;
+/** A Python text with its comments and what is in its strings blanked, at the same offsets, and where each string ends. */
+export function blankPython(text) {
+  const ends = new Map();
+  let bare = '';
+  for (let i = 0; i < text.length;) {
+    const ch = text[i];
+    let end = i + 1;
+    if (ch === '#') end = lineEnd(text, i);
+    else if (ch === '"' || ch === "'") {
+      const triple = ch.repeat(3);
+      end = closingQuote(text, i);
+      if (text.startsWith(triple, i)) {
+        end = i + 3;
+        while (end < text.length && !text.startsWith(triple, end)) end += text[end] === '\\' ? 2 : 1;
+        end = Math.min(end + 3, text.length);
+      }
+      if (end < 0) end = lineEnd(text, i);
+      ends.set(i, end);
+    }
+    bare += end === i + 1 ? ch : (ch === '#' ? ' ' : ch) + text.slice(i + 1, end).replace(/[^\n]/g, ' ');
+    i = end;
+  }
+  return { bare, ends };
+}
+
+/** The behavior text of a Python file without its docstrings, or null: for another file, and one whose docstrings are read. A
+ * docstring's examples stay, since doctest runs them. */
+function withoutDocstrings(text, path) {
+  if (!/\.py$/i.test(path) || text.length > MAX_BYTES || READS_DOCSTRINGS.test(text)) return null;
+  const source = text.replace(/\r\n?/g, '\n');
+  const { bare, ends } = blankPython(source);
+  // A docstring is the first statement of the file, or after the colon that ends the line of a def or class.
+  const starts = [0];
+  for (const { index, 0: head } of bare.matchAll(PYTHON_HEADER))
+    for (let i = index + head.length, depth = 0; i < Math.min(bare.length, index + MAX_HEADER); i++) {
+      if ('([{'.includes(bare[i])) depth++;
+      else if (')]}'.includes(bare[i])) depth--;
+      else if (depth === 0 && (bare[i] === ':' || bare[i] === '\n')) {
+        if (bare[i] === ':') starts.push(i + 1);
+        break;
+      }
+    }
+  const lead = /(\s*)[rRuU]?(?=["'])/y;
+  const rest = /[ \t]*(?:\n|$)/y;
+  let kept = '';
+  let from = 0;
+  for (const start of starts) {
+    lead.lastIndex = start;
+    const match = lead.exec(bare);
+    if (!match) continue;
+    const quote = lead.lastIndex;
+    const end = ends.get(quote) ?? quote;
+    rest.lastIndex = end;
+    if (!rest.test(bare)) continue;
+    const examples = source.slice(quote, end).match(EXAMPLE) ?? [];
+    kept += source.slice(from, start + match[1].length) + (examples.length ? JSON.stringify(examples) : '');
+    from = end;
+  }
+  return behaviorText(kept + source.slice(from), path);
+}
+
+/** Whether two versions of a Python file differ in docstrings alone, which nothing in it reads. */
+export function onlyDocstringsDiffer(before, now, path) {
+  const code = withoutDocstrings(now, path);
+  return code !== null && code === withoutDocstrings(before, path);
 }
 
 // Characters that join into one token with a neighbor of the same kind: a space between two of them is kept, so `a + +b` stays apart

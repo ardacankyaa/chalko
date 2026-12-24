@@ -1,7 +1,7 @@
 {
   "name": "@ardacankyaa/chalko",
   "mcpName": "io.github.ardacankyaa/chalko",
-  "version": "2.0.5",
+  "version": "2.1.0",
   "type": "module",
   "description": "The completion gate for coding agents. Chalko runs the checks your project allows, sends failures back to the agent, and verifies the result before work is marked done.",
   "keywords": [

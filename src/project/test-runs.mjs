@@ -1,44 +1,20 @@
 import { readFile, stat, lstat } from 'node:fs/promises';
 import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { scriptTokens, npmWorkspaceArgs } from './script-policy.mjs';
+import { delegatedScript, scriptTokens, npmWorkspaceArgs, passesArguments } from './script-policy.mjs';
 import { cargoTestPackages } from './repository.mjs';
+import {
+  configSelection,
+  coveredCommand,
+  globRegex,
+  mochaSelection,
+  packageConfig,
+  PYTEST_TAKES,
+  pytestSelection,
+} from './runner-config.mjs';
 
 // Match required test commands conservatively. Custom scripts and unknown runner configuration do not attest test execution.
 const MAX_BYTES = 1048576;
-const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** Glob → RegExp over repository paths: `**\/` any directories, `**` anything, `*` and `?` within a segment, `{a,b}` alternatives. */
-export function globRegex(glob) {
-  let out = '',
-    i = 0;
-  while (i < glob.length) {
-    if (glob.startsWith('**/', i)) {
-      out += '(?:.*/)?';
-      i += 3;
-    } else if (glob.startsWith('**', i)) {
-      out += '.*';
-      i += 2;
-    } else if (glob[i] === '*') {
-      out += '[^/]*';
-      i++;
-    } else if (glob[i] === '?') {
-      out += '[^/]';
-      i++;
-    } else if (glob[i] === '{' && glob.indexOf('}', i) > i) {
-      const end = glob.indexOf('}', i);
-      out +=
-        '(?:' +
-        glob
-          .slice(i + 1, end)
-          .split(',')
-          .map(escape)
-          .join('|') +
-        ')';
-      i = end + 1;
-    } else out += escape(glob[i++]);
-  }
-  return new RegExp('^' + out + '$');
-}
 // A repository-relative path, or null outside the repository; '' is the root.
 const absolute = p => /^(?:[A-Za-z]:)?[\\/]/.test(String(p));
 // The built-in chalko:ui check names this Chalko installation's own script by absolute path. A script of the same name elsewhere,
@@ -61,8 +37,14 @@ const NODE_DEFAULT =
     /(?:^|\/)(?:[^/]*[.\-_]test|test-[^/]*|test)\.[cm]?[jt]s$|(?:^|\/)test\/(?:.*\/)?[^/]+\.[cm]?[jt]s$/,
   NODE_SHOWN = '**/*.test.mjs (or -test, _test, test-*, test/**)';
 const VITEST_DEFAULT = /(?:^|\/)[^/]*\.(?:test|spec)\.[cm]?[jt]sx?$/,
-  JEST_DEFAULT = /(?:^|\/)__tests__\/(?:.*\/)?[^/]+\.[jt]sx?$|(?:^|\/)[^/]*\.(?:test|spec)\.[jt]sx?$/;
+  JEST_DEFAULT = /(?:^|\/)__tests__\/(?:.*\/)?[^/]+\.[jt]sx?$|(?:^|\/)(?:[^/]*\.)?(?:test|spec)\.[jt]sx?$/;
+// AVA: these names anywhere, and every file of a test folder but helpers, fixtures and names that start with an underscore.
+const AVA_DEFAULT =
+    /^(?:(?:src|source)\/)?test\.[cm]?js$|(?:^|\/)(?:test-[^/]*|[^/]*\.(?:test|spec))\.[cm]?js$|(?:^|\/)(?:tests?|__tests__)\/(?:.*\/)?[^/]+\.[cm]?js$/,
+  AVA_IGNORED = /(?:^|\/)(?:_(?!_tests__\/)|(?:helper|fixture)s?\/)/;
 const PYTEST_DEFAULT = /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/;
+// A conftest.py can leave files out.
+const CONFTEST_SELECTS = /\b(?:collect_ignore(?:_glob)?|pytest_ignore_collect)\b/;
 const PYTEST_CONFIGS = [
   'pytest.ini',
   '.pytest.ini',
@@ -72,9 +54,6 @@ const PYTEST_CONFIGS = [
   'pytest.toml',
   '.pytest.toml',
 ];
-// An addopts value may contain switches, paths, or plugin options. Leave selection unknown without interpreting it.
-const PYTEST_CONFIG_OPTIONS =
-  /(?:^\s*|[.{,]\s*)["']?(?:addopts|testpaths|python_files|python_classes|python_functions|norecursedirs)["']?\s*[=:]/im;
 const NODE_VALUES = new Set([
   '--import',
   '--require',
@@ -100,7 +79,7 @@ const NODE_VALUES = new Set([
 ]);
 // Options that run some of a file's tests. Which ones is not read here, so a check with one is no evidence that a test ran.
 const NODE_FILTER = /^--test-(?:name-pattern|skip-pattern|only|shard)(?:=|$)/;
-const MOCHA_FILTER = /^(?:-g|--grep|-f|--fgrep|-i|--invert)(?:=|$)/;
+const MOCHA_FILTER = /^(?:-g|--grep|-f|--fgrep|-i|--invert|--ignore|--exclude)(?:=|$)/;
 const MOCHA_VALUES = new Set([
   '-r',
   '--require',
@@ -111,8 +90,6 @@ const MOCHA_VALUES = new Set([
   '-u',
   '--ui',
   '--file',
-  '--extension',
-  '--ignore',
   '-g',
   '--grep',
   '-f',
@@ -126,6 +103,20 @@ const MOCHA_VALUES = new Set([
   '--jobs',
   '--spec',
 ]);
+// Options whose value is the next word: read as a test path or name, it would look like a filter.
+const UNIT_VALUES = {
+  jest: /^(?:--(?:env|testEnvironment|maxWorkers|maxConcurrency|coverageReporters|coverageDirectory|coverageProvider|collectCoverageFrom|reporters|outputFile|testTimeout|setupFilesAfterEnv|seed)|-w)$/,
+  vitest:
+    /^--(?:environment|reporter|outputFile|pool|maxWorkers|minWorkers|maxConcurrency|testTimeout|hookTimeout|teardownTimeout|retry|coverage\.(?:provider|reporter|reportsDirectory))$/,
+};
+const TAPE_VALUES = new Set(['-r', '--require', '--import']);
+const AVA_VALUES = new Set(['--timeout', '-T', '--concurrency', '-c']);
+const AVA_KEYS = new Set(
+  'cache concurrency environmentVariables failFast failWithoutAssertions nodeArguments require serial snapshotDir timeout tap utilizeParallelBuilds verbose watchMode workerThreads'.split(
+    ' ',
+  ),
+);
+const RUNNERS = ['ava', 'c8', 'jest', 'mocha', 'nyc', 'tape', 'vitest'];
 const PYTEST_VALUES = new Set([
   '-k',
   '-m',
@@ -166,6 +157,15 @@ const QUIET = new Set([
   'prettier',
   'biome',
   'stylelint',
+  'xo',
+  'standard',
+  'oxlint',
+  'size-limit',
+  'publint',
+  'attw',
+  'knip',
+  'vue-tsc',
+  'svelte-check',
   'echo',
   'cd',
   'chdir',
@@ -189,6 +189,8 @@ const QUIET = new Set([
   'rollup',
   'esbuild',
   'tsup',
+  'tsdown',
+  'unbuild',
   'git',
   'cat',
   'type',
@@ -227,79 +229,6 @@ function segments(text) {
   if (quote) return null;
   commands.push(current.trim());
   return commands.every(command => command && !/^(?:cd|chdir|pushd|popd)\b/i.test(command)) ? commands : null;
-}
-const simpleKeys = (value, keys) =>
-  value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
-function literalConfig(runner, config) {
-  // Quoted strings are consumed before comments, including glob strings containing /*.
-  let text = config.text
-    .replace(/"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, token =>
-      token.startsWith('/') ? ' ' : token,
-    )
-    .trim();
-  const wrapper =
-    runner === 'vitest' &&
-    /^import\s*\{\s*defineConfig\s*\}\s*from\s*(['"])(?:vitest\/config|vite)\1\s*;?\s*/.exec(text);
-  if (wrapper) text = text.slice(wrapper[0].length);
-  const prefix = /^export\s+default\s+/.exec(text) || (runner === 'jest' && /^module\.exports\s*=\s*/.exec(text));
-  if (!prefix && !config.name.endsWith('.json')) return null;
-  if (prefix) text = text.slice(prefix[0].length).replace(/;\s*$/, '').trim();
-  if (wrapper) {
-    const call = /^defineConfig\s*\(\s*([\s\S]*)\s*\)$/.exec(text);
-    if (!call) return null;
-    text = call[1];
-  }
-  if (!text.startsWith('{') || !text.trimEnd().endsWith('}')) return null;
-  try {
-    const seenKeys = new Set();
-    return JSON.parse(
-      text.replace(/"[^"\\\r\n]*"|'[^'\\\r\n]*'|[A-Za-z_$][\w$]*(?=\s*:)|,(?=\s*[}\]])/g, (token, index, source) => {
-        if (token === ',') return '';
-        const value = token.startsWith('"') || token.startsWith("'") ? token.slice(1, -1) : token;
-        if (/^\s*:/.test(source.slice(index + token.length))) {
-          if (seenKeys.has(value)) throw Error('Repeated runner config key');
-          seenKeys.add(value);
-        }
-        return JSON.stringify(value);
-      }),
-    );
-  } catch {
-    return null;
-  }
-}
-function simpleGlobs(value) {
-  if (!Array.isArray(value) || value.length > 100) return null;
-  if (
-    value.some(
-      pattern =>
-        typeof pattern !== 'string' ||
-        pattern.length > 200 ||
-        !/^[\w./*?-]+$/.test(pattern) ||
-        pattern.startsWith('/') ||
-        pattern.split('/').includes('..') ||
-        !/[.*?]/.test(pattern.split('/').at(-1)) ||
-        pattern.split('/').some(segment => segment.includes('**') && segment !== '**'),
-    )
-  )
-    return null;
-  return value.map(pattern => pattern.replace(/^\.\//, ''));
-}
-/** Only plain runner configuration is evidence. Dynamic projects, custom roots and imported settings stay unknown. */
-function configSelection(runner, config) {
-  const parsed = literalConfig(runner, config);
-  if (runner === 'vitest' && (!simpleKeys(parsed, ['test']) || /workspace/i.test(config.name))) return null;
-  const options = runner === 'vitest' ? (parsed.test ?? {}) : parsed,
-    includeKey = runner === 'vitest' ? 'include' : 'testMatch';
-  const keys =
-    runner === 'vitest'
-      ? ['include', 'exclude', 'environment', 'globals', 'testTimeout', 'hookTimeout', 'passWithNoTests']
-      : ['testMatch', 'testEnvironment', 'verbose'];
-  if (!simpleKeys(options, keys)) return null;
-  const include = Object.hasOwn(options, includeKey) ? simpleGlobs(options[includeKey]) : null;
-  const exclude = Object.hasOwn(options, 'exclude') ? simpleGlobs(options.exclude) : [];
-  if ((Object.hasOwn(options, includeKey) && (!include || (runner === 'jest' && !include.length))) || !exclude)
-    return null;
-  return { include, exclude };
 }
 // What a script that may start tests names: a test runner, a package manager's test script, or a test file. A script whose text,
 // and the text of the local scripts it imports or names, holds none of these, such as a build script, runs no tests.
@@ -341,6 +270,17 @@ export async function testRuns(root, { entries, tests }) {
     }
     return null;
   };
+  // The test runner a file of node_modules starts, as in node --experimental-vm-modules node_modules/jest/bin/jest.js.
+  const runnerOf = async (cwd, file) => {
+    const [, linked, name, bin] =
+      /^node_modules\/(?:\.bin\/([\w-]+)$|([\w-]+)\/(.+)$)/.exec(within('', file) ?? '') ?? [];
+    if (linked) return RUNNERS.includes(linked) ? linked : null;
+    if (!RUNNERS.includes(name)) return null;
+    const own = packageConfig(await read(shown(cwd, 'node_modules/' + name + '/package.json')), 'bin');
+    const bins = own ? JSON.parse(own.text) : null;
+    const path = typeof bins === 'string' ? bins : bins?.[name];
+    return typeof path === 'string' && within('', path) === bin ? name : null;
+  };
   // Whether a script may start tests, from its text and the local scripts it imports or names. One Chalko cannot read may.
   const namesTests = async (file, cwd) => {
     const seen = new Set([file]),
@@ -371,6 +311,13 @@ export async function testRuns(root, { entries, tests }) {
         opaque.push('`' + id + '`: ' + why);
         if (tests) unread.push('`' + id + '`: ' + why);
       };
+    // The script is read apart from the command that runs it, so with words of that command's added it may run fewer tests than
+    // it says. None of what the check says it runs counts then.
+    let narrowed = false;
+    const passed = name => {
+      narrowed = true;
+      unknown(name + ' passes arguments to a script, which can choose its tests');
+    };
     // One shell command: a known test runner, a script file, an npm delegation (already resolved into entry.scripts) or unknown.
     const segment = async (text, cwd) => {
       let words;
@@ -397,7 +344,16 @@ export async function testRuns(root, { entries, tests }) {
             args.slice(args.indexOf(sub) + 1).filter(a => a !== '--'),
             cwd,
           );
+        if (['run', 'run-script', 'test', 't', 'tst'].includes(sub ?? '') && passesArguments(words))
+          return passed(name);
         return;
+      }
+      if (name === 'pnpm' || name === 'yarn') {
+        // As with npm, the package script is already in entry.scripts.
+        const script = delegatedScript(words);
+        if (script && passesArguments(words)) return passed(name);
+        if (script && (entry.scripts ?? []).length) return;
+        if (args[0] === 'exec') return segment(args.slice(1), cwd);
       }
       if (
         [
@@ -469,7 +425,10 @@ export async function testRuns(root, { entries, tests }) {
           }
           return;
         }
-        if (!positional.length) return unknown('node without a script');
+        if (!positional.length)
+          return args.every(a => /^(?:-v|--version)$/.test(a)) ? undefined : unknown('node without a script');
+        const runner = name === 'node' ? await runnerOf(cwd, positional[0]) : null;
+        if (runner) return segment([runner, ...positional.slice(1)], cwd);
         // Chalko's own rendered UI check (chalko:ui) runs no project tests.
         if (ownScript(positional[0], OWN_UI_CHECK)) return;
         if (absolute(positional[0])) return unknown('runs ' + positional[0] + ', outside the repository');
@@ -478,18 +437,67 @@ export async function testRuns(root, { entries, tests }) {
         if (tests.includes(file)) return add(t => t === file, null);
         return unknown(file + ' selects its own tests', await namesTests(file, cwd));
       }
+      if (name === 'c8' || name === 'nyc') {
+        const command = coveredCommand(args);
+        return command ? segment(command, cwd) : unknown(name + ' with options Chalko does not read');
+      }
+      if (name === 'tape') {
+        const files = [];
+        for (let i = 0; i < args.length; i++) {
+          if (/^(?:-i|--ignore|--ignore-pattern|--only)(?:=|$)/.test(args[i])) return unknown('tape with filters');
+          if (!args[i].startsWith('-')) files.push(args[i]);
+          else if (TAPE_VALUES.has(args[i])) i++;
+        }
+        if (!files.length) return unknown('tape without a test file');
+        for (const file of files) {
+          const p = within(cwd, file);
+          if (p === null) continue;
+          const matches = /[*?{[]/.test(file) ? globRegex(p) : null;
+          if (matches) add(t => matches.test(t) && NOT_DEPS(t), p + ' (tape)');
+          else add(t => t === p, null);
+        }
+        return;
+      }
+      if (name === 'ava') {
+        for (const ext of ['js', 'cjs', 'mjs'])
+          if (await exists(shown(cwd, 'ava.config.' + ext), false))
+            return unknown('ava patterns set in ava.config.' + ext);
+        const set = packageConfig(await read(shown(cwd, 'package.json')), 'ava');
+        if (set && !Object.keys(JSON.parse(set.text) ?? {}).every(key => AVA_KEYS.has(key)))
+          return unknown('ava patterns set in ' + shown(cwd, 'package.json'));
+        for (let i = 0; i < args.length; i++) {
+          if (!args[i].startsWith('-') || /^(?:-m|--match|--config)(?:=|$)/.test(args[i]))
+            return unknown('ava with patterns or another configuration');
+          if (AVA_VALUES.has(args[i])) i++;
+        }
+        const rel = t => (cwd ? t.slice(cwd.length + 1) : t);
+        return add(
+          t => under(cwd, t) && NOT_DEPS(t) && AVA_DEFAULT.test(rel(t)) && !AVA_IGNORED.test(rel(t)),
+          shown(cwd, '**/*.test.js, **/test-*.js or test/**/*.js') + ' under ava',
+        );
+      }
       if (name === 'vitest' || name === 'jest') {
+        const takes = UNIT_VALUES[name];
+        // Both runners take --test-name-pattern for --testNamePattern.
+        const options = args.map(a =>
+          a.replace(/^--[^=]+/, option => option.replace(/(?<=\w)-(\w)/g, (_, letter) => letter.toUpperCase())),
+        );
         if (
-          args.some(a =>
+          options.some(a =>
             /^(?:-h|-v|--help|--version|--list|--listTests|--showConfig|--clearCache|--init)(?:=|$)/.test(a),
           )
         )
           return unknown(name + ' command does not establish test execution');
-        const sub = args.filter(a => !a.startsWith('-') && !(name === 'vitest' && ['run', 'watch', 'dev'].includes(a)));
+        const sub = options.filter(
+          (a, i) =>
+            !a.startsWith('-') &&
+            !(name === 'vitest' && ['run', 'watch', 'dev'].includes(a)) &&
+            !(i > 0 && takes.test(options[i - 1])),
+        );
         if (
           sub.length ||
-          args.some(a =>
-            /^(?:-c|--config|--root|-r|--dir|--project|--workspace|--rootDir|--roots|--testMatch|--testRegex|--selectProjects|--testPathPattern|--testPathPatterns|--testPathIgnorePatterns|-t|--testNamePattern|--exclude|--include|--shard|--runTestsByPath|--findRelatedTests|--onlyChanged|-o|--changedSince)(?:=|$)/.test(
+          options.some(a =>
+            /^(?:-c|--config|--root|-r|--dir|--project|--workspace|--rootDir|--roots|--testMatch|--testRegex|--selectProjects|--testPathPattern|--testPathPatterns|--testPathIgnorePatterns|-t|--testNamePattern|--exclude|--include|--shard|--runTestsByPath|--findRelatedTests|--onlyChanged|-o|--changedSince|--onlyFailures|-f|--changed)(?:=|$)/.test(
               a,
             ),
           )
@@ -546,14 +554,16 @@ export async function testRuns(root, { entries, tests }) {
             )
           : null;
         if (present.length && !config) return unknown(name + ' configuration is unreadable');
-        const pkg = name === 'jest' ? await read(shown(cwd, 'package.json')) : null;
-        if (pkg && /"jest"\s*:/.test(pkg)) return unknown(name + ' patterns set in ' + shown(cwd, 'package.json'));
-        if (config) {
-          const selection = configSelection(name, config);
-          if (!selection) return unknown(name + ' patterns set in ' + config.name);
+        const own = name === 'jest' ? packageConfig(await read(shown(cwd, 'package.json')), 'jest') : null;
+        if (own && config) return unknown('jest has multiple runner configs');
+        const settings = own ?? config;
+        if (settings) {
+          const selection = configSelection(name, settings);
+          if (!selection)
+            return unknown(name + ' patterns set in ' + (own ? shown(cwd, 'package.json') : settings.name));
           if (selection.include || selection.exclude.length) {
             const inc = selection.include?.map(globRegex) ?? [name === 'vitest' ? VITEST_DEFAULT : JEST_DEFAULT],
-              exc = selection.exclude.map(globRegex),
+              exc = selection.exclude,
               rel = t => (cwd ? t.slice(cwd.length + 1) : t);
             return add(
               t =>
@@ -566,7 +576,7 @@ export async function testRuns(root, { entries, tests }) {
                 ' under ' +
                 name +
                 ' (' +
-                config.name +
+                settings.name +
                 ')',
             );
           }
@@ -583,22 +593,24 @@ export async function testRuns(root, { entries, tests }) {
         );
       }
       if (name === 'mocha') {
-        if (
-          (await configText(cwd, [
-            '.mocharc.js',
-            '.mocharc.cjs',
-            '.mocharc.json',
-            '.mocharc.jsonc',
-            '.mocharc.yml',
-            '.mocharc.yaml',
-          ])) ||
-          /"mocha"\s*:/.test((await read(shown(cwd, 'package.json'))) ?? '')
-        )
-          return unknown('mocha patterns set in its configuration');
+        const rc = await configText(
+          cwd,
+          ['.js', '.cjs', '.json', '.jsonc', '.yml', '.yaml'].map(ext => '.mocharc' + ext),
+        );
+        const own = packageConfig(await read(shown(cwd, 'package.json')), 'mocha');
+        // Mocha merges the two.
+        if (rc && own) return unknown('mocha patterns set in ' + rc.name + ' and ' + shown(cwd, 'package.json'));
+        const config = rc ?? own;
+        const selection = config ? mochaSelection(config) : { spec: [], recursive: false, extension: null };
+        if (!selection) return unknown('mocha patterns set in ' + config.name);
         const specs2 = [];
-        let recursive = false;
+        let { recursive, extension } = selection;
         for (let i = 0; i < args.length; i++) {
           const a = args[i];
+          if (/^--extension(?:=|$)/.test(a)) {
+            extension = [...(extension ?? []), ...(a.split('=')[1] ?? args[++i] ?? '').replace(/^\./, '').split(',')];
+            continue;
+          }
           if (a === '--recursive') {
             recursive = true;
             continue;
@@ -615,7 +627,11 @@ export async function testRuns(root, { entries, tests }) {
           }
           specs2.push(a);
         }
+        // Which of the two wins, or whether both run, differs between Mocha's versions.
+        if (specs2.length && selection.spec.length) return unknown('mocha patterns set in ' + config.name);
+        specs2.push(...selection.spec);
         if (!specs2.length) specs2.push('test');
+        const kinds = extension ?? ['js', 'cjs', 'mjs'];
         for (const s of specs2.filter(Boolean)) {
           const p = within(cwd, s);
           if (p === null) continue;
@@ -624,8 +640,11 @@ export async function testRuns(root, { entries, tests }) {
             add(t => r.test(t), p + ' (mocha)');
           } else if ((await exists(p, true)) || s === 'test')
             add(
-              t => under(p, t) && /\.[cm]?js$/.test(t) && (recursive || !t.slice(p.length + 1).includes('/')),
-              shown(p, recursive ? '**/*.js' : '*.js') + ' under mocha',
+              t =>
+                under(p, t) &&
+                kinds.some(kind => t.endsWith('.' + kind)) &&
+                (recursive || !t.slice(p.length + 1).includes('/')),
+              shown(p, (recursive ? '**/*.' : '*.') + kinds.join(' or .')) + ' under mocha',
             );
           else add(t => t === p, null);
         }
@@ -677,7 +696,8 @@ export async function testRuns(root, { entries, tests }) {
           if (/^(?:--collect-only|--co|--help|-h|--version|-V|-k|-m|--ignore|--ignore-glob|--deselect)(?:=|$)/.test(a))
             return unknown('pytest with filters or non-executing options');
           if (a.startsWith('-')) {
-            if (PYTEST_VALUES.has(a)) i++;
+            // --cov takes a value too, but may stand alone.
+            if (PYTEST_VALUES.has(a) || PYTEST_TAKES.test(a) || (a === '--cov' && /^[^-]/.test(rest[i + 1] ?? ''))) i++;
             continue;
           }
           paths.push(a.split('::')[0]);
@@ -692,6 +712,8 @@ export async function testRuns(root, { entries, tests }) {
             if (!dir) break;
           }
         }
+        /** @type {(ReturnType<typeof pytestSelection> & { dir: string, path: string })[]} */
+        const sections = [];
         for (const dir of configDirs) {
           for (const name of PYTEST_CONFIGS) {
             const path = shown(dir, name);
@@ -702,19 +724,67 @@ export async function testRuns(root, { entries, tests }) {
               if (error.code === 'ENOENT') continue;
               return unknown('pytest configuration could not be inspected: ' + path);
             }
-            const text = await read(path);
-            if (text === null || PYTEST_CONFIG_OPTIONS.test(text))
-              return unknown('pytest execution or selection depends on ' + path);
+            const text = await read(path),
+              selection = text === null ? null : pytestSelection(name, text);
+            if (!selection) return unknown('pytest execution or selection depends on ' + path);
+            if (selection.section) sections.push({ ...selection, dir, path });
           }
         }
-        for (const [index, path] of targets.entries()) {
-          if (/\.py$/.test(path) && !isDirectory[index]) add(test => test === path, null);
-          else
-            add(
-              test => under(path, test) && NOT_DEPS(test) && PYTEST_DEFAULT.test(test),
-              shown(path, '**/test_*.py or **/*_test.py') + ' under pytest',
-            );
+        const testFolders = new Set(['']);
+        for (const test of tests)
+          if (/\.py$/.test(test)) for (let dir = parentDir(test); dir; dir = parentDir(dir)) testFolders.add(dir);
+        for (const dir of testFolders)
+          if (CONFTEST_SELECTS.test((await read(shown(dir, 'conftest.py'))) ?? ''))
+            return unknown('pytest execution or selection depends on ' + shown(dir, 'conftest.py'));
+        const collects = (section, path, test) =>
+          under(path, test) &&
+          NOT_DEPS(test) &&
+          /\.py$/.test(test) &&
+          (section?.files ? section.files.test(posix.basename(test)) : PYTEST_DEFAULT.test(test)) &&
+          !(
+            section?.skipped &&
+            parentDir(test)
+              .slice(path ? path.length + 1 : 0)
+              .split('/')
+              .some(folder => section.skipped.test(folder))
+          );
+        /** What pytest runs with one of the settings, or with none. */
+        const selected = async section => {
+          let own = { paths: targets, folders: isDirectory };
+          // testpaths count for pytest without a path, run from the folder of the config; the ones that do not exist are left out.
+          if (section?.testpaths.length && !paths.length && section.dir === cwd) {
+            const named = section.testpaths.map(path => within(cwd, path));
+            const folders = await Promise.all(named.map(path => exists(path, true)));
+            const files = await Promise.all(named.map(path => exists(path, false)));
+            const there = named
+              .map((path, i) => ({ path, folder: folders[i] }))
+              .filter((_, i) => folders[i] || files[i]);
+            if (there.length)
+              own = { paths: there.map(({ path }) => path), folders: there.map(({ folder }) => folder) };
+          }
+          return own.paths.map((path, i) =>
+            /\.py$/.test(path) && !own.folders[i]
+              ? { test: test => test === path, where: null }
+              : {
+                  test: test => collects(section, path, test),
+                  where:
+                    shown(
+                      path,
+                      section?.files ? '**/*.py named as in ' + section.path : '**/test_*.py or **/*_test.py',
+                    ) + ' under pytest',
+                },
+          );
+        };
+        if (sections.length < 2 || !sections.some(section => section.selects)) {
+          for (const { test, where } of await selected(sections.find(section => section.selects))) add(test, where);
+          return;
         }
+        // pytest reads one file, by rules that differ between its versions, so a test runs for certain when it does with each.
+        const readings = await Promise.all(sections.map(selected));
+        const picks = (reading, path) => reading.some(({ test }) => test(path));
+        add(path => readings.every(reading => picks(reading, path)), null);
+        if (tests.some(path => readings.some(r => picks(r, path)) && !readings.every(r => picks(r, path))))
+          return unknown('pytest execution or selection depends on ' + sections.map(({ path }) => path).join(' and '));
         return;
       }
       if (python) {
@@ -843,6 +913,7 @@ export async function testRuns(root, { entries, tests }) {
       return unknown('cannot read what ' + words.slice(0, 2).join(' ') + ' runs');
     };
     const cwd = entry.cwd ?? '';
+    const before = [specs.length, locations.length];
     const scripts = (entry.scripts ?? []).map(segments);
     if (scripts.includes(null)) {
       unknown('shell control flow or working-directory changes');
@@ -850,6 +921,7 @@ export async function testRuns(root, { entries, tests }) {
     }
     await segment(entry.command ?? [], cwd);
     for (const commands of scripts) for (const command of commands) await segment(command, cwd);
+    if (narrowed) [specs.length, locations.length] = before;
   }
   const run = new Set(tests.filter(t => specs.some(m => m(t))));
   return {

@@ -59,6 +59,7 @@ export async function initPlan(root, { deps = {} } = {}) {
     })),
     ui: describeTarget(target, root),
     security: manifest.security !== false,
+    securityExempt: manifest.security?.exempt?.length ?? 0,
     criteria: manifest.criteriaFiles ?? [],
     harnesses,
     next:
@@ -124,7 +125,10 @@ export async function run(argv, { print = console.log, cwd, deps } = {}) {
           '  ' + check.id.padEnd(width) + check.command.join(' ') + (check.cwd ? '   (in ' + check.cwd + ')' : ''),
       ),
       'Rendered UI check: ' + (plan.ui.render ? plan.ui.detail : 'off: ' + plan.ui.detail),
-      'Security scan: ' + (plan.security ? 'on' : 'off (security is false in chalko.config.json)'),
+      'Security scan: ' +
+        (!plan.security
+          ? 'off (security is false in chalko.config.json)'
+          : 'on' + (plan.securityExempt ? ', except the paths in security.exempt in chalko.config.json' : '')),
       'Criteria files: ' + (plan.criteria.length ? plan.criteria.join(', ') : 'none'),
       ...(values.write ? ['', 'Wrote chalko.config.json with ' + plan.checks.length + ' check(s).'] : []),
       '',

@@ -1,7 +1,7 @@
 import { readFile, lstat, realpath } from 'node:fs/promises';
 import { resolve, relative, dirname, basename, isAbsolute, sep } from 'node:path';
 import { isCriteriaFile, reviewCriteriaFiles } from './criteria.mjs';
-import { scriptTokens as tokens, npmScriptReferences, npmWorkspaceArgs } from './script-policy.mjs';
+import { delegatedScript, scriptTokens as tokens, npmScriptReferences, npmWorkspaceArgs } from './script-policy.mjs';
 import { isDependencyFile } from './dependency-files.mjs';
 
 const LIMIT = 20000;
@@ -140,6 +140,10 @@ async function entriesOf({ root, files, byName, read }, manifest) {
       const name = run >= 0 ? command[run + 1] : command.find(v => ['test', 'build', 'lint'].includes(v));
       if (typeof packageScripts[name] === 'string') pending.push(packageScripts[name]);
     }
+    if (/^(?:pnpm|yarn)(?:\.cmd)?$/.test(command[0] || '')) {
+      const name = delegatedScript(command);
+      if (name && typeof packageScripts[name] === 'string') pending.push(packageScripts[name]);
+    }
     const scriptsSeen = new Set();
     while (pending.length) {
       const script = pending.shift();
@@ -155,7 +159,7 @@ async function entriesOf({ root, files, byName, read }, manifest) {
         words.some(word => /^(?:--prefix|--cwd|-C)(?:=|$)/.test(word))
       )
         throw Error('Validation package cwd delegation requires human review');
-      const changesDirectory = words.some(word => /^(?:cd|chdir|pushd|popd)$/i.test(word));
+      const changesDirectory = words.some(word => /^[({!]*(?:cd|chdir|pushd|popd)$/i.test(word));
       for (const word of words) {
         add(local(word, cwd));
         // Do not interpret shell control flow. After a static cwd change protect
@@ -168,7 +172,7 @@ async function entriesOf({ root, files, byName, read }, manifest) {
             for (const match of byName.get(basename(value.replaceAll('\\', '/'))) || []) add(match);
         }
       }
-      for (const name of npmScriptReferences(script).names)
+      for (const name of npmScriptReferences(script, packageScripts).names)
         if (typeof packageScripts[name] === 'string') pending.push(packageScripts[name]);
     }
     return cwd;

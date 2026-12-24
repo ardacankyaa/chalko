@@ -1,5 +1,86 @@
 # Changelog
 
+## 2.1.0 (2026-12-24)
+
+Tests that are still there but no longer check what they did are reported: assertions that can no longer fail, and cases
+taken out of a table. A project that was Verified with 2.0.5 can be Needs review with this version; the result says why.
+
+In the other direction, a change that comes with its test can now be Verified in many projects where it never could: a test
+that uses a package through its public entry counts for the modules behind it, and Chalko reads which tests run from the
+usual settings of pytest, Jest, Vitest and Mocha, and through c8 and nyc.
+
+### Upgrading during a session
+
+As with 2.0.5, a prompt snapshot or hold taken by an earlier version records test files in a format this version does not
+compare; a test file it covers is compared with its version at the last commit. Finish the session, or review the test
+files it changed, before you upgrade. See
+[Upgrading during a session](docs/COMPLETION-GATE.md#upgrading-during-a-session).
+
+### Added
+
+- An assertion from before the session that is still written but can no longer fail is reported: one after a `return` in
+  the test's own block, under a condition that is always false, such as `if (false)`, or in a `try` whose `catch` or
+  `except` does nothing with the failure or only prints it. Before, such a test read as unchanged and the result could be
+  Verified. A test with no assertion Chalko reads that is disabled this way is reported as emptied. A `return` under a
+  condition the test computes is not reported.
+- A case removed from a table, or changed, is reported: a row of `test.each`, of pytest's `parametrize`, of C#'s
+  `[InlineData]`, `[TestCase]` and `[DataRow]` or of rstest's `#[case]`, and an item of a list that a loop with a test or an
+  assertion in it runs over, Go's table tests included. Before, taking out the failing case of a table left every assertion
+  in place and could end Verified. Rows added, reordered, laid out again, renamed or moved to another test file are no
+  change.
+- New test code that names nothing, such as an empty test or `assert.ok(true)`, is no longer evidence for a behavior change
+  in JavaScript, TypeScript and Python.
+- `security` in `chalko.config.json` can be `{ "exempt": ["tests/data/**"] }`, which keeps the security scan off those
+  paths. A parser's test data holds the control characters the parser must reject, and such a project was Needs review
+  with no change made and no way to say so in CI.
+
+### Fixed
+
+- A project with `jest` or `mocha` among the dependencies in its `package.json` no longer reads as one that configures the
+  runner there. Chalko took the dependency's line for the runner's settings and could not tell which tests ran, so a
+  behavior change that came with its test was Needs review in every such project.
+- A test that uses a package through its public entry counts for the modules behind it. In a library whose tests import
+  `../index.js`, `require('../')` or the Python package, every change to another module read as "changed behavior without a
+  new or updated test", whatever test came with it. `require('../')` also finds the root's index file or `main`, which it
+  did not.
+- Which tests a check runs is read in more projects, and the same finding no longer comes up for a tested change in them:
+  - pytest settings: `testpaths`, `python_files`, `norecursedirs`, and `addopts` whose options leave no test out, such as
+    `-ra`, `--strict-markers` or `--cov`, in pytest 9's `[tool.pytest]` table too. Any of these keys made the selection
+    unknown before. With settings in two files, a test runs when both select it.
+  - Vitest, Vite and Jest configs with other settings beside the ones that select tests, plugins included; a typed or named
+    config object; `...configDefaults.exclude`; Jest's `roots`, `testPathIgnorePatterns` and `ts-jest` preset; and Jest's
+    settings in `package.json`.
+  - Mocha's configuration files and its settings in `package.json`.
+  - The command behind `c8` and `nyc`, `tape` with the files it names, AVA's own patterns, and a runner started as
+    `node node_modules/jest/bin/jest.js`.
+
+  A setting that selects tests in another way, or is computed, still leaves the selection unknown.
+
+- A change to the types of a TypeScript file alone, such as an annotation, an interface or a type import, needs no test: it
+  runs the same JavaScript. Type tests such as `index.test-d.ts`, benchmarks such as `total.bench.ts` and settings such as
+  `eslint.config.js`, which are reported as validators, are no longer taken for behavior without a test.
+- A change to Python docstrings alone needs no test either, unless the docstring holds examples for doctest or the file reads
+  its docstrings, as with `__doc__`, click, typer, fire or docopt.
+- Tests that may not run no longer count as run: with `mocha --ignore`, `jest --onlyFailures`, `vitest --changed` or an
+  option in its dashed spelling such as `--test-name-pattern`; with arguments passed on to a script, as in
+  `npm test -- a.test.js`; and where a `conftest.py` leaves files out of pytest's collection.
+- A package script or a change of folder in a subshell, as in `(npm run a) && node --test`, is inspected like one outside.
+- Removing a Python test class that only inherits its tests, such as `class TestDisk(TestStore):` with a fixture in it, or
+  a test file of such classes, is reported. Before, a file with no test function and no assertion of its own could be
+  deleted and the result was Verified, though every inherited test it ran was gone.
+- A script that runs another of the package's scripts through pnpm or yarn, as `pnpm run test:unit`, `yarn test` or
+  `yarn test:unit` do, is followed and checked as one run through npm. Such a check was Blocked. Another use of the two,
+  such as `pnpm -r` or `yarn workspace`, is still Blocked, and the reason says to set the command under `checks` in
+  `chalko.config.json`.
+- A skip kept under a name, as in `const testOnUnix = windows ? test.skip : test`, is given to the tests called by that name.
+  Chalko took the next test in the file for the skipped one: an assertion removed from it was not reported, and renaming it
+  read as a new skip. A test changed from `test(…)` to `testOnUnix(…)` is now reported as newly skipped; one that is new is
+  not, where the file had the name before.
+- A skipped test that is renamed and otherwise the same is no longer reported as newly skipped.
+- In JavaScript and TypeScript, a line that starts with a private field or method, such as `#total = 1`, is read. It was taken
+  for a comment. A helper method named for what it asserts, such as `assertValid(x) { … }`, is read as the assertions it holds,
+  so adding one to it is no longer an assertion changed.
+
 ## 2.0.5 (2026-12-23)
 
 More edits that make tests check less are reported, in more languages and test frameworks, and what Chalko could not read,

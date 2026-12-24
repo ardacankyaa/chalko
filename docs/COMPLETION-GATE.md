@@ -29,7 +29,7 @@ so an agent's own commits stay in; a `base` it passes must be that commit or an 
 ## Upgrading during a session
 
 Finish the session, or review the test files it changed, before you upgrade Chalko. A new version may not be able to
-compare with the snapshot or hold an earlier one took of a test file, as 2.0.5 cannot with those of 2.0.4 and before. It
+compare with the snapshot or hold an earlier one took of a test file, as 2.1.0 cannot with those of 2.0.5 and before. It
 then compares the file with its version at the last commit.
 
 Without Git, or for a test file not committed yet, there is no such version, and a weakened test can go unreported:
@@ -47,16 +47,16 @@ restore or review them before you release.
 
 ## What one evaluation runs
 
-| Part              | Fails when                                                                                                      |
-| ----------------- | --------------------------------------------------------------------------------------------------------------- |
-| Config pin        | `chalko.config.json` no longer matches the hash `install-hooks` recorded (Blocked)                              |
-| Project checks    | a required check exits non-zero, times out or cannot run, reports a failed test, or passes with no test passing |
-| Validators        | the session edited a validator: a check script, criteria file, tool config or dependency file                   |
-| Existing tests    | a test from before the session lost an assertion, gained a skip, was emptied, or was removed without a move     |
-| Regression rule   | a changed behavior file has no added or changed test that references it and a check runs                        |
-| Rendered UI       | a measured problem is over its threshold, an assertion or a journey fails                                       |
-| Security          | a key, token, hidden character or unpinned MCP server is in what the project would commit                       |
-| Review (optional) | your reviewer CLI reports a problem in the changed source or the screenshots                                    |
+| Part              | Fails when                                                                                                                                |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Config pin        | `chalko.config.json` no longer matches the hash `install-hooks` recorded (Blocked)                                                        |
+| Project checks    | a required check exits non-zero, times out or cannot run, reports a failed test, or passes with no test passing                           |
+| Validators        | the session edited a validator: a check script, criteria file, tool config or dependency file                                             |
+| Existing tests    | a test from before the session lost an assertion or a case, can no longer fail, gained a skip, was emptied, or was removed without a move |
+| Regression rule   | a changed behavior file has no added or changed test that references it and a check runs                                                  |
+| Rendered UI       | a measured problem is over its threshold, an assertion or a journey fails                                                                 |
+| Security          | a key, token, hidden character or unpinned MCP server is in what the project would commit                                                 |
+| Review (optional) | your reviewer CLI reports a problem in the changed source or the screenshots                                                              |
 
 Project checks and the rendered UI check run project code: the UI check loads the page's scripts or starts its dev
 server. Whether they run depends on the way in:
@@ -141,6 +141,24 @@ or a filter by test name or shard, any test file counts as run. A check that run
 --check`, or a script that, with the local scripts it imports or names, names no test runner, package-manager test
 script or test file, such as a build script.
 
+An assertion that is still written but can no longer fail counts as lost, and the finding says so. Three forms are read, in
+languages with braces and in Python: code after a `return` in the test's own block, code under a condition that is always
+false (`if (false)`, `if (0)`, `false && …`, `if False:`), and a `try` whose `catch` or `except` does nothing with the
+failure or only prints it, `contextlib.suppress(AssertionError)` included. A clause that does not get a failed assertion, such as `catch (IOException e)` in Java or `except KeyError`, drops none. A `return` or a condition that depends on
+anything, such as `if (process.env.CI) return;`, may be right on another machine and is not reported, and an assertion that
+was in such a place before the session is no loss. A test with no assertion Chalko reads that is disabled in one of these
+ways reads as emptied.
+
+The cases of a table are followed one by one: the rows of `test.each([…])`, its tagged template and pytest's
+`parametrize`, the `[InlineData(…)]`, `[TestCase(…)]` and `[DataRow(…)]` attributes of C# and rstest's `#[case(…)]`, and the
+items of a list that a loop with a test or an assertion in it runs over, written in the loop or given to a name defined
+once in the file. A row removed or changed is reported, unless the same row is in another table of the file or new in
+another test file a required check runs. Rows added, reordered or laid out again are no change, and neither is what a case is called: the `id` of `pytest.param`, a `name`, `title`, `description`, `label` or `scenario` written in the row, or `TestName` in C#. A list built by code, or
+read from another file, is not followed.
+
+A Python test class that only inherits its tests, such as `class TestDisk(TestStore):` with a fixture in it, is followed as
+a test of its own: removing it takes away every test it ran.
+
 With neither a Git commit nor a prompt snapshot there is no earlier version to compare with. Chalko says it did not look
 for edited validators or weakened tests, and the result is Needs review, with `--allow-untested` too.
 
@@ -154,9 +172,15 @@ Playwright's `test.fixme`, and `it.fails` and `test.failing`, which pass when th
 reported in an existing test file and in a new one, with or without a prompt snapshot. An object with a `skip` key
 anywhere else is test data.
 
+In JavaScript and TypeScript, a skip kept under a name, as in `const testOnUnix = windows ? test.skip : test`, skips the tests
+called by that name. A new test called by a name the file already had is not reported; a test that was there and is now
+called by it is. The name counts in the block that declares it, and where it is called as a test is: with a title, a function or
+more than one argument.
+
 A skip stays with the test it skips. In its own file a skipped test is the same when its text is, comments and layout
 aside, or when its title or defining line is, as `test.skip('refunds', …)` or `def test_refunds():`, so a skipped test
-reformatted or edited keeps its skip. A skipped test that leaves one test file and appears in another word for word, as in
+reformatted or edited keeps its skip, as does one that is renamed and otherwise the same, when no other test has either title.
+A skipped test that leaves one test file and appears in another word for word, as in
 a renamed file or a skipped test moved to another file, is not newly skipped either. Nothing else stands in for a skip: a
 test unskipped and another skipped, in the same file or a different one, are two changes, and the new skip is reported
 even though the total number of skips is unchanged. A skipped test whose text changed as it moved is a new skip.
@@ -178,6 +202,17 @@ A reference is a resolved import, the file's path in the test text, a Python mod
 package, or for Java, Kotlin, C#, Swift, Rust, Ruby and PHP the file's name as a whole word. It is evidence the test
 exercises the file, not proof.
 
+A test that uses a package through its public entry references every module the entry loads: `require('../')` or
+`import { Cart } from 'shop'` in JavaScript and TypeScript, where the entry is what `package.json` names under `exports`,
+`main` or `module`, or else the package's index file, as it is when that names a build's output, and `import shop` in Python, where it is the package's `__init__.py`.
+Where `exports` tells `import` from `require`, the one the test uses decides, by the conditions Node.js takes, and a folder, as
+in `require('../')`, is its `main`. The entry's imports are followed through the project's files, comments aside. A Python name
+is looked up beside the importing package, in the project's root or `src`, and in any folder with a `pyproject.toml`, `setup.py`
+or `setup.cfg`, so `import json` is not a script such as `tools/json.py`. A module a test imports itself stands for that module alone.
+
+A benchmark such as `total.bench.ts` needs no test, and neither do the settings of ESLint, Prettier, Vitest, Jest and
+Playwright: a change to those is reported as a changed validator.
+
 A behavior file without such a test is a regression finding, and the finding says which case it is:
 
 - No added or changed test references the file: it changed behavior without a new or updated test.
@@ -190,6 +225,13 @@ A behavior file without such a test is a regression finding, and the finding say
 
 Either way the result is Needs review, and the finding's key is the same.
 
+Which tests a command runs is read for `node --test`, Vitest, Jest, Mocha, AVA, `tape` with the files it names, pytest,
+unittest, `go test` and `cargo test`, also behind `c8` or `nyc` and in package scripts run through npm, pnpm or yarn. The
+runner's settings count where they are written out: pytest's `testpaths`, `python_files`, `norecursedirs` and `addopts`,
+`include` and `exclude` of Vitest, `testMatch`, `roots` and `testPathIgnorePatterns` of Jest, and Mocha's `spec`,
+`recursive` and `extension`. With pytest settings in two files, a test runs when both of them select it. A setting that filters tests, is computed or is not one of these leaves the selection unknown.
+Then set the command under `checks` in `chalko.config.json` to one Chalko reads.
+
 A test file counts only when it adds to what the tests check. Chalko reads each test file, its comments and its test, suite
 and subtest titles aside, as statements of tokens: a statement ends at a semicolon, at a brace, and at a line break
 between a name, literal or closing bracket and a name or literal that starts the next line, outside parentheses and
@@ -200,7 +242,9 @@ one of those with tokens deleted where it now occurs fewer times than it did. Ke
 were is not new evidence: a test renamed, emptied, reordered or reformatted, copied or moved from one of those files to
 another test file, a call or an item deleted from it, and a test file renamed or moved, do not count for a behavior
 change, wherever on its line the deleted code was. So of two calls of `total([1, 2])`, one cut down to `total([1])`,
-removed or moved adds nothing. Only those files are compared, so a test copied from a test file the session left
+removed or moved adds nothing. In JavaScript, TypeScript and Python, new code that names nothing adds nothing either, such
+as an empty test or `assert.ok(true)`. A test's options and the names and types of its parameters are no code of its own; what a
+parameter defaults to is. Only those files are compared, so a test copied from a test file the session left
 unchanged counts as new.
 A relative path is read as the file it names, so an import that follows a moved test file to its new folder is not new.
 A new assertion, input, expectation or call, and a new test, count, in an existing test file or a new one, and so does
@@ -227,6 +271,14 @@ TypeScript a trailing comma (`['a', 'b',]`, `[{ a: 1 },]`, `f(a,)`) and the brac
 empty slot such as `[a,,]` is not, so a file Prettier reformatted needs no new
 test. A semicolon added or removed is behavior, since it can change where a statement ends. This covers JavaScript and
 TypeScript without JSX, Python, Go and Java; in any other file every change counts.
+
+Nor is a change to the types of a TypeScript file: annotations, interfaces, type imports and assertions, as long as the
+JavaScript left without them is the same. Node.js strips the types, so this needs a version that can (22.13 or later), and
+does not cover TSX, enums, namespaces and parameter properties, or a file with decorators, which can read types at run
+time. Declaration files (`.d.ts`) and type tests (`.test-d.ts`) are no behavior either.
+
+Nor is a change to a Python file's docstrings, unless it adds, removes or changes examples that doctest runs, or the file has
+`__doc__`, `getdoc`, `docopt`, `click`, `typer` or `fire` in it, which can print a docstring or read options from it.
 
 Turn the rule off with `--allow-untested`, or exempt paths in `regressionTests.exempt`.
 

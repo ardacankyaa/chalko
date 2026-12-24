@@ -18,13 +18,13 @@ package as `chalko.schema.json`.
 
 ## Keys
 
-| Key               | Value                                                                |
-| ----------------- | -------------------------------------------------------------------- |
-| `checks`          | up to 30 required checks: `{ "id", "command": [argv], "cwd" }`       |
-| `criteriaFiles`   | up to 20 more files that state what the work must do                 |
-| `regressionTests` | `{ "exempt": [globs] }`: paths the regression rule does not apply to |
-| `security`        | `true` (default) or `false`                                          |
-| `ui`              | `false` to turn the rendered check off, or an object (below)         |
+| Key               | Value                                                                                        |
+| ----------------- | -------------------------------------------------------------------------------------------- |
+| `checks`          | up to 30 required checks: `{ "id", "command": [argv], "cwd" }`                               |
+| `criteriaFiles`   | up to 20 more files that state what the work must do                                         |
+| `regressionTests` | `{ "exempt": [globs] }`: paths the regression rule does not apply to                         |
+| `security`        | `true` (default), `false`, or `{ "exempt": [globs] }`: paths the security scan does not read |
+| `ui`              | `false` to turn the rendered check off, or an object (below)                                 |
 
 ### checks
 

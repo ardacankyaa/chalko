@@ -4,7 +4,8 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
-import { inspectRepository, rootIgnoreRules, moduleImports } from '../src/project/repository.mjs';
+import { inspectRepository, rootIgnoreRules } from '../src/project/repository.mjs';
+import { moduleImports } from '../src/project/module-graph.mjs';
 
 const dir = async t => {
   const root = await mkdtemp(join(tmpdir(), 'chalko-scope-'));

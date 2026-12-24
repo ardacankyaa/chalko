@@ -63,8 +63,7 @@ remove them.
 - **Project checks**: the `typecheck`, `lint`, `test` and `build` scripts of each package, `pytest`, `go test ./...` and
   `cargo test --offline`, plus any check in `chalko.config.json`.
 - **Validators**: tests, check scripts, criteria files, tool configuration and dependency files edited during the
-  session; and tests that existed before it whose assertions were removed or changed, that were removed or emptied of
-  their code, or that are now skipped.
+  session; and tests that existed before it whose assertions or table cases were removed or changed, whose assertions can no longer fail, that were removed or emptied of their code, or that are now skipped.
 - **Regression rule**: each changed behavior file needs an added or changed test that references it and that a required
   check runs. A test only renamed, cut down, emptied, reordered, reformatted or moved adds nothing and does not count,
   nor does one Chalko cannot compare with its earlier version, which it reports. Changed test files are compared with
@@ -119,9 +118,7 @@ Gate state (rounds, baselines, accepted findings) lives outside the project in `
 
 Chalko measures; it does not prove the work is right. A test that references a file is evidence it exercises it, not
 proof. Assertion tracking is textual and covers common assertion styles: it compares the assertion statements and the
-literal constants they read, not what runs around them. A test made to return early, an assertion put under `if (false)`
-or a `try`/`catch` that swallows its failure, and a change to a fixture file or a setup function the test reads, are not
-seen. An agent with shell access outside the project can still change user-level settings; Chalko protects the project and
+literal constants they read, not what runs around them. An assertion after a plain `return`, under `if (false)` or in a `try` that drops its failure is seen; one behind a condition the test computes, and a change to a fixture file or a setup function the test reads, are not. An agent with shell access outside the project can still change user-level settings; Chalko protects the project and
 its own state.
 
 ## More

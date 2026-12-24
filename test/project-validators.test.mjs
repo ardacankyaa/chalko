@@ -238,12 +238,19 @@ test('a literal include or testMatch in a Vitest or Jest config counts the tests
     [],
     'an explicit empty list does not fall back to defaults',
   );
+  assert.deepEqual(
+    await run({
+      name: 'vitest.config.ts',
+      text: 'export default {test:{include:["src/**/*.test.ts"],coverage:{include:["src/**"]}}};',
+    }),
+    ['src/a.test.ts', 'src/skip.test.ts'],
+    'what coverage includes is not what the tests include',
+  );
   for (const text of [
     'export default (condition ? {test:{include:["src/a.test.ts"]}} : {test:{}});',
     'export default {test:{include:["src/a.test.ts"],include:[]}};',
     'export default {test:{include:["src/**/*.test.ts"],exclude:["src/fixtures"]}};',
     'const globs=["src/**"];export default {test:{include:globs}};',
-    'export default {test:{include:["src/**/*.test.ts"],coverage:{include:["src/**"]}}};',
     'export default mergeConfig(base,{test:{include:["src/**/*.test.ts"]}});',
     'export default {test:{include:["!src/**"]}};',
   ])

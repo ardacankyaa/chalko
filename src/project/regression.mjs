@@ -5,13 +5,14 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { blobAt, changedSince, deletedSince, git, presentAt } from '../platform/git.mjs';
-import { behaviorHash } from './behavior.mjs';
+import { behaviorHash, onlyDocstringsDiffer, onlyTypesDiffer } from './behavior.mjs';
 import { CONFIG_FILE, readConfig } from './config.mjs';
 import { checkEntries, checkTargetFiles } from './protection.mjs';
-import { moduleImports } from './repository.mjs';
+import { loadedThroughEntries, moduleImports } from './module-graph.mjs';
 import { pythonModules, testRuns } from './test-runs.mjs';
 import { TEST_FILE, testFiles } from './test-files.mjs';
-import { newStatements, recordedTestPieces, testPieces } from './test-expectations.mjs';
+import { exemptPaths } from './exempt-paths.mjs';
+import { checkingPieces, newStatements, recordedTestPieces, testPieces } from './test-expectations.mjs';
 
 const clip = (v, n) => {
   const s = String(v ?? '')
@@ -22,8 +23,13 @@ const clip = (v, n) => {
 const HARNESS_PRIVATE = /^(?:\.chalko|\.claude|\.codex|\.agents)\//;
 
 const BEHAVIOR_FILE = /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|rb|php|cs|swift|vue|svelte)$/i;
-// TypeScript declaration files (.d.ts, .d.mts, .d.cts) only describe types; they have no runtime behavior a test could exercise.
-const DECLARATION_FILE = /\.d\.[cm]?ts$/i;
+// TypeScript declaration files (.d.ts, .d.mts, .d.cts) and type tests (.test-d.ts) only describe types; they have no runtime
+// behavior a test could exercise.
+const DECLARATION_FILE = /\.(?:d|test-d)\.[cm]?tsx?$/i;
+// What a test cannot exercise: a benchmark, and the settings of a test runner or linter, whose change is reported as that of a
+// validator (validators.mjs).
+const NO_BEHAVIOR =
+  /\.bench\.[cm]?[jt]sx?$|(?:^|\/)(?:(?:eslint|prettier|vitest|jest|playwright)\.config|\.(?:eslint|prettier)rc)\.[cm]?[jt]s$/i;
 export const isSnapshotPath = path =>
   typeof path === 'string' &&
   path.length > 0 &&
@@ -35,21 +41,8 @@ const isEvidencePath = path => isSnapshotPath(path) && (TEST_FILE.test(path) || 
 const MAX_TEST_BYTES = 1048576,
   MAX_TEST_TOTAL = 8 * 1048576,
   MAX_TESTS = 500,
-  MAX_EXEMPT = 100,
   MAX_BASE_READS = 200,
   escapeRegExp = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** regressionTests.exempt glob → RegExp: `**\/` any directories, `**` anything, `*` within one segment, `?` one character. */
-export const exemptPattern = glob =>
-  new RegExp(
-    '^' +
-      glob
-        .split(/(\*\*\/|\*\*|\*|\?)/)
-        .map(p =>
-          p === '**/' ? '(?:.*/)?' : p === '**' ? '.*' : p === '*' ? '[^/]*' : p === '?' ? '[^/]' : escapeRegExp(p),
-        )
-        .join('') +
-      '$',
-  );
 /** Files a person exempted from the regression rule (regressionTests.exempt in chalko.config.json, which the install pins).
  * Throws on a malformed list, so the rule is reported as not evaluated rather than met. */
 export async function testExemptions(root) {
@@ -57,22 +50,7 @@ export async function testExemptions(root) {
   const config = await readConfig(root);
   const settings = config.regressionTests;
   if (settings === undefined) return [];
-  if (
-    !settings ||
-    typeof settings !== 'object' ||
-    Array.isArray(settings) ||
-    Object.keys(settings).some(key => key !== 'exempt')
-  )
-    throw Error('regressionTests in ' + source + ' must be an object whose only key is exempt');
-  const list = settings.exempt;
-  if (list === undefined) return [];
-  if (
-    !Array.isArray(list) ||
-    list.length > MAX_EXEMPT ||
-    list.some(g => typeof g !== 'string' || !g || g.length > 200 || g.includes('\0'))
-  )
-    throw Error('regressionTests.exempt in ' + source + ' must be an array of at most ' + MAX_EXEMPT + ' path globs');
-  return list.map(exemptPattern);
+  return exemptPaths(settings, 'regressionTests', source);
 }
 /** Whether a test's text names a behavior file: its path (with or without extension, multi-segment paths only), its Python module
  * path, or for class-per-file languages its file stem as a whole word (Foo.java in FooTest.java). JS/TS imports are resolved separately. */
@@ -139,7 +117,8 @@ function baseTexts(root, base, run) {
  * (newStatements): one the session's earlier test files had, or one of those cut down where it occurs fewer times now. Their
  * earlier versions are its own and those of the test files the session changed or deleted, where a moved test came from. A
  * relative path is read as the file it names, so an import that follows a moved file is the same statement. A test renamed,
- * emptied, cut down, reordered, reformatted, copied or moved, and a test file renamed, add nothing. A file whose earlier version
+ * emptied, cut down, reordered, reformatted, copied or moved, and a test file renamed, add nothing, and neither does code that
+ * names nothing, such as assert.ok(true). A file whose earlier version
  * cannot be read, that is too large to read now, or whose comparison passes the matching budget is uncompared, with why: it is
  * no evidence, and the rule is not met on its account. A file is new only when the snapshot did not hold it or Git lists it as
  * not at base: a read that failed is a version that cannot be read. Without every earlier version, or without the list of
@@ -173,7 +152,9 @@ async function newTests(root, tests, texts, { snapshot, base, hashes, run, earli
     );
   const incomplete = deleted === null || [...own.values()].includes(null);
   const now = new Map(
-    tests.filter(path => typeof texts.get(path) === 'string').map(path => [path, testPieces(texts.get(path), path)]),
+    tests
+      .filter(path => typeof texts.get(path) === 'string')
+      .map(path => [path, checkingPieces(texts.get(path), path)]),
   );
   // A file whose earlier version cannot be read is not told, while what it has now is there for the others.
   const told = [...now.keys()].filter(path => own.get(path) !== null);
@@ -195,10 +176,10 @@ async function newTests(root, tests, texts, { snapshot, base, hashes, run, earli
   return { adding, preserved, uncompared };
 }
 /** For each changed behavior file, the added or changed test files that reference it: a resolved JS/TS import, a named path or module
- * path, or for Go a _test.go file in the same package directory. A reference is evidence the test exercises the file, not proof.
- * texts holds each test file's text (readTests). */
-function referencedFiles(texts, behavior) {
-  const imports = moduleImports([...new Set([...texts.keys(), ...behavior])], f => texts.get(f) ?? ''),
+ * path, or for Go a _test.go file in the same package directory; or one that loads it through the entry of its package. A reference
+ * is evidence the test exercises the file, not proof. texts holds each test file's text (readTests), loaded what each loads. */
+function referencedFiles(texts, behavior, { loaded, packages }, files) {
+  const imports = moduleImports([...new Set([...texts.keys(), ...behavior])], f => texts.get(f) ?? '', packages, files),
     python = new Map([...texts].filter(([t]) => /\.py$/i.test(t)).map(([t, text]) => [t, pythonModules(text, t)]));
   const dir = p => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
   return new Map(
@@ -208,6 +189,7 @@ function referencedFiles(texts, behavior) {
         .filter(
           ([t, text]) =>
             (imports[t] ?? []).includes(b) ||
+            loaded.get(t)?.has(b) ||
             (/\.go$/i.test(b) && /_test\.go$/i.test(t) && dir(t) === dir(b)) ||
             namesFile(text, b, python.get(t)),
         )
@@ -295,7 +277,12 @@ export async function regressionCoverage(
   });
   const changedTests = paths.filter(p => testSet.has(p)),
     behavior = paths.filter(
-      p => BEHAVIOR_FILE.test(p) && !DECLARATION_FILE.test(p) && !testSet.has(p) && !validators.has(p),
+      p =>
+        BEHAVIOR_FILE.test(p) &&
+        !DECLARATION_FILE.test(p) &&
+        !NO_BEHAVIOR.test(p) &&
+        !testSet.has(p) &&
+        !validators.has(p),
     );
   const exempted = behavior.filter(p => exempt.some(r => r.test(p))),
     required = behavior.filter(p => !exempted.includes(p));
@@ -310,8 +297,10 @@ export async function regressionCoverage(
     : { adding: changedTests, preserved: [], uncompared: [] };
   const unsure = uncompared.map(({ file }) => file);
   const read = [...tests, ...unsure];
+  const readable = new Map(read.filter(t => texts.has(t)).map(t => [t, texts.get(t) ?? '']));
+  const project = manifest?.files ?? [];
   const referenced = read.length
-    ? referencedFiles(new Map(read.filter(t => texts.has(t)).map(t => [t, texts.get(t) ?? ''])), required)
+    ? referencedFiles(readable, required, await loadedThroughEntries(root, project, readable.keys()), project)
     : new Map();
   // Unknown test selection provides no evidence that a test ran.
   const runs = entries
@@ -363,22 +352,30 @@ export async function regressionCoverage(
       : {}),
   };
 }
-/** The changed paths whose behavior text (behavior.mjs) is the same as before: from the snapshot's behavior hashes, or from the
- * file at base when Git is the source. A file new since then, or in a language behavior.mjs does not cover, is a real change. */
+/** The changed paths whose behavior text (behavior.mjs) is the same as before, or that differ in TypeScript types or Python
+ * docstrings alone: from the snapshot's behavior hashes, or from the file at base when Git is the source. A file new since then, or in a language behavior.mjs does not cover, is a real change. */
 async function layoutOnlyChanges(root, paths, { manifest, snapshot, earlier }) {
   const out = new Set();
   for (const path of paths) {
     const now = manifest?.behaviorHashes ? manifest.behaviorHashes[path] : await currentBehavior(root, path);
     if (!now) continue;
-    const text = snapshot ? null : await earlier(path);
-    const before = snapshot
-      ? (snapshot.behavior?.[path] ?? null)
-      : typeof text === 'string'
-        ? behaviorHash(text, path)
-        : null;
-    if (before === now) out.add(path);
+    const compared = /\.(?:[cm]?ts|py)$/i.test(path);
+    const text = snapshot && !compared ? null : await earlier(path);
+    const committed = typeof text === 'string' ? behaviorHash(text, path) : null;
+    const before = snapshot ? (snapshot.behavior?.[path] ?? null) : committed;
+    // The snapshot holds a hash, not the text: Git's version stands for it where the two do the same.
+    if (before === now || (compared && before && before === committed && (await sameCode(root, path, text))))
+      out.add(path);
   }
   return out;
+}
+async function sameCode(root, path, before) {
+  try {
+    const now = await readFile(join(root, path), 'utf8');
+    return onlyTypesDiffer(before, now, path) || onlyDocstringsDiffer(before, now, path);
+  } catch {
+    return false;
+  }
 }
 async function currentBehavior(root, path) {
   try {
