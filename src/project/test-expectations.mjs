@@ -432,7 +432,7 @@ function skippedCall(bare, from) {
  * The tests skipped by a marker that is a value, not a call: const testOrSkip = win ? test.skip : test skips those called by
  * that name, and (win ? test.skip : test)(…) its own. Null when it is passed on in another way.
  */
-function skippedByValue(bare, at) {
+function skippedByValue(bare, at, callsOf) {
   const group = innermost(bare, at);
   if (group >= 0 && bare[group] === '(') {
     const after = closing(bare, group) + 1;
@@ -445,23 +445,81 @@ function skippedByValue(bare, at) {
   const given = [...before.matchAll(GIVEN_NAME)].at(-1);
   if (!given || /[;{}]|=>/.test(before.slice(given.index))) return null;
   const definition = [at - before.length + given.index, assertionEnd(bare, at)];
-  const word = given[1].replaceAll('$', '\\$') + '(?![\\w$])';
-  // The blocks that give the name a meaning of their own: a use in one of them, unless it is this one, is of another value.
-  const blocks = [...bare.matchAll(new RegExp('(?<![\\w$.])(?:const|let|var|function|class)\\s+' + word, 'g'))]
-    .map(({ index }) => enclosing(bare, index, '{'))
-    .map(open => ({ open, end: open < 0 ? bare.length : closing(bare, open) }));
-  const scopeAt = index =>
-    Math.max(...blocks.filter(({ open, end }) => open < index && index < end).map(({ open }) => open));
-  const found = [...bare.matchAll(new RegExp('(?<![\\w$.])' + word, 'g'))].filter(
-    ({ index }) => scopeAt(index) === scopeAt(at),
-  );
+  const { calls, used } = callsOf(given[1], at);
   // Nothing in the file runs by a name used once, where it is given, unless another file takes it from here.
-  if (found.length === 1 && !/\bexport\b[^;\n]*$/.test(before.slice(0, given.index))) return [];
-  const calls = found
-    .filter(({ index }) => CALLED.test(bare.slice(index + given[1].length, index + given[1].length + 300)))
-    .map(({ index }) => ({ at: index, definition, ...skippedCall(bare, index) }))
-    .filter(call => call.region && isTestCall(bare, call));
-  return calls.length ? calls : null;
+  if (used === 1 && !/\bexport\b[^;\n]*$/.test(before.slice(0, given.index))) return [];
+  return calls.length ? calls.map(call => ({ ...call, definition })) : null;
+}
+
+/** Whether a block is a function's body: a var in another one, as an if's, belongs to the function around it. */
+function isFunctionBody(bare, open) {
+  const before = bare
+    .slice(Math.max(0, open - 400), open)
+    .replace(/\)\s*:[^(){};=]*$/, ')')
+    .trimEnd();
+  if (before.endsWith('=>')) return true;
+  if (!before.endsWith(')')) return false;
+  const head = before.slice(0, Math.max(0, enclosing(before, before.length - 1, '('))).trimEnd();
+  return !/(?<![\w$.])(?:if|for|while|switch|with|catch|await)$/.test(head);
+}
+
+/**
+ * Finds the test calls by a name, and how often the name is used, among its uses that stand for the same variable as the one at
+ * an offset: a block that declares the name gives it a meaning of its own. The text's blocks are read once, and a name's uses.
+ */
+function callsByName(bare) {
+  const blocks = [];
+  const inner = [];
+  for (const { index, 0: brace } of bare.matchAll(/[{}]/g))
+    if (brace === '{') {
+      blocks.push({ open: index, end: bare.length, parent: inner.at(-1) ?? null });
+      inner.push(blocks.at(-1));
+    } else if (inner.length) inner.pop().end = index;
+  const around = index => {
+    let [low, high] = [0, blocks.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (blocks[middle].open < index) low = middle + 1;
+      else high = middle;
+    }
+    let block = blocks[low - 1] ?? null;
+    while (block && block.end < index) block = block.parent;
+    return block;
+  };
+  const names = new Map();
+  const read = name => {
+    const word = new RegExp('(?<![\\w$.])' + name.replaceAll('$', '\\$') + '(?![\\w$])', 'g');
+    const uses = [...bare.matchAll(word)].map(({ index }) => index);
+    const declared = new Set();
+    for (const index of uses) {
+      const keyword = /(?<![\w$.])(const|let|var|function|class)\s+$/.exec(
+        bare.slice(Math.max(0, index - 40), index),
+      )?.[1];
+      let block = keyword ? around(index) : null;
+      while (keyword === 'var' && block && !isFunctionBody(bare, block.open)) block = block.parent;
+      if (block) declared.add(block);
+    }
+    const scopeAt = index => {
+      let block = around(index);
+      while (block && !declared.has(block)) block = block.parent;
+      return block;
+    };
+    const scopes = new Map();
+    for (const index of uses) {
+      const scope = scopeAt(index);
+      if (!scopes.has(scope)) scopes.set(scope, { calls: [], used: 0 });
+      const own = scopes.get(scope);
+      own.used++;
+      if (!CALLED.test(bare.slice(index + name.length, index + name.length + 300))) continue;
+      const call = skippedCall(bare, index);
+      if (call && isTestCall(bare, call)) own.calls.push({ at: index, ...call });
+    }
+    return at => scopes.get(scopeAt(at)) ?? { calls: [], used: 0 };
+  };
+  return (name, at) => {
+    if (!names.has(name)) names.set(name, read(name));
+    return names.get(name)(at);
+  };
 }
 
 /**
@@ -485,6 +543,8 @@ function skipMarkers(bare, path) {
   const script = SCRIPT.test(path);
   const markers = [];
   const byValue = new Set();
+  /** @type {ReturnType<typeof callsByName> | null} */
+  let calls = null;
   for (const match of bare.matchAll(skipsIn(path))) {
     const at = match.index;
     const marker = match[0];
@@ -513,7 +573,7 @@ function skipMarkers(bare, path) {
     if (SKIPPED_CALL.test(marker) && !marker.startsWith('pytest.')) {
       const call = called ? skippedCall(bare, at) : null;
       if (script && (!call || (/if$/i.test(marker) && !call.curried))) {
-        const tests = skippedByValue(bare, at);
+        const tests = skippedByValue(bare, at, (calls ??= callsByName(bare)));
         // A name can be given two markers, as in win ? test.skip : mac ? test.todo : test.
         for (const test of tests ?? []) if (!byValue.has(test.at)) markers.push(test);
         for (const test of tests ?? []) byValue.add(test.at);
@@ -619,7 +679,7 @@ export function expectationsOf(text, path = '') {
  * with its title left out, whether it has no assertion Chalko reads (plain) and whether a skip hides it; and lines, the file's
  * lines with comments, layout and titles left out. In both, a relative path is read as the project path it names.
  */
-function readTestFile(text, path, { headers = true } = {}) {
+function readTestFile(text, path, { checking = false } = {}) {
   const code = withoutComments(text, path);
   // The same text with strings blanked, at the same offsets: a marker or a bracket in a string is not one.
   const bare = withoutComments(text, path, { strings: false });
@@ -676,6 +736,18 @@ function readTestFile(text, path, { headers = true } = {}) {
   }
   const live = without(bare, idleAt);
   const titleless = withoutTitles(code, bare, spans);
+  const starts = [];
+  let pieces = piecesOf(titleless, path, quotes, starts);
+  if (checking) {
+    const headers = headerRanges(titleless, bare);
+    let k = 0;
+    // The tokens come in the order of the text.
+    const inHeader = at => {
+      while (k < headers.length && headers[k][1] <= at) k++;
+      return k < headers.length && headers[k][0] <= at;
+    };
+    pieces = pieces.filter((piece, i) => !namesNothing(piece.filter((_, j) => !inHeader(starts[i][j]))));
+  }
   const tests = spans.map(({ name, start, end, body }) => ({
     name,
     body: normalize(asProjectPaths(titleless.slice(start, end + 1), path), { quotes }),
@@ -700,7 +772,7 @@ function readTestFile(text, path, { headers = true } = {}) {
     untitled,
     given,
     tests,
-    pieces: piecesOf(headers ? titleless : withoutHeaders(titleless, bare), path, quotes),
+    pieces,
   };
 }
 
@@ -768,18 +840,28 @@ function regexEnd(code, i) {
 
 /**
  * The statements of a test file with its comments gone and its titles blanked, each as its tokens and as many times as the file
- * has it: two calls of total([1, 2]) are two statements, so one of them cut down is told from one added.
+ * has it: two calls of total([1, 2]) are two statements, so one of them cut down is told from one added. starts gets where each
+ * token of each statement starts.
  */
-function piecesOf(titleless, path, quotes) {
+function piecesOf(titleless, path, quotes, starts = []) {
   const { slashes, hashOnly } = syntaxOf(path);
   const found = [];
   let piece = [];
+  let at = [];
   const stack = [];
   let previous = null;
   let broken = false;
   const flush = () => {
-    if (piece.length) found.push(piece);
+    if (piece.length) {
+      found.push(piece);
+      starts.push(at);
+    }
     piece = [];
+    at = [];
+  };
+  const keep = (token, from) => {
+    piece.push(token);
+    at.push(from);
   };
   const inCall = () => stack.at(-1) === '(' || stack.at(-1) === '[';
   // Whether the token before a line break can end a statement: a name, a literal or a closing bracket, and in Python, where a
@@ -802,6 +884,7 @@ function piecesOf(titleless, path, quotes) {
       i += titleless[i + 1] === '\r' ? 3 : 2;
       continue;
     }
+    const from = i;
     let token;
     let regex;
     if (ch === '"' || ch === "'" || ch === '`') {
@@ -855,13 +938,13 @@ function piecesOf(titleless, path, quotes) {
       if (stack.at(-1) === '{') stack.pop();
     } else if (token === '(' || token === '[') {
       stack.push(token);
-      if (token === '[') piece.push(token);
+      if (token === '[') keep(token, from);
     } else if (token === ')' || token === ']') {
       if (stack.at(-1) === (token === ')' ? '(' : '[')) stack.pop();
-      if (token === ']') piece.push(token);
+      if (token === ']') keep(token, from);
     } else if (token === ';') {
       if (!inCall()) flush();
-    } else if (token !== ',') piece.push(token);
+    } else if (token !== ',') keep(token, from);
   }
   flush();
   return found;
@@ -878,10 +961,13 @@ const DECLARING =
   /^(?:test|it|describe|suite|context|specify|async|await|function|def|return|pass|not|true|false|null|undefined|None|True|False)$/;
 const ASSERTING = /^(?:assert|expect)$/;
 // The methods of self and t that assert. Another name leads to what is tested: self.client, t.context.
-const ASSERT_METHODS = {
-  self: /^(?:assert[A-Z_]\w*|fail)$/,
-  t: /^(?:assert|pass|fail|ok|notOk|is|not|true|truthy|false|falsy|plan|end|same|notSame|strictSame|(?:not)?(?:[dD]eep)?(?:[sS]trict|[lL]oose)?[eE]quals?)$/,
-};
+const ASSERT_METHODS = new Map([
+  ['self', /^(?:assert[A-Z_]\w*|fail)$/],
+  [
+    't',
+    /^(?:assert|pass|fail|ok|notOk|is|not|true|truthy|false|falsy|plan|end|same|notSame|strictSame|(?:not)?(?:[dD]eep)?(?:[sS]trict|[lL]oose)?[eE]quals?)$/,
+  ],
+]);
 const LITERAL_TOKEN = /^(?:['"`\d]|\.\d)/;
 
 /** Whether a statement of a JavaScript or Python test names nothing but the test: test('a', () => and assert.ok(true) do. */
@@ -892,7 +978,7 @@ function namesNothing(piece) {
     if (!/^[\p{L}_$]/u.test(token)) continue;
     // toBe in expect(1).toBe(1) is the assertion's: what comes before the first dot is what is named.
     if (piece[i - 1] === '.') continue;
-    const method = piece[i + 1] === '.' ? ASSERT_METHODS[token] : null;
+    const method = piece[i + 1] === '.' ? ASSERT_METHODS.get(token) : null;
     if (method?.test(piece[i + 2] ?? '') || ASSERTING.test(token)) asserts = true;
     else if (!DECLARING.test(token)) return false;
   }
@@ -900,42 +986,60 @@ function namesNothing(piece) {
 }
 
 /**
- * Where the parameters of the function after a title end, or -1. Read forward from the title: a bracket or a quote in a regular
+ * What stands between a title and its code, as ranges: a test's options, and the names and types of the parameters a test or suite
+ * takes, used or not. What a parameter defaults to is code, unless it is a literal. Read forward from the title: a bracket or a quote in a regular
  * expression further down can put the end of the call, and with it the function's body, in the wrong place.
  */
-function headerEnd(bare, from) {
-  if (bare[from] === '(') return topLevel(bare, closing(bare, from) + 1, bare.length, ':');
-  for (let i = from; ;) {
-    const start = /\s*,\s*(?:async\b\s*)?(?:function\b[^({]*)?/y;
-    start.lastIndex = i;
-    const comma = start.exec(bare);
-    if (!comma) return -1;
-    i = start.lastIndex;
-    const close = '([{'.includes(bare[i]) ? closing(bare, i) + 1 : i + /^[\w$]*/.exec(bare.slice(i, i + 200))[0].length;
-    if (comma[0].includes('function')) return bare[i] === '(' ? close : -1;
-    if (/^\s*(?::[^={]*)?=>/.test(bare.slice(close, close + 200))) return close;
-    if (close === i) return -1;
-    i = close;
-  }
-}
-
-/** The text without what stands between a title and its code: options and the parameters a test or suite names, used or not. */
-function withoutHeaders(titleless, bare) {
-  let text = '';
+function headerRanges(titleless, bare) {
+  const ranges = [];
+  const parameters = (open, close) => {
+    for (let i = open + 1, depth = 0, start = i, value = -1; i <= close; i++) {
+      if (i === close || (depth === 0 && bare[i] === ',')) {
+        ranges.push([start, value >= 0 && /[\p{L}_$]/u.test(bare.slice(value, i)) ? value : i]);
+        start = i + 1;
+        value = -1;
+      } else if (depth === 0 && value < 0 && bare[i] === '=' && bare[i + 1] !== '>') value = i;
+      else if ('([{'.includes(bare[i])) depth++;
+      else if (')]}'.includes(bare[i])) depth--;
+    }
+  };
   for (const { index, 0: title } of titleless.matchAll(/\0 */g)) {
-    const from = index + title.length;
-    const end = from < text.length ? -1 : headerEnd(bare, from);
-    if (end < 0) continue;
-    text += titleless.slice(text.length, from) + titleless.slice(from, end).replace(/[^\n]/g, ' ');
+    let i = index + title.length;
+    if (i < (ranges.at(-1)?.[1] ?? 0)) continue;
+    if (bare[i] === '(') {
+      const close = closing(bare, i);
+      const colon = topLevel(bare, close + 1, bare.length, ':');
+      parameters(i, close);
+      if (colon >= 0) ranges.push([close + 1, colon]);
+      continue;
+    }
+    for (;;) {
+      const next = /\s*,\s*(?:async\b\s*)?(?:function\b[^({]*)?/y;
+      next.lastIndex = i;
+      const comma = next.exec(bare);
+      if (!comma) break;
+      const start = next.lastIndex;
+      const bracket = '([{'.includes(bare[start]);
+      const end = bracket ? closing(bare, start) : start + /^[\w$]*/.exec(bare.slice(start, start + 200))[0].length;
+      const after = bracket ? end + 1 : end;
+      const arrow = /^\s*(?::[^={]*)?=>/.exec(bare.slice(after, after + 200));
+      if (bare[start] === '(' && (arrow || comma[0].includes('function'))) {
+        ranges.push([i, start]);
+        parameters(start, end);
+        if (arrow) ranges.push([after, after + arrow[0].length]);
+      } else if (arrow || (bracket && bare[start] === '{')) ranges.push([i, after]);
+      if (arrow || after === start || bare[start] === '(') break;
+      i = after;
+    }
   }
-  return text + titleless.slice(text.length);
+  return ranges;
 }
 
 /** The statements of testPieces that can be evidence of what a test checks: assert.ok(true) added to a test checks nothing. */
 export const checkingPieces = (text, path) => {
   const read = SCRIPT.test(path) || PYTHON.test(path);
-  const { pieces } = readTestFile(text, path, { headers: !read });
-  return (read ? pieces.filter(piece => !namesNothing(piece)) : pieces).map(piece => piece.map(tokenDigest));
+  const { pieces } = readTestFile(text, path, { checking: read });
+  return pieces.map(piece => piece.map(tokenDigest));
 };
 
 /**

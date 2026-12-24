@@ -124,6 +124,45 @@ test('require and import take their own condition, and a folder its main', async
     );
 });
 
+test('an entry outside the project stands for its source, one in it for itself', async t => {
+  const given = exports => ({ 'package.json': { name: 'shop', exports } });
+  const files = {
+    'index.js': '',
+    'shop.cjs': '',
+    'defaults.json': '{}',
+    'test/a.test.js': "const shop = require('shop');\n",
+  };
+  for (const [exports, expected] of [
+    [{ import: './shop.mjs', require: './defaults.json' }, []],
+    [{ import: './dist/shop.mjs', require: './dist/shop.cjs' }, ['index.js']],
+    [{ import: './shop.cjs', require: './dist/shop.cjs' }, ['shop.cjs']],
+  ])
+    assert.deepEqual(
+      await loaded(t, { ...files, ...given(exports) }),
+      { 'test/a.test.js': expected },
+      JSON.stringify(exports),
+    );
+});
+
+test('a module comes before a folder of its name', async t => {
+  const files = { 'lib.js': '', 'lib/package.json': { main: './main.js' }, 'lib/main.js': '', 'test/a.test.js': '' };
+  const { root, write } = await project(t, files);
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' }).toString().trim();
+  git('init', '-q');
+  git('add', '.');
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'base');
+  await write({
+    'lib.js': '1;',
+    'lib/main.js': '1;',
+    'test/a.test.js': "const shop = require('../lib');\ntest('a', () => shop.a());\n",
+  });
+  const result = await regressionCoverage(root, {
+    base: git('rev-parse', 'HEAD'),
+    manifest: { root, files: Object.keys(files) },
+  });
+  assert.deepEqual([result.covered, result.uncovered], [['lib.js'], ['lib/main.js']]);
+});
+
 test("a Python package's entry is its __init__.py", async t => {
   const files = {
     'src/shop/__init__.py': 'from ._cart import (\n    Cart,  # the cart\n    total,\n)\n',
@@ -275,6 +314,59 @@ test('a test whose new code names nothing is no evidence', async t => {
     await counts('tests/test_tax.py', '\n    def test_b(self, client, rate=1):\n        pass\n'),
     false,
     'fixtures',
+  );
+});
+
+test('a test renamed is no evidence, and what its parameters default to is', async t => {
+  const old = {
+    'a.js': 'exports.x = 1;\n',
+    'a.test.js': '',
+    'a.py': 'def parse(x):\n    return x\n',
+    'test_a.py': '',
+  };
+  const { root, write } = await project(t, old);
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' }).toString().trim();
+  git('init', '-q');
+  const counts = async (path, before, after) => {
+    await write({ ...old, [path]: before });
+    git('add', '.');
+    git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'base');
+    const source = path.endsWith('.py') ? 'a.py' : 'a.js';
+    await write({ [path]: after, [source]: old[source].replace('1', '2').replace('return x', 'return x + 1') });
+    return (await regressionCoverage(root, { base: git('rev-parse', 'HEAD') })).covered.includes(source);
+  };
+  const js = (title, header, body = 'assert.ok(a.x)') =>
+    `const a = require('./a');\ntest('${title}', ${header} ${body});\n`;
+  for (const header of [
+    '{ timeout: 1000 }, () =>',
+    '({ page, x: { y } }) =>',
+    '{ skip: false }, async ({ page } = {}, info: Info): Promise<void> =>',
+  ])
+    assert.equal(await counts('a.test.js', js('old', header), js('new', header)), false, header);
+  assert.equal(await counts('a.test.js', js('a', '() =>'), js('a', '(x = a.y) =>')), true, 'a default that calls');
+  const py = (header, body = 'assert result == 1') => `from a import parse\n\n\ndef ${header}:\n    ${body}\n`;
+  assert.equal(
+    await counts('test_a.py', py('test_a(result=parse("1"))'), py('test_a(result=parse(" 1 "))')),
+    true,
+    'an input',
+  );
+  assert.equal(
+    await counts(
+      'test_a.py',
+      py('test_a()'),
+      py('test_a()') + '\n\ndef test_b(client: Client, rate: int = 1, *, name="x") -> None:\n    pass\n',
+    ),
+    false,
+    'no input',
+  );
+  const own = "const a = require('./a');\n";
+  const text = own + "test('b', () => {\n  const { constructor } = a;\n  constructor.name.valueOf();\n});\n";
+  assert.equal(await counts('a.test.js', own, text), true, 'a name every object has');
+  const harness = "class Harness {\n  #a = require('./a');\n  get x() { return this.#a.x; }\n}\n";
+  assert.equal(
+    await counts('a.test.js', harness, harness + "test('x', () => assert.equal(new Harness().x, 2));\n"),
+    true,
+    'a private field',
   );
 });
 

@@ -166,8 +166,10 @@ export function onlyTypesDiffer(before, now, path) {
 
 // A program can print its docstrings, as click, typer and fire do for help, or read its options from them, as docopt does.
 const READS_DOCSTRINGS = /\b(?:__doc__|getdoc|docopt|click|typer|fire)\b/;
-// From >>> to the next blank line, or the docstring's end.
-const EXAMPLE = />>>[^]*?(?=\n[ \t]*\n|$)/g;
+// From a line's >>> to the next blank line, or the docstring's end. The text starts with the docstring's quotes.
+const EXAMPLE = /(?<=^[ \t]*|^(?:"""|'''|["'])[ \t]*)>>>[^]*?(?=\n[ \t]*\n|(?![^]))/gm;
+// Past this length a header with a bracket left open is given up; its docstring then counts as behavior.
+const MAX_HEADER = 2000;
 const PYTHON_HEADER = /^[ \t]*(?:async[ \t]+def|def|class)\b/gm;
 /** A Python text with its comments and what is in its strings blanked, at the same offsets, and where each string ends. */
 export function blankPython(text) {
@@ -203,7 +205,7 @@ function withoutDocstrings(text, path) {
   // A docstring is the first statement of the file, or after the colon that ends the line of a def or class.
   const starts = [0];
   for (const { index, 0: head } of bare.matchAll(PYTHON_HEADER))
-    for (let i = index + head.length, depth = 0; i < bare.length; i++) {
+    for (let i = index + head.length, depth = 0; i < Math.min(bare.length, index + MAX_HEADER); i++) {
       if ('([{'.includes(bare[i])) depth++;
       else if (')]}'.includes(bare[i])) depth--;
       else if (depth === 0 && (bare[i] === ':' || bare[i] === '\n')) {

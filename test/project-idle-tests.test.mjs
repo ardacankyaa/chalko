@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { captureBaseline, evaluate } from '../src/evaluate/evaluate.mjs';
 import { discover } from '../src/project/discovery.mjs';
-import { weakenedTests } from '../src/project/test-expectations.mjs';
+import { expectationsOf, weakenedTests } from '../src/project/test-expectations.mjs';
 import { installHashes } from '../src/project/validators.mjs';
 
 /** What is reported when files become edited (null deletes one), with Git and with a prompt snapshot, which have to agree. */
@@ -527,6 +527,25 @@ test('a name for a skip is that name in its own scope, called as a test is', asy
     report('a.test.js', { skipped: 1 }),
     'a table that is not called',
   );
+});
+
+test('a var keeps its name for the whole function, and many suites with a name of their own are read at once', async t => {
+  const from = (before, after) => weakened(t, { 'a.test.js': before }, { 'a.test.js': after });
+  const given = value =>
+    `if (win) {\n  var run = ${value};\n} else {\n  var run = test;\n}\nrun('read', () => assert.ok(read()));\n`;
+  assert.deepEqual(await from(given('test'), given('test.skip')), report('a.test.js', { skipped: 1 }));
+  const inside = value =>
+    "const run = test;\nrun('a', a);\nfunction b(): void {\n  for (const x of y) { var run = " +
+    value +
+    "; }\n  run('b', b);\n}\n";
+  assert.deepEqual(await from(inside('test'), inside('test.skip')), report('a.test.js', { skipped: 1 }));
+  const started = performance.now();
+  const text = Array.from(
+    { length: 1500 },
+    (_, i) => `describe('suite ${i}', () => {\n  const run = test.skip;\n  run('case', foo);\n});\n`,
+  ).join('');
+  assert.equal(expectationsOf(text, 'a.test.js').skips, 1500);
+  assert.ok(performance.now() - started < 10_000);
 });
 
 test('a renamed skip is the one test under another title, not another test or condition', async t => {

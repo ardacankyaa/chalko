@@ -23,9 +23,12 @@ function depthOf(line) {
 
 // Which comments a file's language has. # starts one in Python, Ruby and shell, and -- in Lua, SQL and Haskell; there // is not
 // a comment (it is floor division in Python and Lua). PHP has both // and #. The C family, and any other file, has // and /* */.
-// In every language a line that starts with # or -- is a comment, except a #[ or #![ attribute such as Rust's #[ignore].
+// In every language a line that starts with # or -- is a comment, except a #[ or #![ attribute such as Rust's #[ignore], and in
+// JavaScript and TypeScript, where #total = 1 is a private field: only #! on the first line is one there.
 const HASH_COMMENTS = /\.(?:py|pyi|rb|sh|bash|zsh|ps1|r|pl|pm|ex|exs|jl|nim|cr|coffee|ya?ml|toml|tcl)$/i;
 const DASH_COMMENTS = /\.(?:lua|sql|hs|elm|adb|ads)$/i;
+
+const SCRIPT = /\.[cm]?[jt]sx?$/i;
 
 export function syntaxOf(path) {
   const hashOnly = HASH_COMMENTS.test(path);
@@ -44,12 +47,14 @@ export const SAME_QUOTES = /\.(?:[cm]?[jt]sx?|pyi?)$/i;
 // the quote itself stays, so { skip: 'reason' } is still a skip.
 export function withoutComments(text, path, { strings = true } = {}) {
   const { slashes, hash, hashOnly, dash } = syntaxOf(path);
+  const script = SCRIPT.test(path);
   const lineStart = i => /^[ \t]*$/.test(text.slice(text.lastIndexOf('\n', i - 1) + 1, i));
   const lineComment = i => {
     const ch = text[i];
     if (ch === '/') return slashes && text[i + 1] === '/';
     if (ch === '#') {
       if (hashOnly) return true;
+      if (script) return i === 0 && text[1] === '!';
       if (ATTRIBUTE.test(text.slice(i, i + 3))) return false;
       return lineStart(i) || (hash && (i === 0 || /\s/.test(text[i - 1])));
     }

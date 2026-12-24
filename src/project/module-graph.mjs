@@ -68,8 +68,11 @@ function resolver(files, packages = []) {
   const at = path => {
     if (path === null) return [];
     if (path && exact.has(path)) return [path];
+    // As Node.js resolves it: lib.js, then the folder lib by its package.json, then lib/index.js.
+    const found = byKey.get(path);
     const own = byFolder.get(path)?.main;
-    return own?.length ? own : (byKey.get(path) ?? byKey.get(path.replace(/\.[^./]+$/, '')) ?? []);
+    if (own && !found?.some(file => folderOf(file) !== path)) return own;
+    return found ?? byKey.get(path.replace(/\.[^./]+$/, '')) ?? [];
   };
   return (file, { specifier, loader }, any = false) => {
     if (specifier.startsWith('.')) return at(resolvePath(folderOf(file), specifier));
@@ -152,22 +155,27 @@ export async function readPackages(files, read) {
     const { exports: given } = data;
     const paths = given && typeof given === 'object' && Object.keys(given).some(key => key.startsWith('.'));
     const built = Boolean(given || data.main || data.module);
-    // An entry can be a build's output, which is not in the project: its source is the index of the package or of its folder.
-    const orSource = found => {
+    // An entry can be a build's output, which is not in the project: its source is then the package's other entry, or the index
+    // of the package or of its folder. One that is in the project and no module, such as a JSON file, loads nothing.
+    const missing = value => !value || (typeof value === 'string' && !exact.has(resolvePath(folder, value) ?? ''));
+    const orSource = (found, other = []) => {
+      if (!found.length) found = other;
       for (const place of built ? ['', 'src', 'lib'] : [''])
         if (!found.length) found = byKey.get(resolvePath(folder, place)) ?? [];
       return found;
     };
     // A folder is loaded by main, whatever exports says; so is a package without exports.
-    const named = target(data.main);
-    const main = orSource(named.length ? named : target(data.module));
+    const main = target(data.main).length || !missing(data.main) ? target(data.main) : orSource(target(data.module));
     const entryOf = value => ({
       import: target(exportedPath(value, 'import')),
       require: target(exportedPath(value, 'require')),
     });
-    const own = entryOf(paths ? given['.'] : given);
+    const dot = paths ? given['.'] : given;
+    const own = entryOf(dot);
+    const chosen = (loader, other) =>
+      missing(exportedPath(dot, loader)) ? orSource(own[loader], own[other]) : own[loader];
     const entry = given
-      ? { import: orSource(own.import), require: orSource(own.require) }
+      ? { import: chosen('import', 'require'), require: chosen('require', 'import') }
       : { import: main, require: main };
     /** @type {Map<string, Entry>} */
     const subpaths = new Map(
