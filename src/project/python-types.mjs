@@ -125,7 +125,9 @@ const READS = new RegExp(
     ')\\b',
   'mu',
 );
-const DISPATCHES = /(?<!@[\w. \t]*)\.\s*register\b/;
+const DISPATCHES = /(?<!@[\w. \t]*)\.\s*register\b|@[\w. \t]*\.[ \t]*register[ \t]*(?:#[^\n]*)?\n\s*(?:#[^\n]*\n\s*)*@/;
+// A dataclass without a constructor of its own has in its docstring the types of the one it inherits.
+const INHERITS = /\bdataclass\s*\([^)]*\binit\s*=\s*False\b/;
 const COMPILES = /\b(?:mypyc|cython)\b/i;
 
 // Code that can find an imported name without writing it as code.
@@ -203,8 +205,11 @@ export function feltElsewhere(sources, path, names) {
   const python = files.filter(([file]) => isPython(file));
   return (
     files.some(([file, text]) => readsTypes(text, file) || shadows(file, sources)) ||
+    (python.some(([, text]) => INHERITS.test(text)) &&
+      python.some(([, text]) => /\.\s*__doc__\b|\bgetdoc\b/.test(text))) ||
     // show.register(one) takes the class to dispatch on from the annotation in one, under any name that show.register is given, and
-    // each can be in a file of its own. As a decorator it is one Chalko does not know.
+    // each can be in a file of its own. As a decorator it is one Chalko does not know, but
+    // under it another, such as functools.wraps, may bring the annotations of a function elsewhere.
     (python.some(([, text]) => /\bsingledispatch(?:method)?\b/.test(text)) &&
       python.some(([, text]) => DISPATCHES.test(text))) ||
     python.some(([file, text]) => file !== path && names.some(name => takesName(text, name)))
@@ -348,6 +353,18 @@ function stringsEnd(source, ends) {
   return true;
 }
 
+/** Whether a string is not the first statement of its scope, and so no docstring, but would be without the types before it. */
+function movesDocstring(statements) {
+  return statements.some(({ text, parent }, index) => {
+    const before = statements.slice(parent + 1, index);
+    return (
+      before.length > 0 &&
+      /^[ \t]*[rRuU]?["']/.test(text) &&
+      before.every(({ text }) => [STATEMENT_IMPORT, ANNOTATED, CHECKING].some(form => form.test(text)))
+    );
+  });
+}
+
 /** The code of a Python file without its types, and the names of types it imports without use, each with its origin. Null for
  * another file and one this cannot take apart. */
 function withoutTypes(text, path) {
@@ -355,7 +372,7 @@ function withoutTypes(text, path) {
   const whole = text.replace(/\r\n?/g, '\n');
   const original = blanked(whole);
   const lines = statementsOf(original.bare, original.ends);
-  if (!lines || !wellFormed(lines) || !stringsEnd(whole, original.ends)) return null;
+  if (!lines || !wellFormed(lines) || !stringsEnd(whole, original.ends) || movesDocstring(lines)) return null;
   const source = withoutDocstrings(text) ?? whole;
   const { bare, ends } = blanked(source);
   const statements = statementsOf(bare, ends);
@@ -778,7 +795,10 @@ function typesIn(file) {
       );
       if (known.includes('builtins.property')) properties.add(property);
       const header = headerTypes(file, start + def[0].length, end);
-      const read = around?.read || known.some(name => name !== 'property' && !PLAIN_DECORATORS.has(name ?? ''));
+      // The docstring that a dataclass gets has the types of its constructor.
+      const shown = around?.keep && /^__(?:init|new)__$/.test(def[1]);
+      const read =
+        shown || around?.read || known.some(name => name !== 'property' && !PLAIN_DECORATORS.has(name ?? ''));
       if (!header || read) {
         kept = true;
         continue;

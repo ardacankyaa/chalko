@@ -809,6 +809,31 @@ const CHANGED = [
     '',
     { 'user.py': "import cart\ndef has(mod, name): return hasattr(mod, name)\nx = has(cart, 'A' + 'ny')\n" },
   ],
+  [
+    'wrapped handler under register',
+    "from functools import singledispatch, wraps\ncalls = []\n@singledispatch\ndef render(x): return 'default'\ndef render_id(x: int): return f'#{x}'\ndef install(handler):\n    @render.register\n    @wraps(handler)\n    def logged(x):\n        calls.append(handler.__name__)\n        return handler(x)\ninstall(render_id)\n",
+    "from functools import singledispatch, wraps\ncalls = []\n@singledispatch\ndef render(x): return 'default'\ndef render_id(x: str): return f'#{x}'\ndef install(handler):\n    @render.register\n    @wraps(handler)\n    def logged(x):\n        calls.append(handler.__name__)\n        return handler(x)\ninstall(render_id)\n",
+  ],
+  [
+    'future import displaces cli docstring',
+    "'''Show cart totals.'''\nimport argparse\nparser = argparse.ArgumentParser(description=__doc__)\n",
+    "from __future__ import annotations\n'''Show cart totals.'''\nimport argparse\nparser: argparse.ArgumentParser = argparse.ArgumentParser(description=__doc__)\n",
+  ],
+  [
+    'explicit dataclass constructor',
+    'from dataclasses import dataclass\n@dataclass(init=False)\nclass Item:\n    qty: int\n    def __init__(self, qty):\n        self.qty = int(qty)\nusage = Item.__doc__\n',
+    'from dataclasses import dataclass\n@dataclass(init=False)\nclass Item:\n    qty: int\n    def __init__(self, qty: str):\n        self.qty = int(qty)\nusage = Item.__doc__\n',
+  ],
+  [
+    'import before the docstring of a function',
+    'def f(x):\n    """Adds."""\n    return x\nd = f.__doc__\n',
+    'def f(x):\n    from typing import Any\n    """Adds."""\n    return x\nd = f.__doc__\n',
+  ],
+  [
+    'constructor that a dataclass inherits',
+    'from dataclasses import dataclass\nclass Base:\n    def __init__(self, a): self.a = a\n@dataclass(init=False)\nclass A(Base):\n    a: int\nd = A.__doc__\n',
+    'from dataclasses import dataclass\nclass Base:\n    def __init__(self, a: str): self.a = a\n@dataclass(init=False)\nclass A(Base):\n    a: int\nd = A.__doc__\n',
+  ],
 ];
 test('a change that looks like one to types but is felt when the program runs is behavior', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-types-')));

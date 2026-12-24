@@ -291,7 +291,8 @@ annotations when it loads the file, and programs can read them. Chalko leaves a 
 can feel it, so a type still counts:
 
 - in the body of a class that makes fields of its annotations, such as a dataclass, `NamedTuple`, `TypedDict` or `Protocol`, or
-  that has a base or a decorator Chalko does not know to leave them alone, such as a model or an enum;
+  that has a base or a decorator Chalko does not know to leave them alone, such as a model or an enum. The types of such a
+  class's `__init__` and `__new__` count too;
 - on a function with a decorator that may read it, such as `@app.get("/")`. `@property`, `@lru_cache` and other common ones of
   the standard library do not, when the file imports them from there;
 - when it runs something, as `Annotated[int, Gt(1)]` does;
