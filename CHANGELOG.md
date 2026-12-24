@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.1.1 (2026-12-24)
+
+### Fixed
+
+- A new test that only calls its assertion library is no evidence for a behavior change, whatever name it calls it by:
+  `require('assert').ok(true)`, or `ok(true)` after `const { ok } = require('assert')`. The same holds for an import of a test
+  library alone, such as `import pytest`, and for a Python test class that names no class of the project. With 2.1.0 a change
+  beside such a test could be Verified; 2.0.5 reported some of them, because it did not see that the test file uses the
+  package.
+
 ## 2.1.0 (2026-12-24)
 
 Tests that are still there but no longer check what they did are reported: assertions that can no longer fail, and cases

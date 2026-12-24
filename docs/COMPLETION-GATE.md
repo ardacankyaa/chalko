@@ -243,8 +243,10 @@ were is not new evidence: a test renamed, emptied, reordered or reformatted, cop
 another test file, a call or an item deleted from it, and a test file renamed or moved, do not count for a behavior
 change, wherever on its line the deleted code was. So of two calls of `total([1, 2])`, one cut down to `total([1])`,
 removed or moved adds nothing. In JavaScript, TypeScript and Python, new code that names nothing adds nothing either, such
-as an empty test or `assert.ok(true)`. A test's options and the names and types of its parameters are no code of its own; what a
-parameter defaults to is. Only those files are compared, so a test copied from a test file the session left
+as an empty test or `assert.ok(true)`. What a file takes from its test or assertion library is not such a name: importing
+`pytest` or `node:assert` adds nothing, and neither does `ok(true)` after `const { ok } = require('assert')`. A value the test
+makes itself is one, so `const x = 1` with an assertion on `x` counts although it checks no product code. A test's options and
+the names and types of its parameters are no code of its own; what a parameter defaults to is. Only those files are compared, so a test copied from a test file the session left
 unchanged counts as new.
 A relative path is read as the file it names, so an import that follows a moved test file to its new folder is not new.
 A new assertion, input, expectation or call, and a new test, count, in an existing test file or a new one, and so does

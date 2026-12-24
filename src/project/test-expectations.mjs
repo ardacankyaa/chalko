@@ -758,14 +758,22 @@ function readTestFile(text, path, { checking = false } = {}) {
   const starts = [];
   let pieces = piecesOf(titleless, path, quotes, starts);
   if (checking) {
-    const headers = headerRanges(titleless, bare);
+    const aside = [...headerRanges(titleless, bare), ...libraryRanges(code, bare, path)].sort((a, b) => a[0] - b[0]);
     let k = 0;
     // The tokens come in the order of the text.
-    const inHeader = at => {
-      while (k < headers.length && headers[k][1] <= at) k++;
-      return k < headers.length && headers[k][0] <= at;
+    const asideAt = at => {
+      while (k < aside.length && aside[k][1] <= at) k++;
+      return k < aside.length && aside[k][0] <= at ? aside[k] : null;
     };
-    pieces = pieces.filter((piece, i) => !namesNothing(piece.filter((_, j) => !inHeader(starts[i][j]))));
+    pieces = pieces.filter((piece, i) => {
+      let asserts = false;
+      const named = piece.filter((_, j) => {
+        const range = asideAt(starts[i][j]);
+        if (range?.[2]) asserts = true;
+        return !range;
+      });
+      return !namesNothing(named, asserts);
+    });
   }
   const tests = spans.map(({ name, start, end, body }) => ({
     name,
@@ -977,7 +985,7 @@ export const testPieces = (text, path = '') => readTestFile(text, path).pieces.m
 
 // Words a test has whatever it tests: those that declare it, those of the language and the assertion's own.
 const DECLARING =
-  /^(?:test|it|describe|suite|context|specify|async|await|function|def|return|pass|not|true|false|null|undefined|None|True|False)$/;
+  /^(?:test|it|describe|suite|context|specify|async|await|function|def|class|return|pass|not|true|false|null|undefined|None|True|False)$/;
 const ASSERTING = /^(?:assert|expect)$/;
 // The methods of self and t that assert. Another name leads to what is tested: self.client, t.context.
 const ASSERT_METHODS = new Map([
@@ -989,9 +997,11 @@ const ASSERT_METHODS = new Map([
 ]);
 const LITERAL_TOKEN = /^(?:['"`\d]|\.\d)/;
 
-/** Whether a statement of a JavaScript or Python test names nothing but the test: test('a', () => and assert.ok(true) do. */
-function namesNothing(piece) {
-  let asserts = false;
+/**
+ * Whether a statement of a JavaScript or Python test names nothing but the test: test('a', () => and assert.ok(true) do. asserts
+ * tells that it calls an assertion by a name that was left out of the piece (libraryRanges).
+ */
+function namesNothing(piece, asserts) {
   for (let i = 0; i < piece.length; i++) {
     const token = piece[i];
     if (!/^[\p{L}_$]/u.test(token)) continue;
@@ -1002,6 +1012,68 @@ function namesNothing(piece) {
     else if (!DECLARING.test(token)) return false;
   }
   return asserts || !piece.some(token => LITERAL_TOKEN.test(token));
+}
+
+// Libraries a test is written with. What a file takes from them is the test's, not the product's. A runner's own names can hand
+// the test an input, as vi.mock('./rate.js') does, so only a call of an assertion library makes the literals beside it no evidence.
+const ASSERTION_LIBRARY = /^(?:(?:node:)?assert(?:\/strict)?|chai|expect|power-assert|should|uvu\/assert)$/;
+const TEST_LIBRARY =
+  /^(?:node:test|vitest|@jest\/globals|bun:test|mocha|ava|tape|tap|uvu|jasmine|sinon|pytest|unittest(?:\.\w+)*)$/;
+const isLibrary = name => ASSERTION_LIBRARY.test(name) || TEST_LIBRARY.test(name);
+
+/**
+ * The code that only brings in or names a test library, as ranges [start, end, asserts]: its imports, and each use of a name they
+ * give. In `ok(total)` after `import { ok } from 'node:assert'` that is ok, which leaves total.
+ */
+function libraryRanges(code, bare, path) {
+  const ranges = [];
+  const names = new Map();
+  // The name each item of a list binds: the last word of `a`, `a as b`, `a: b` and `* as a`.
+  const bind = (list, asserts) => {
+    for (const item of list.split(/[{}(),]/)) {
+      const name = /([\p{L}_$][\w$]*)\s*$/u.exec(item)?.[1];
+      if (name) names.set(name, asserts);
+    }
+  };
+  const all = pattern => code.matchAll(pattern);
+  if (PYTHON.test(path)) {
+    for (const { index, 0: line, 1: module, 2: list } of all(
+      /^[ \t]*from[ \t]+([\w.]+)[ \t]+import[ \t]+(\([^()]*\)|[^\n;(]+)/gm,
+    )) {
+      if (!isLibrary(module)) continue;
+      ranges.push([index, index + line.length, false]);
+      bind(list, false);
+    }
+    for (const { index, 0: line, 1: list } of all(/^[ \t]*import[ \t]+([\w., \t]+)/gm)) {
+      const items = list.split(',').map(item => /^\s*([\w.]+)(?:\s+as\s+(\w+))?/.exec(item) ?? []);
+      const library = items.filter(([, module]) => module && isLibrary(module));
+      for (const [, module, alias] of library) names.set(alias ?? module.split('.')[0], false);
+      if (library.length === items.length) ranges.push([index, index + line.length, false]);
+    }
+  } else {
+    for (const { index, 0: line, 1: list, 2: module } of all(
+      /^[ \t]*import\s+(?:([^'"`;=()]{1,2000}?)\s*from\s*)?['"]([^'"\n]+)['"]/gm,
+    )) {
+      if (!isLibrary(module)) continue;
+      ranges.push([index, index + line.length, ASSERTION_LIBRARY.test(module)]);
+      bind(list ?? '', ASSERTION_LIBRARY.test(module));
+    }
+    for (const { index, 0: line, 1: list, 2: module } of all(
+      /\b(?:const|let|var|import)\s+([\w$]+|\{[^{}]{1,2000}\})\s*=\s*require\(\s*['"]([^'"\n]+)['"]\s*\)(?:\.\w+(?!\s*\())*/g,
+    )) {
+      if (!isLibrary(module)) continue;
+      ranges.push([index, index + line.length, ASSERTION_LIBRARY.test(module)]);
+      bind(list, ASSERTION_LIBRARY.test(module));
+    }
+    for (const { index, 0: call, 1: module } of all(/\brequire\(\s*['"]([^'"\n]+)['"]\s*\)/g))
+      if (isLibrary(module)) ranges.push([index, index + call.length, ASSERTION_LIBRARY.test(module)]);
+  }
+  if (names.size) {
+    const list = [...names.keys()].map(name => name.replaceAll('$', '\\$')).join('|');
+    for (const { index, 0: name } of bare.matchAll(new RegExp('(?<![\\w$.])(?:' + list + ')(?![\\w$])', 'g')))
+      ranges.push([index, index + name.length, names.get(name)]);
+  }
+  return ranges;
 }
 
 /**
@@ -1029,6 +1101,8 @@ function headerRanges(titleless, bare) {
   for (const { index, 0: title } of titleless.matchAll(/\0 */g)) {
     let i = index + title.length;
     if (i < (ranges.at(-1)?.[1] ?? 0)) continue;
+    // What a Python test class inherits from is no parameter: it can bring tests with it.
+    if (/\bclass\s*$/.test(bare.slice(Math.max(0, index - 20), index))) continue;
     if (bare[i] === '(') {
       const close = closing(bare, i);
       const colon = topLevel(bare, close + 1, bare.length, ':');
