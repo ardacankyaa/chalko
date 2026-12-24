@@ -404,21 +404,23 @@ function withoutTypes(text, path) {
   const rest = edited(source, [...edits, ...imports.map(({ start, end }) => ({ from: start, to: end, by: '' }))]);
   const used = namesIn(rest);
   const looksUp = LOOKS_UP.test(bare) || seesModules(bare);
-  const abc = /\.\s*abc\b/.test(blanked(rest).bare);
+  // import collections alone does not load collections.abc, so code that looks for it there, also as getattr(collections, "abc"),
+  // may count on an import of typing.
+  const abc =
+    /\.\s*abc\b/.test(blanked(rest).bare) ||
+    (used.has('abc') && imports.some(({ text }) => /^[ \t]*import\b[^]*\bcollections\b/.test(text)));
   /** @type {{ name: string, origin: string, from: number, indent: string }[]} */
   const dropped = [];
-  const needed = imports.map(({ start, end, text, parent }) => {
+  const needed = imports.map(({ start, end, text }) => {
     /** @type {[string, string][]} */
     const unused = [];
     const by = usedImport(text, used, kept, unused, looksUp, abc);
     const indent = /^[ \t]*/.exec(text)?.[0] ?? '';
-    // What a function imports is in no module for others to take.
-    if (parent < 0)
-      for (const [name, origin] of unused) {
-        dropped.push({ name, origin, from: start, indent });
-        // Any import of these modules loads collections.abc.
-        if (/^(?:typing|collections)\b/.test(origin)) dropped.push({ name: ABC, origin: ABC, from: start, indent });
-      }
+    for (const [name, origin] of unused) {
+      dropped.push({ name, origin, from: start, indent });
+      // Any import of these modules loads collections.abc.
+      if (/^(?:typing|collections)\b/.test(origin)) dropped.push({ name: ABC, origin: ABC, from: start, indent });
+    }
     return { from: start, to: end, by };
   });
   const codeWith = more => {
@@ -862,8 +864,9 @@ function typesIn(file) {
     }
     if (STATEMENT_IMPORT.test(text)) {
       const statement = importOf(text);
-      // In a class it makes a member, which a Protocol or an enum counts.
-      if (statement && !around) imports.push(statements[index]);
+      // In a class it makes a member, which a Protocol or an enum counts. In a function it can be what loads typing, at a moment
+      // that other code sees, so it stays.
+      if (statement && parent < 0) imports.push(statements[index]);
       continue;
     }
     if (text.includes(';')) continue;

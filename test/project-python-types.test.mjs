@@ -168,6 +168,11 @@ test('an overload stub is code, whose types can change', () => {
 });
 
 test('types of more forms are no behavior', () => {
+  alike(
+    'import abc\nfrom typing import Any\nclass A(abc.ABC): ...\n',
+    'import abc\nclass A(abc.ABC): ...\n',
+    'the module abc',
+  );
   for (const type of [
     'Literal[True, None, -1]',
     'AsyncGenerator[int, None]',
@@ -907,6 +912,31 @@ const CHANGED = [
     'object of a method given another value',
     'class A:\n    def f(self):\n        for self in (): pass\n        self = None if 0 else 1\n        del self\n        return 1\n',
     'class A:\n    def f(self):\n        for self in (): pass\n        self = None if 0 else 1\n        del self\n        self.a: int\n        return 1\n',
+  ],
+  [
+    'a local type import affects mapping detection in another file',
+    'def load():\n    from typing import Any\n    options: dict[str, Any] = {}\n    return options\n',
+    'def load():\n    options = {}\n    return options\n',
+    {
+      'consumer.py':
+        'import collections\nfrom cart import load\ndef is_mapping(value):\n    try:\n        return isinstance(value, collections.abc.Mapping)\n    except AttributeError:\n        return isinstance(value, dict)\nsettings = collections.UserDict(load())\nresult = is_mapping(settings)\n',
+    },
+  ],
+  [
+    'an unused type import changes a mapping fallback in the same module',
+    'import collections\nfrom typing import Any\noptions: dict[str, Any] = {}\nabc = getattr(collections, "abc", None)\nMapping = abc.Mapping if abc else dict\nresult = isinstance(collections.UserDict(options), Mapping)\n',
+    'import collections\noptions = {}\nabc = getattr(collections, "abc", None)\nMapping = abc.Mapping if abc else dict\nresult = isinstance(collections.UserDict(options), Mapping)\n',
+  ],
+  [
+    'a local import changes a startup dependency report',
+    'def load():\n    from typing import Any\n    options: dict[str, Any] = {}\n    return options\n',
+    'def load():\n    options = {}\n    return options\n',
+    { 'consumer.py': "import sys\nimport cart\ncart.load()\nloaded = 'typing' in sys.modules\n" },
+  ],
+  [
+    'mapping looked for under another name of collections',
+    'import collections as c\nfrom typing import Any\nx = hasattr(c, "abc")\n',
+    'import collections as c\nx = hasattr(c, "abc")\n',
   ],
 ];
 test('a change that looks like one to types but is felt when the program runs is behavior', async t => {
