@@ -77,6 +77,9 @@ files it changed, before you upgrade. See
   read as a new skip. A test changed from `test(…)` to `testOnUnix(…)` is now reported as newly skipped; one that is new is
   not, where the file had the name before.
 - A skipped test that is renamed and otherwise the same is no longer reported as newly skipped.
+- In JavaScript and TypeScript, a line that starts with a private field or method, such as `#total = 1`, is read. It was taken
+  for a comment. A helper method named for what it asserts, such as `assertValid(x) { … }`, is read as the assertions it holds,
+  so adding one to it is no longer an assertion changed.
 
 ## 2.0.5 (2026-12-23)
 
