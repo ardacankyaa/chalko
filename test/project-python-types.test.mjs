@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { discover } from '../src/project/discovery.mjs';
 import { installHashes } from '../src/project/validators.mjs';
-import { readsAnnotations, takesName, typeChange } from '../src/project/python-types.mjs';
+import { feltElsewhere, typeChange } from '../src/project/python-types.mjs';
 import { regressionCoverage } from '../src/project/regression.mjs';
 
+const reads = (text, path = 'a.py') => feltElsewhere(new Map([[path, text]]), 'a.py', []);
+const takes = (text, name) => feltElsewhere(new Map([['user.py', text]]), 'cart.py', [name]);
 const same = (before, now) => typeChange(before, now, 'cart.py') !== null;
 const alike = (before, now, why) => {
   assert.equal(same(before, now), true, why ?? now);
@@ -76,23 +78,14 @@ class Cart:
         return sum(found) * self.rate
 
 
-@t.overload
-def load(path: str) -> Cart: ...
-@t.overload
-def load(path: bytes, mode: t.Literal["r", "w"]) -> Cart: ...
 def load(path: str | bytes, mode: t.Literal["r", "w"] = "r") -> Cart:
     return Cart(re.split(",", path))
 `;
 
-test('types added to a Python file, with the imports and stubs only they use, are no behavior', () => {
+test('types added to a Python file, with the imports only they use, are no behavior', () => {
   alike(CART, TYPED);
   alike(TYPED, TYPED.replace('Iterable[int],', 'Callable[[int], str] | None,'));
   alike('def f(a, b):\n    return a\n', 'def f(\n    a: int,\n    b: str,\n):\n    return a\n', 'a wrapped header');
-  alike(
-    'A = "a" + "b"\n',
-    'from typing import Final\nA: Final = (\n    "a" + "b"  # why\n)\n',
-    'brackets a formatter adds around a value',
-  );
   alike('import typing\nx = 1\n', 'x = 1\n', 'an unused import of a type module');
   alike('from typing import Any, cast\ny = cast(int, 1)\n', 'from typing import cast, IO\ny = cast(int, 1)\n');
   alike(
@@ -168,28 +161,28 @@ test('a block for type checkers with an else, or in a file that sets the flag, m
   alike(unset, unset.replace('Any', 'Any, IO'));
 });
 
-test('an overload without the function it describes stays', () => {
-  const only = 'class Load(Protocol):\n    @overload\n    def load(self, a: int) -> int: ...\n';
-  apart(only, 'class Load(Protocol):\n    pass\n');
-  apart(only + 'def load(): ...\n', 'class Load(Protocol):\ndef load(): ...\n', 'a function of another block');
+test('an overload stub is code, whose types can change', () => {
+  const load = stub => `from typing import overload\n${stub}def load(a=1): ...\n`;
+  apart(load(''), load('@overload\ndef load() -> int: ...\n'));
+  alike(load('@overload\ndef load(a: int) -> int: ...\n'), load('@overload\ndef load(a: str) -> str: ...\n'));
 });
 
-test('an overload that Python cannot read stays', () => {
-  const load = stub => `from typing import overload\n@overload\n${stub}: ...\ndef load(a=1): ...\n`;
-  alike(load('def load() -> int'), load('def load(a: int, *, b: str = "") -> int'));
-  for (const stub of [
-    'def load(: int)',
-    'def load(a, , b)',
-    'def load(a, : int = 1)',
-    'def load(a, = 1)',
-    'def load(a=1, b)',
-    'def load(a, a)',
-    'def load(**a, b)',
-    'def load(*)',
-    'def load(None)',
-    'def load: int()',
+test('types of more forms are no behavior', () => {
+  for (const type of [
+    'Literal[True, None, -1]',
+    'AsyncGenerator[int, None]',
+    'range | None',
+    'Dict[str, List[int]]',
+    'Item | None',
   ])
-    apart(load('def load() -> int'), load(stub), stub);
+    alike(
+      'from typing import AsyncGenerator, Dict, List, Literal\nclass Item: ...\ndef f(a): ...\n',
+      `from typing import AsyncGenerator, Dict, List, Literal\nclass Item: ...\ndef f(a: ${type}): ...\n`,
+      type,
+    );
+  const node = type => `from dataclasses import dataclass\n@dataclass\nclass Node:\n    children: ${type}\n`;
+  alike(node('list'), node('list["Node"]'), 'a dataclass looks at the outermost name');
+  apart(node('list'), node('"list[Node]"'), 'a text may name what it does look at');
 });
 
 test('None, True and False are no names', () => {
@@ -204,9 +197,15 @@ test('None, True and False are no names', () => {
 test('a type that raises when Python evaluates it stays, unless it is kept as text', () => {
   const file = (type, future = '') =>
     `${future}import decimal\nimport typing as t\nfrom .money import Money\nsize = 1\nclass Box: ...\ndef f(a${type}): ...\n`;
-  for (const type of ['Money | None', 'Box | int', 'list[Box]', 't.Dict[str, Box]', '"Later"', 't.Callable[..., Box]'])
+  for (const type of ['Money', 'Box | int', 'list[Box]', 't.Dict[str, Box]', '"Later"', 't.Callable[..., Box]'])
     alike(file(''), file(': ' + type), type);
   const raising = [
+    'None | None',
+    't.List[t.Union]',
+    't.Tuple[t.Protocol, ...]',
+    't.Optional[t.ClassVar[int]]',
+    'Money | None',
+    't.Optional[Money]',
     'decimal | None',
     'size | None',
     'Later',
@@ -287,11 +286,11 @@ test('a project that reads its types is told by what it names', () => {
     'import torch\nfast = torch.jit.script(net)\n',
     'from functools import singledispatch\nshow.register(one)\n',
   ])
-    assert.equal(readsAnnotations(text, 'a.py'), true, text);
-  assert.equal(readsAnnotations('requires = ["hatchling", "hatch-mypyc"]\n', 'pyproject.toml'), true);
+    assert.equal(reads(text), true, text);
+  assert.equal(reads('requires = ["hatchling", "hatch-mypyc"]\n', 'pyproject.toml'), true);
   for (const text of ['import os\n', '# like pydantic\n', 'from __future__ import annotations\n', 'x.type\n'])
-    assert.equal(readsAnnotations(text, 'a.py'), false, text);
-  assert.equal(readsAnnotations('dependencies = ["requests"]\n', 'pyproject.toml'), false);
+    assert.equal(reads(text), false, text);
+  assert.equal(reads('dependencies = ["requests"]\n', 'pyproject.toml'), false);
 });
 
 async function project(t, files) {
@@ -500,6 +499,100 @@ const CHANGED = [
     'x = int\ndef f():\n    global x\n    return x\n',
     'x = int\ndef f():\n    n: x\n    global x\n    return x\n',
   ],
+  [
+    'skipped version branch',
+    'import sys\nif sys.version_info < (3, 11):\n    from typing import List\ndef f(x): return x\n',
+    'import sys\nif sys.version_info < (3, 11):\n    from typing import List\ndef f(x: List[int]): return x\n',
+  ],
+  [
+    'trailing comma in optional',
+    'from typing import Optional\ndef f(x): return x\n',
+    'from typing import Optional\ndef f(x: Optional[\n    int,\n]): return x\n',
+  ],
+  [
+    'implicit abc import',
+    'from collections.abc import Iterable\nimport collections\nok = isinstance([], collections.abc.Sequence)\n',
+    'import collections\nok = isinstance([], collections.abc.Sequence)\n',
+  ],
+  [
+    'local annotation captures t',
+    'def make(T):\n    def f():\n        items = []\n        return items\n    return f\n',
+    'def make(T):\n    def f():\n        items: list[T] = []\n        return items\n    return f\n',
+  ],
+  [
+    'sized subscript',
+    'from collections.abc import Sized\ndef f(x): return len(x)\n',
+    'from collections.abc import Sized\ndef f(x: Sized[int]): return len(x)\n',
+  ],
+  [
+    'later local class',
+    'class Item: pass\ndef factory():\n    def f(x): return x\n    class Item: pass\n    return f(1)\n',
+    'class Item: pass\ndef factory():\n    def f(x: Item): return x\n    class Item: pass\n    return f(1)\n',
+  ],
+  [
+    'deleted binding',
+    'from decimal import Decimal\nPrice = Decimal\ndel Decimal\ndef f(x): return x\n',
+    'from decimal import Decimal\nPrice = Decimal\ndel Decimal\ndef f(x: Decimal): return x\n',
+  ],
+  [
+    'private type name',
+    'class __Item: pass\nclass Cart:\n    def add(self, x): return x\n',
+    'class __Item: pass\nclass Cart:\n    def add(self, x: __Item): return x\n',
+  ],
+  [
+    'inherited compiler flag',
+    "exec('def f(x: Item): return x')\nclass Item: pass\n",
+    "from __future__ import annotations\nexec('def f(x: Item): return x')\nclass Item: pass\n",
+  ],
+  [
+    'reassigned checking flag',
+    'import typing\ntyping.TYPE_CHECKING = True\nkind = int\ntyping.TYPE_CHECKING = False\n',
+    'import typing\ntyping.TYPE_CHECKING = True\nkind = int\nif typing.TYPE_CHECKING:\n    from decimal import Decimal as kind\ntyping.TYPE_CHECKING = False\n',
+  ],
+  [
+    'overload shadows default',
+    'from json import loads\nfrom typing import overload\ndef loads(s, parse=loads): return parse(s)\n',
+    'from json import loads\nfrom typing import overload\n@overload\ndef loads(s: str) -> int: ...\n@overload\ndef loads(s: bytes) -> int: ...\ndef loads(s, parse=loads): return parse(s)\n',
+  ],
+  [
+    'metaclass union hook',
+    'class Meta(type):\n    def __or__(cls, other): raise ValueError\nclass Item(metaclass=Meta): pass\ndef f(x): return x\n',
+    'class Meta(type):\n    def __or__(cls, other): raise ValueError\nclass Item(metaclass=Meta): pass\ndef f(x: Item | None): return x\n',
+  ],
+  [
+    'order of two names for one',
+    'from typing import List as T, Set as T\nx = T[int]\n',
+    'from typing import Set as T, List as T\nx = T[int]\n',
+  ],
+  [
+    'dispatch over three modules',
+    "def one(a: int): return 'one'\n",
+    "def one(a: str): return 'one'\n",
+    {
+      'base.py': "from functools import singledispatch\n@singledispatch\ndef show(a): return 'any'\n",
+      'user.py': 'import cart\nfrom base import show\nshow.register(cart.one)\n',
+    },
+  ],
+  [
+    'module taken under the name of another',
+    'from typing import Any\n',
+    '',
+    { 'user.py': 'import cart as types\nx = types.Any\n' },
+  ],
+  [
+    'type defined in a branch that does not run',
+    'if False:\n    class T: pass\ndef f(x): return x\n',
+    'if False:\n    class T: pass\ndef f(x: T): return x\n',
+  ],
+  [
+    'flag set by another module',
+    'x = 1\n',
+    'from typing import TYPE_CHECKING\nx = 1\nif TYPE_CHECKING:\n    from json import loads as x\n',
+    {
+      'user.py': 'import typing\ntyping.TYPE_CHECKING = True\n',
+      'cart2.py': "import sys\nsys.modules.pop('cart')\nimport user\nfrom cart import x\n",
+    },
+  ],
 ];
 test('a change that looks like one to types but is felt when the program runs is behavior', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-types-')));
@@ -527,7 +620,7 @@ test('a name can be taken from a module in more than one way', () => {
     'patch("cart.Any")\n',
     'from cart import x, \\\n    Any\n',
   ])
-    assert.equal(takesName(text, 'Any'), true, text);
+    assert.equal(takes(text, 'Any'), true, text);
   for (const text of [
     'from collections.abc import Any\n',
     'import typing as t\nt.Any\n',
@@ -535,5 +628,5 @@ test('a name can be taken from a module in more than one way', () => {
     'Any = 1\n',
     'cart.Anything\n',
   ])
-    assert.equal(takesName(text, 'Any'), false, text);
+    assert.equal(takes(text, 'Any'), false, text);
 });

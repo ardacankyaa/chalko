@@ -9,7 +9,7 @@ import { behaviorHash, onlyDocstringsDiffer, onlyTypesDiffer } from './behavior.
 import { CONFIG_FILE, readConfig } from './config.mjs';
 import { checkEntries, checkTargetFiles } from './protection.mjs';
 import { loadedThroughEntries, moduleImports } from './module-graph.mjs';
-import { readsAnnotations, takesName, typeChange } from './python-types.mjs';
+import { feltElsewhere, typeChange } from './python-types.mjs';
 import { pythonModules, testRuns } from './test-runs.mjs';
 import { TEST_FILE, testFiles } from './test-files.mjs';
 import { exemptPaths } from './exempt-paths.mjs';
@@ -385,13 +385,8 @@ async function sameCode(root, path, before, pythonSources) {
     if (onlyTypesDiffer(before, now, path) || onlyDocstringsDiffer(before, now, path)) return true;
     const change = typeChange(before, now, path);
     const sources = change && (await pythonSources());
-    if (!change || !sources) return false;
     // Another file of the project can read the types, or take a name this one imported for them.
-    return ![...sources].some(
-      ([file, text]) =>
-        readsAnnotations(text, file) ||
-        (file !== path && /\.py$/i.test(file) && change.names.some(name => takesName(text, name))),
-    );
+    return change !== null && sources !== null && !feltElsewhere(sources, path, change.names);
   } catch {
     return false;
   }
