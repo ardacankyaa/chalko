@@ -388,10 +388,17 @@ const PYTEST_KEYS = ['addopts', 'testpaths', 'python_files', 'python_classes', '
 const PYTEST_SELECTS = new RegExp('(?:^\\s*|[.{,]\\s*)["\']?(?:' + PYTEST_KEYS.join('|') + ')["\']?\\s*[=:]', 'im');
 // Options that choose no tests and run none of them less: output, strictness, coverage, workers, order and time limits.
 const PYTEST_HARMLESS =
-  /^(?:-[vqslx]+|-r\w*|-W.+|--(?:verbose|quiet|exitfirst|showlocals|strict|strict-markers|strict-config|disable-warnings|no-header|no-summary|doctest-modules|cov|cov-append|cov-branch|no-cov|no-cov-on-fail|benchmark-disable|failed-first|ff|full-trace|disable-socket)|--(?:tb|color|capture|import-mode|show-capture|durations|durations-min|maxfail|junitxml|junit-xml|junit-prefix|log-level|log-cli-level|log-file|cov|cov-report|cov-config|cov-context|cov-fail-under|doctest-glob|doctest-continue-on-failure|dist|numprocesses|maxprocesses|timeout|timeout-method|asyncio-mode|verbosity)=.*|-n(?:\d+|auto|logical)|-pno:(?:cacheprovider|randomly|warnings))$/;
+  /^(?:-[vqslx]+|-r\w*|-W.+|--(?:verbose|quiet|exitfirst|showlocals|strict|strict-markers|strict-config|disable-warnings|no-header|no-summary|doctest-modules|cov|cov-append|cov-branch|no-cov|no-cov-on-fail|benchmark-disable|failed-first|ff|full-trace|disable-socket)|--(?:tb|color|capture|import-mode|show-capture|durations|durations-min|maxfail|junitxml|junit-xml|junit-prefix|log-level|log-cli-level|log-file|cov|cov-report|cov-config|cov-context|cov-fail-under|doctest-glob|doctest-continue-on-failure|dist|numprocesses|maxprocesses|timeout|timeout-method|asyncio-mode|verbosity)=.*|-n(?:\d+|auto|logical))$/;
+// Plugins that collect no tests: without one of them the same tests run. Without unittest or python, fewer do.
+const PYTEST_WITHOUT =
+  /^no:(?:cacheprovider|randomly|warnings|logging|threadexception|unraisableexception|tmpdir|legacypath|doctest|pastebin|junitxml|faulthandler)$/;
 /** pytest's options whose value can be the next word. */
 export const PYTEST_TAKES =
   /^(?:-W|-n|-r|--(?:tb|color|capture|import-mode|show-capture|durations|durations-min|maxfail|junitxml|junit-xml|log-level|log-cli-level|cov-report|cov-config|cov-context|cov-fail-under|doctest-glob|dist|numprocesses|maxprocesses|timeout|asyncio-mode))$/;
+
+/** The markers of an expression that only leaves tests out, such as "not slow and not network", or null for another one. */
+export const markersLeftOut = expression =>
+  /^not \w+(?: and not \w+)*$/.test(expression ?? '') ? expression.split(' and ').map(part => part.slice(4)) : null;
 
 /** The options of a pytest section as strings or lists, or null when one cannot be read. */
 function pytestSection(name, text) {
@@ -411,8 +418,11 @@ function pytestSection(name, text) {
   if (!head) return { section: /^\.?pytest\./.test(name), options: {} };
   const options = Object.create(null);
   if (toml) {
+    // [tool.pytest] holds either pytest's own keys or the older ini_options as dotted ones; pytest refuses both at once.
+    const dotted = /^\[tool\.pytest\]\s*ini_options\./.test(head[0] + body);
+    const key = dotted ? /^\s*ini_options\.([\w-]+)[ \t]*=[ \t]*/ : /^\s*(?:([\w-]+)|"([\w-]+)")[ \t]*=[ \t]*/;
     for (let at = 0; at < body.length;) {
-      const pair = /^\s*(?:([\w-]+)|"([\w-]+)")[ \t]*=[ \t]*/.exec(body.slice(at));
+      const pair = key.exec(body.slice(at));
       if (!pair) {
         if (body.slice(at).trim()) return null;
         break;
@@ -448,10 +458,12 @@ function optionWords(value) {
 
 /**
  * What a pytest config file selects: section says it holds pytest's settings at all, testpaths are folders and files relative to it,
- * files match a test file's name and skipped a folder's. Null when a setting that selects tests is not one Chalko reads.
+ * files match a test file's name and skipped a folder's, without are the markers whose tests are left out and markers the ones the
+ * file declares. Null when a setting that selects tests is not one Chalko reads.
  * @param {string} name the file's name, without its folder
  * @param {string} text
- * @returns {{ section: boolean, selects: boolean, testpaths: string[], files: RegExp | null, skipped: RegExp | null } | null}
+ * @returns {{ section: boolean, selects: boolean, testpaths: string[], files: RegExp | null, skipped: RegExp | null,
+ *   without: string[], markers: string[] } | null}
  */
 export function pytestSelection(name, text) {
   const read = pytestSection(name, text);
@@ -459,12 +471,17 @@ export function pytestSelection(name, text) {
   const chosen = PYTEST_KEYS.map(key => optionWords(read.options[key]));
   if (chosen.includes(null)) return null;
   const [addopts, testpaths, files, classes, functions, skipped] = /** @type {string[][]} */ (chosen);
+  const without = [];
   for (let i = 0; i < addopts.length; i++) {
     if (PYTEST_TAKES.test(addopts[i])) i++;
-    else if (addopts[i] === '-p' && /^no:(?:cacheprovider|randomly|warnings)$/.test(addopts[i + 1] ?? '')) i++;
+    else if (addopts[i] === '-p' && PYTEST_WITHOUT.test(addopts[i + 1] ?? '')) i++;
+    else if (addopts[i] === '-m' && markersLeftOut(addopts[i + 1])) without.push(...markersLeftOut(addopts[++i]));
     else if (addopts[i] === '--cov' && /^[\w./]+$/.test(addopts[i + 1] ?? '')) i++;
-    else if (!PYTEST_HARMLESS.test(addopts[i])) return null;
+    else if (!PYTEST_HARMLESS.test(addopts[i]) && !PYTEST_WITHOUT.test(addopts[i].replace(/^-p/, ''))) return null;
   }
+  // The names a test gives a marker by are looked for in the modules it imports, which can lie elsewhere then.
+  if (without.length && optionWords(read.options.pythonpath)?.every(path => /^(?:\.|src)$/.test(path)) !== true)
+    return null;
   if (testpaths.some(path => !/^[\w.][\w./-]*$/.test(path) || path.split('/').includes('..'))) return null;
   // Names that leave out a test the default would run change what runs inside a file.
   if (classes.length && !classes.some(prefix => prefix === 'Test' || prefix === 'Test*')) return null;
@@ -482,6 +499,11 @@ export function pytestSelection(name, text) {
     testpaths,
     files: named(files),
     skipped: named(skipped),
+    without,
+    markers: [read.options.markers ?? []]
+      .flat()
+      .flatMap(text => String(text).split('\n'))
+      .map(line => line.split(/[:(]/)[0].trim()),
   };
 }
 

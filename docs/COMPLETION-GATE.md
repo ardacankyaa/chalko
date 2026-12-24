@@ -229,7 +229,10 @@ Which tests a command runs is read for `node --test`, Vitest, Jest, Mocha, AVA, 
 unittest, `go test` and `cargo test`, also behind `c8` or `nyc` and in package scripts run through npm, pnpm or yarn. The
 runner's settings count where they are written out: pytest's `testpaths`, `python_files`, `norecursedirs` and `addopts`,
 `include` and `exclude` of Vitest, `testMatch`, `roots` and `testPathIgnorePatterns` of Jest, and Mocha's `spec`,
-`recursive` and `extension`. With pytest settings in two files, a test runs when both of them select it. A setting that filters tests, is computed or is not one of these leaves the selection unknown.
+`recursive` and `extension`. With pytest settings in two files, a test runs when both of them select it. After `jest src` or
+`vitest run src`, a test runs when its path in the project holds `src`; whether another one does stays unknown. After pytest's
+`-m "not slow"`, a test file runs when neither it nor a file of the project it imports names the marker `slow`, which
+pytest's `markers` must declare. Another setting that filters tests, or one that is computed, leaves the selection unknown.
 Then set the command under `checks` in `chalko.config.json` to one Chalko reads.
 
 A test file counts only when it adds to what the tests check. Chalko reads each test file, its comments and its test, suite

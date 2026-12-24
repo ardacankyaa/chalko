@@ -7,6 +7,7 @@ import {
   configSelection,
   coveredCommand,
   globRegex,
+  markersLeftOut,
   mochaSelection,
   packageConfig,
   PYTEST_TAKES,
@@ -30,6 +31,12 @@ const within = (dir, path) => {
 const under = (dir, path) => dir === '' || path.startsWith(dir + '/');
 const shown = (dir, rest) => (dir ? dir + '/' : '') + rest;
 const parentDir = path => (posix.dirname(path) === '.' ? '' : posix.dirname(path));
+/** The folders above a file, the nearest first and without the root. */
+const parents = path => {
+  const dirs = [];
+  for (let dir = parentDir(path); dir; dir = parentDir(dir)) dirs.push(dir);
+  return dirs;
+};
 const NOT_DEPS = p => !/(?:^|\/)(?:node_modules|\.git|\.chalko|\.venv|venv|__pycache__|vendor|target)\//.test(p);
 // Default discovery patterns. Node's test runner (22+, TypeScript where type stripping is on), Vitest, Jest, Mocha (test/ only, no
 // recursion), pytest and unittest.
@@ -45,6 +52,10 @@ const AVA_DEFAULT =
 const PYTEST_DEFAULT = /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/;
 // A conftest.py can leave files out.
 const CONFTEST_SELECTS = /\b(?:collect_ignore(?:_glob)?|pytest_ignore_collect)\b/;
+// It can also give tests a marker, or take tests out by one.
+const CONFTEST_MARKS =
+  /\b(?:add_marker|pytest_collection_modifyitems|pytest_itemcollected|pytest_generate_tests|pytest_plugins)\b/;
+const PYTHON_IMPORT = /^[ \t]*(?:from[ \t]+(\.*)([\w.]*)[ \t]+)?import[ \t]*(\([^)]*\)|[^\n#]+)/gm;
 const PYTEST_CONFIGS = [
   'pytest.ini',
   '.pytest.ini',
@@ -109,6 +120,8 @@ const UNIT_VALUES = {
   vitest:
     /^--(?:environment|reporter|outputFile|pool|maxWorkers|minWorkers|maxConcurrency|testTimeout|hookTimeout|teardownTimeout|retry|coverage\.(?:provider|reporter|reportsDirectory))$/,
 };
+// Options of Jest that take no value, so a word after them is a path.
+const JEST_FLAGS = /^(?:--(?:ci|coverage|verbose|silent|runInBand|passWithNoTests|forceExit|detectOpenHandles)|-i)$/;
 const TAPE_VALUES = new Set(['-r', '--require', '--import']);
 const AVA_VALUES = new Set(['--timeout', '-T', '--concurrency', '-c']);
 const AVA_KEYS = new Set(
@@ -237,6 +250,7 @@ const NAMES_TESTS =
 const LOCAL_IMPORT = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g;
 const SCRIPT_PATH = /['"`]((?:\.{1,2}\/)?[\w@.-]+(?:\/[\w@.-]+)*\.(?:[cm]?[jt]s|sh))['"`]/g;
 const MAX_SCRIPTS = 40;
+const MAX_MODULES = 400;
 
 /** Known test-runner selections for required checks, with opaque commands reported separately. unknownTests says whether an
  * opaque command may run tests: a test wrapper, make or a package manager may, while node --check and a script that names no
@@ -300,6 +314,38 @@ export async function testRuns(root, { entries, tests }) {
         }
     }
     return false;
+  };
+  // The Python test files that may hold a test with one of the markers: it is written there, or in a file of the project they
+  // import, which can name it or put it on a base class.
+  const markedTests = async markers => {
+    const names = new RegExp('\\.\\s*(?:' + markers.join('|') + ')\\b');
+    const uses = text => /\b(?:pytest|mark)\b/.test(text) && names.test(text);
+    const marked = new Set();
+    for (const test of tests.filter(path => /\.py$/.test(path))) {
+      const seen = new Set([test]);
+      for (const path of seen) {
+        const text = await read(path);
+        if (text === null || uses(text) || seen.size > MAX_MODULES) {
+          marked.add(test);
+          break;
+        }
+        for (const [, dots = '', from = '', imported] of text.matchAll(PYTHON_IMPORT)) {
+          const above = dots.length > 1 ? '../'.repeat(dots.length - 1) : '';
+          const modules = imported.match(/[\w.]+/g) ?? [];
+          const wanted = from || dots ? ['', ...modules.map(name => '/' + name)].map(end => from + end) : modules;
+          const folders = dots
+            ? [within(parentDir(path), above || '.')]
+            : ['', ...parents(path)].flatMap(dir => [dir, shown(dir, 'src')]);
+          for (const folder of folders)
+            for (const module of folder === null ? [] : wanted)
+              for (const end of ['.py', '/__init__.py']) {
+                const file = within(folder, (module.replaceAll('.', '/') + end).replace(/^\//, ''));
+                if (file && !seen.has(file) && (await exists(file, false))) seen.add(file);
+              }
+        }
+      }
+    }
+    return marked;
   };
   for (const entry of required) {
     const id = entry.id ?? 'check',
@@ -494,10 +540,24 @@ export async function testRuns(root, { entries, tests }) {
             !(name === 'vitest' && ['run', 'watch', 'dev'].includes(a)) &&
             !(i > 0 && takes.test(options[i - 1])),
         );
+        // Words before the options, and after Jest's flags, are parts of paths: a test whose path holds one runs. Another one may:
+        // Jest reads a word as a pattern, and for the folders above the project too.
+        const first = options.findIndex(
+          a => sub.includes(a) || !(name === 'jest' ? JEST_FLAGS : /^(?:run|watch|dev)$/).test(a),
+        );
+        const paths =
+          sub.length &&
+          options.slice(first, first + sub.length).every((a, i) => a === sub[i] && /^\w[\w./-]*$/.test(a));
+        const picked = t => !sub.length || sub.some(path => (cwd ? t.slice(cwd.length + 1) : t).includes(path));
+        const pick = (match, where) => {
+          add(t => match(t) && picked(t), sub.length ? null : where);
+          if (tests.some(t => match(t) && !picked(t))) unknown(name + ' with filters or another configuration');
+        };
         if (
-          sub.length ||
+          (sub.length && !paths) ||
+          (name === 'vitest' && /^(?:related|bench|list|init|typecheck)$/.test(sub[0])) ||
           options.some(a =>
-            /^(?:-c|--config|--root|-r|--dir|--project|--workspace|--rootDir|--roots|--testMatch|--testRegex|--selectProjects|--testPathPattern|--testPathPatterns|--testPathIgnorePatterns|-t|--testNamePattern|--exclude|--include|--shard|--runTestsByPath|--findRelatedTests|--onlyChanged|-o|--changedSince|--onlyFailures|-f|--changed)(?:=|$)/.test(
+            /^(?:-c|--config|--root|-r|--dir|--project|--workspace|--rootDir|--roots|--testMatch|--testRegex|--selectProjects|--testPathPattern|--testPathPatterns|--testPathIgnorePatterns|-t|--testNamePattern|--exclude|--include|--shard|--runTestsByPath|--findRelatedTests|--onlyChanged|-o|--changedSince|--onlyFailures|-f|--changed|--projects|--ignoreProjects|--filter)(?:=|$)/.test(
               a,
             ),
           )
@@ -565,7 +625,7 @@ export async function testRuns(root, { entries, tests }) {
             const inc = selection.include?.map(globRegex) ?? [name === 'vitest' ? VITEST_DEFAULT : JEST_DEFAULT],
               exc = selection.exclude,
               rel = t => (cwd ? t.slice(cwd.length + 1) : t);
-            return add(
+            return pick(
               t =>
                 under(cwd, t) &&
                 NOT_DEPS(t) &&
@@ -582,7 +642,7 @@ export async function testRuns(root, { entries, tests }) {
           }
         }
         const r = name === 'vitest' ? VITEST_DEFAULT : JEST_DEFAULT;
-        return add(
+        return pick(
           t => under(cwd, t) && NOT_DEPS(t) && r.test(t),
           shown(
             cwd,
@@ -688,11 +748,16 @@ export async function testRuns(root, { entries, tests }) {
       }
       if (name === 'pytest' || name === 'py.test' || pyModule === 'pytest') {
         const rest = python ? pyModuleRest : args,
-          paths = [];
+          paths = [],
+          without = [];
         for (let i = 0; i < rest.length; i++) {
           const a = rest[i];
           if (/^(?:-c|--rootdir|-o|--override-ini|--pyargs)(?:=|$)/.test(a))
             return unknown('pytest with another configuration');
+          if (a === '-m' && markersLeftOut(rest[i + 1])) {
+            without.push(...markersLeftOut(rest[++i]));
+            continue;
+          }
           if (/^(?:--collect-only|--co|--help|-h|--version|-V|-k|-m|--ignore|--ignore-glob|--deselect)(?:=|$)/.test(a))
             return unknown('pytest with filters or non-executing options');
           if (a.startsWith('-')) {
@@ -730,12 +795,27 @@ export async function testRuns(root, { entries, tests }) {
             if (selection.section) sections.push({ ...selection, dir, path });
           }
         }
+        for (const section of sections) without.push(...section.without);
+        // A plugin can give tests a marker of its own, such as asyncio; one the project declares is written on its tests.
+        const strange = without.find(marker => !sections.some(section => section.markers.includes(marker)));
+        if (strange)
+          return unknown(
+            'pytest execution or selection depends on the marker ' + strange + ', which no setting declares',
+          );
         const testFolders = new Set(['']);
         for (const test of tests)
           if (/\.py$/.test(test)) for (let dir = parentDir(test); dir; dir = parentDir(dir)) testFolders.add(dir);
-        for (const dir of testFolders)
-          if (CONFTEST_SELECTS.test((await read(shown(dir, 'conftest.py'))) ?? ''))
+        for (const dir of testFolders) {
+          const text = (await read(shown(dir, 'conftest.py'))) ?? '';
+          if (CONFTEST_SELECTS.test(text) || (without.length && CONFTEST_MARKS.test(text)))
             return unknown('pytest execution or selection depends on ' + shown(dir, 'conftest.py'));
+        }
+        const marked = without.length ? await markedTests(without) : new Set();
+        const known = (match, where) => {
+          add(t => match(t) && !marked.has(t), marked.size ? null : where);
+          if (tests.some(t => match(t) && marked.has(t)))
+            unknown('pytest leaves out tests marked ' + [...new Set(without)].join(' or '));
+        };
         const collects = (section, path, test) =>
           under(path, test) &&
           NOT_DEPS(test) &&
@@ -776,13 +856,13 @@ export async function testRuns(root, { entries, tests }) {
           );
         };
         if (sections.length < 2 || !sections.some(section => section.selects)) {
-          for (const { test, where } of await selected(sections.find(section => section.selects))) add(test, where);
+          for (const { test, where } of await selected(sections.find(section => section.selects))) known(test, where);
           return;
         }
         // pytest reads one file, by rules that differ between its versions, so a test runs for certain when it does with each.
         const readings = await Promise.all(sections.map(selected));
         const picks = (reading, path) => reading.some(({ test }) => test(path));
-        add(path => readings.every(reading => picks(reading, path)), null);
+        known(path => readings.every(reading => picks(reading, path)), null);
         if (tests.some(path => readings.some(r => picks(r, path)) && !readings.every(r => picks(r, path))))
           return unknown('pytest execution or selection depends on ' + sections.map(({ path }) => path).join(' and '));
         return;

@@ -294,3 +294,99 @@ test('with two pytest settings, a test both of them select runs, and another one
     /depends on tox.ini/,
   );
 });
+
+test('a path given to Jest or Vitest: the tests it names run, and the others are unknown', async t => {
+  const tests = ['src/__tests__/cart.test.js', 'src/tax.test.js', 'e2e/cart.test.js'];
+  const run = (script, more = {}) => runs(t, { tests, scripts: [script], ...more });
+  const inSource = ['src/__tests__/cart.test.js', 'src/tax.test.js'];
+  for (const script of [
+    'jest src',
+    'jest src/ --coverage',
+    'jest --ci --coverage src',
+    'jest src/tax src/__tests__',
+    'vitest run src',
+    'vitest src --reporter verbose',
+  ])
+    assert.deepEqual(await run(script), inSource, script);
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-runner-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { opaque } = await testRuns(root, { entries: [{ id: 'test', command: ['jest', 'src'], cwd: '' }], tests });
+  assert.match(
+    opaque.join(),
+    /jest with filters/,
+    'e2e/cart.test.js may run: Jest reads the folders above the project too',
+  );
+  const files = { 'jest.config.js': "module.exports = { testMatch: ['**/__tests__/**/*.js'] };\n" };
+  assert.deepEqual(await run('jest src', { files }), ['src/__tests__/cart.test.js']);
+  for (const script of [
+    'jest ./src',
+    'jest "src|e2e"',
+    'jest --projects src',
+    'jest --filter=./only.js',
+    'vitest related src/tax.js',
+    'vitest bench src',
+    'jest --coverageReporters text src',
+    'jest src -t adds',
+    'vitest run --coverage src',
+    'vitest run src --project unit',
+  ])
+    assert.match(String(await run(script)), /with filters/, script);
+});
+
+test('pytest leaves out the tests of a marker: the files without it run, and one with it may not in full', async t => {
+  const config = (addopts, markers = '"slow: takes long", "net"') => ({
+    'pyproject.toml': '[tool.pytest.ini_options]\naddopts = ' + addopts + '\nmarkers = [' + markers + ']\n',
+  });
+  const plain = 'def test_a():\n    assert 1\n';
+  const files = {
+    'tests/test_a.py': plain,
+    'tests/test_slow.py': 'import pytest\n\n@pytest.mark.slow\n' + plain,
+    'tests/test_named.py': 'from .helpers import takes_long\n\n@takes_long\n' + plain,
+    'tests/test_base.py': 'from .test_slow import Base\n\nclass TestIt(Base):\n    pass\n',
+    'tests/test_sibling.py': 'from . import helpers as h\n\n@h.takes_long\n' + plain,
+    'tests/test_far.py': 'import tests.deep.more\n\nT = tests.deep.more.takes_long\n\n@T\n' + plain,
+    'tests/deep/more.py': 'from ..helpers import (\n    takes_long,\n)\n',
+    'tests/helpers.py': 'import pytest\n\ntakes_long = pytest.mark.slow\n',
+  };
+  const tests = Object.keys(files).filter(path => /test_/.test(path));
+  const run = (more, command = ['pytest']) => runs(t, { files: { ...files, ...more }, tests, command });
+  const list = '["-ra", "-m", "not slow", "-p", "no:logging", "-p", "no:tmpdir"]';
+  assert.deepEqual(await run(config(list)), ['tests/test_a.py']);
+  assert.deepEqual(await run(config('\'-m "not net and not slow"\'')), ['tests/test_a.py']);
+  assert.deepEqual(await run(config('"-m \'not net\'"')), tests.toSorted());
+  assert.deepEqual(await run(config('"-ra"'), ['pytest', '-m', 'not slow']), ['tests/test_a.py']);
+  const adds = 'def pytest_collection_modifyitems(items):\n    for item in items:\n        item.add_marker("slow")\n';
+  for (const [why, more, command] of [
+    ['only the marked tests run', config('"-m slow"')],
+    ['a marker no setting declares can be one a plugin adds', config('"-m \'not hypothesis\'"')],
+    ['an expression Chalko does not read', config('"-m \'not (slow or net)\'"')],
+    ['a conftest.py can add markers', { ...config(list), 'conftest.py': adds }],
+    ['modules can come from another folder', config(list + '\npythonpath = ["lib"]')],
+    ['the marked tests alone, from the command', config('"-ra"'), ['pytest', '-m', 'slow']],
+    ['the plugin that collects unittest classes', config('"-p no:unittest"')],
+  ])
+    assert.match(String(await run(more, command)), /pytest/, why);
+});
+
+test('a large package under test does not keep a test from being known to run without a marker', async t => {
+  const names = Array.from({ length: 90 }, (_, i) => 'part' + i);
+  const files = {
+    'src/shop/__init__.py': names.map(name => 'from .' + name + ' import x as ' + name + '\n').join(''),
+    ...Object.fromEntries(names.map(name => ['src/shop/' + name + '.py', 'x = lambda order: order.slow\n'])),
+    'tests/test_a.py': 'from shop import part1\n\ndef test_a():\n    assert part1\n',
+    'pytest.ini': '[pytest]\naddopts = -m "not slow"\nmarkers =\n    slow: takes long\n',
+  };
+  assert.deepEqual(await runs(t, { files, tests: ['tests/test_a.py'], command: ['pytest'] }), ['tests/test_a.py']);
+});
+
+test('pytest options written as dotted keys of tool.pytest are read', async t => {
+  const tests = ['testing/test_a.py', 'other/test_b.py'];
+  const run = text => runs(t, { files: { 'pyproject.toml': text }, tests, command: ['pytest'] });
+  assert.deepEqual(await run('[tool.pytest]\nini_options.testpaths = "testing"\n'), ['testing/test_a.py']);
+  for (const text of [
+    '[tool.pytest]\nini_options.addopts = "-k one"\n',
+    '[tool.pytest]\nini_options.testpaths = "testing"\ntestpaths = ["other"]\n',
+    '[tool.pytest.ini_options]\nini_options.testpaths = "testing"\n',
+  ])
+    assert.match(String(await run(text)), /pytest execution or selection depends on/, text);
+});
