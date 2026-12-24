@@ -196,10 +196,10 @@ export function blankPython(text) {
   return { bare, ends };
 }
 
-/** The behavior text of a Python file without its docstrings, or null: for another file, and one whose docstrings are read. A
- * docstring's examples stay, since doctest runs them. */
-function withoutDocstrings(text, path) {
-  if (!/\.py$/i.test(path) || text.length > MAX_BYTES || READS_DOCSTRINGS.test(text)) return null;
+/** A Python text without its docstrings, or null for one whose docstrings are read. A docstring's examples stay, since doctest runs
+ * them. */
+export function withoutDocstrings(text) {
+  if (READS_DOCSTRINGS.test(text)) return null;
   const source = text.replace(/\r\n?/g, '\n');
   const { bare, ends } = blankPython(source);
   // A docstring is the first statement of the file, or after the colon that ends the line of a def or class.
@@ -229,13 +229,15 @@ function withoutDocstrings(text, path) {
     kept += source.slice(from, start + match[1].length) + (examples.length ? JSON.stringify(examples) : '');
     from = end;
   }
-  return behaviorText(kept + source.slice(from), path);
+  return kept + source.slice(from);
 }
 
 /** Whether two versions of a Python file differ in docstrings alone, which nothing in it reads. */
 export function onlyDocstringsDiffer(before, now, path) {
-  const code = withoutDocstrings(now, path);
-  return code !== null && code === withoutDocstrings(before, path);
+  if (!/\.py$/i.test(path) || Math.max(before.length, now.length) > MAX_BYTES) return false;
+  const code = withoutDocstrings(now);
+  const earlier = withoutDocstrings(before);
+  return code !== null && earlier !== null && behaviorText(code, path) === behaviorText(earlier, path);
 }
 
 // Characters that join into one token with a neighbor of the same kind: a space between two of them is kept, so `a + +b` stays apart

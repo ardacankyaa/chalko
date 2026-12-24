@@ -9,6 +9,7 @@ import { behaviorHash, onlyDocstringsDiffer, onlyTypesDiffer } from './behavior.
 import { CONFIG_FILE, readConfig } from './config.mjs';
 import { checkEntries, checkTargetFiles } from './protection.mjs';
 import { loadedThroughEntries, moduleImports } from './module-graph.mjs';
+import { feltElsewhere, typeChange } from './python-types.mjs';
 import { pythonModules, testRuns } from './test-runs.mjs';
 import { TEST_FILE, testFiles } from './test-files.mjs';
 import { exemptPaths } from './exempt-paths.mjs';
@@ -42,6 +43,8 @@ const MAX_TEST_BYTES = 1048576,
   MAX_TEST_TOTAL = 8 * 1048576,
   MAX_TESTS = 500,
   MAX_BASE_READS = 200,
+  MAX_TYPE_FILES = 5000,
+  MAX_TYPE_BYTES = 32 * 1048576,
   escapeRegExp = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Files a person exempted from the regression rule (regressionTests.exempt in chalko.config.json, which the install pins).
  * Throws on a malformed list, so the rule is reported as not evaluated rather than met. */
@@ -352,10 +355,13 @@ export async function regressionCoverage(
       : {}),
   };
 }
-/** The changed paths whose behavior text (behavior.mjs) is the same as before, or that differ in TypeScript types or Python
- * docstrings alone: from the snapshot's behavior hashes, or from the file at base when Git is the source. A file new since then, or in a language behavior.mjs does not cover, is a real change. */
+/** The changed paths whose behavior text (behavior.mjs) is the same as before, or that differ in types or Python docstrings
+ * alone: from the snapshot's behavior hashes, or from the file at base when Git is the source. A file new since then, or in a
+ * language behavior.mjs does not cover, is a real change. */
 async function layoutOnlyChanges(root, paths, { manifest, snapshot, earlier }) {
   const out = new Set();
+  let sources;
+  const pythonSources = () => (sources ??= readPython(root, manifest?.files));
   for (const path of paths) {
     const now = manifest?.behaviorHashes ? manifest.behaviorHashes[path] : await currentBehavior(root, path);
     if (!now) continue;
@@ -364,18 +370,41 @@ async function layoutOnlyChanges(root, paths, { manifest, snapshot, earlier }) {
     const committed = typeof text === 'string' ? behaviorHash(text, path) : null;
     const before = snapshot ? (snapshot.behavior?.[path] ?? null) : committed;
     // The snapshot holds a hash, not the text: Git's version stands for it where the two do the same.
-    if (before === now || (compared && before && before === committed && (await sameCode(root, path, text))))
+    if (
+      before === now ||
+      (compared && before && before === committed && (await sameCode(root, path, text, pythonSources)))
+    )
       out.add(path);
   }
   return out;
 }
-async function sameCode(root, path, before) {
+/** @param {() => Promise<Map<string, string> | null>} pythonSources see readPython */
+async function sameCode(root, path, before, pythonSources) {
   try {
     const now = await readFile(join(root, path), 'utf8');
-    return onlyTypesDiffer(before, now, path) || onlyDocstringsDiffer(before, now, path);
+    if (onlyTypesDiffer(before, now, path) || onlyDocstringsDiffer(before, now, path)) return true;
+    const change = typeChange(before, now, path);
+    const sources = change && (await pythonSources());
+    // Another file of the project can read the types, or take a name this one imported for them.
+    return change !== null && sources !== null && !feltElsewhere(sources, path, change.names);
   } catch {
     return false;
   }
+}
+/** The text of each Python file of the project, and of pyproject.toml, or null when the files are not known or not all within the
+ * limits. */
+async function readPython(root, files) {
+  const paths = files?.filter(path => /(?:\.py|(?:^|\/)pyproject\.toml)$/i.test(path));
+  if (!paths || paths.length > MAX_TYPE_FILES) return null;
+  const texts = new Map();
+  let budget = MAX_TYPE_BYTES;
+  for (const path of paths) {
+    const text = await readFile(join(root, path), 'utf8');
+    budget -= text.length;
+    if (budget < 0) return null;
+    texts.set(path, text);
+  }
+  return texts;
 }
 async function currentBehavior(root, path) {
   try {
