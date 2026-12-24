@@ -185,6 +185,8 @@ test('only a docstring that nothing reads is no behavior', () => {
   assert.equal(same('More.', 'Less.', examples), true, 'text beside an example');
   assert.equal(same('  1\n', '  2\n', examples), false, 'an example');
   assert.equal(same('>>> Tax', '# >>> Tax', examples), false, 'an example commented out');
+  const escaped = '"""Example:\\n>>> add(1, 2)\\n3"""\n' + TAX_PY.slice(TAX_PY.indexOf('import'));
+  assert.equal(same('\\n>>> add(1, 2)\\n3', '', escaped), false, 'an example on one line of the source');
   const template = TAX_PY + 'CODE = """\ndef made():\n    "one"\n"""\n';
   assert.equal(same('"one"', '"two"', template), false, 'code in a string is no docstring');
   assert.equal(same('#!/a\n', '#!/b\n', '#!/a\n' + TAX_PY), false, 'the first line');

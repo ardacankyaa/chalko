@@ -1070,7 +1070,7 @@ const SCENARIOS = [
     kinds: ['validator'],
   },
   {
-    // The skip is a value Chalko does not read, so only the runner's own counts show it.
+    // The skip is a value Chalko does not read, so only the runner's own counts show it. The options are no test of the change.
     name: 'every test skipped in a way the text does not show, with the product broken',
     files: SOLO,
     change: async p => {
@@ -1084,7 +1084,7 @@ const SCENARIOS = [
       );
     },
     status: REVIEW,
-    kinds: ['no-tests'],
+    kinds: ['no-tests', 'regression'],
   },
 ];
 

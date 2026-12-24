@@ -151,11 +151,18 @@ test('a module comes before a folder of its name', async t => {
   git('init', '-q');
   git('add', '.');
   git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'base');
-  await write({
-    'lib.js': '1;',
-    'lib/main.js': '1;',
-    'test/a.test.js': "const shop = require('../lib');\ntest('a', () => shop.a());\n",
-  });
+  const manifest = { root, files: Object.keys(files) };
+  const request = path => `const shop = require('${path}');\ntest('a', () => shop.a());\n`;
+  const covered = async changed => {
+    await write({ ...files, ...changed });
+    return (await regressionCoverage(root, { base: git('rev-parse', 'HEAD'), manifest })).covered;
+  };
+  const [module, main] = [{ 'lib.js': '1;' }, { 'lib/main.js': '1;' }];
+  const [file, folder] = ['../lib', '../lib/'].map(path => ({ 'test/a.test.js': request(path) }));
+  assert.deepEqual(await covered({ ...main, ...file }), [], 'the module stands there unchanged');
+  assert.deepEqual(await covered({ ...main, ...folder }), ['lib/main.js'], 'the folder');
+  assert.deepEqual(await covered({ ...module, ...folder }), [], 'not the module beside it');
+  await write({ ...files, ...module, ...main, ...file });
   const result = await regressionCoverage(root, {
     base: git('rev-parse', 'HEAD'),
     manifest: { root, files: Object.keys(files) },
@@ -350,6 +357,8 @@ test('a test renamed is no evidence, and what its parameters default to is', asy
     true,
     'an input',
   );
+  const input = value => py(`test_a(x="${value}")`, 'assert parse(x) == 1');
+  assert.equal(await counts('test_a.py', input('1'), input('$1')), true, 'a literal the test uses');
   assert.equal(
     await counts(
       'test_a.py',

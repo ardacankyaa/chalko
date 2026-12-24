@@ -178,8 +178,8 @@ async function newTests(root, tests, texts, { snapshot, base, hashes, run, earli
 /** For each changed behavior file, the added or changed test files that reference it: a resolved JS/TS import, a named path or module
  * path, or for Go a _test.go file in the same package directory; or one that loads it through the entry of its package. A reference
  * is evidence the test exercises the file, not proof. texts holds each test file's text (readTests), loaded what each loads. */
-function referencedFiles(texts, behavior, { loaded, packages }) {
-  const imports = moduleImports([...new Set([...texts.keys(), ...behavior])], f => texts.get(f) ?? '', packages),
+function referencedFiles(texts, behavior, { loaded, packages }, files) {
+  const imports = moduleImports([...new Set([...texts.keys(), ...behavior])], f => texts.get(f) ?? '', packages, files),
     python = new Map([...texts].filter(([t]) => /\.py$/i.test(t)).map(([t, text]) => [t, pythonModules(text, t)]));
   const dir = p => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
   return new Map(
@@ -298,8 +298,9 @@ export async function regressionCoverage(
   const unsure = uncompared.map(({ file }) => file);
   const read = [...tests, ...unsure];
   const readable = new Map(read.filter(t => texts.has(t)).map(t => [t, texts.get(t) ?? '']));
+  const project = manifest?.files ?? [];
   const referenced = read.length
-    ? referencedFiles(readable, required, await loadedThroughEntries(root, manifest?.files ?? [], readable.keys()))
+    ? referencedFiles(readable, required, await loadedThroughEntries(root, project, readable.keys()), project)
     : new Map();
   // Unknown test selection provides no evidence that a test ran.
   const runs = entries

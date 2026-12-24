@@ -539,6 +539,14 @@ test('a var keeps its name for the whole function, and many suites with a name o
     value +
     "; }\n  run('b', b);\n}\n";
   assert.deepEqual(await from(inside('test'), inside('test.skip')), report('a.test.js', { skipped: 1 }));
+  const loop = (value, header) =>
+    `const run = ${value};\ndescribe('jobs', () => {\n  ${header}\n  run('retry', () => assert.ok(retry()));\n});\n`;
+  for (const header of ['for (const run of runs) check(run);', "for (const run of runs) {\n    run('x', y);\n  }"])
+    assert.deepEqual(
+      await from(loop('test', header), loop('test.skip', header)),
+      report('a.test.js', { skipped: 1 }),
+      header,
+    );
   const started = performance.now();
   const text = Array.from(
     { length: 1500 },
@@ -571,4 +579,15 @@ test('a renamed skip is the one test under another title, not another test or co
   const python = (before, after) => weakened(t, { 'test_a.py': before }, { 'test_a.py': after });
   assert.deepEqual(await python(py('old'), py('new')), report('test_a.py', { skipped: 1 }));
   assert.deepEqual(await python(py('old'), py('old', 'renamed')), []);
+});
+
+test('a method named for what it asserts is no assertion, and what it holds is', () => {
+  const harness = (name, body) =>
+    `class Harness {\n  ${name}(x)${name.startsWith('async') ? ': Promise<void>' : ''} {\n    ${body}\n  }\n}\n`;
+  for (const name of ['#assertValid', 'assertValid', 'async assertValid', 'static assertValid', 'function assertValid'])
+    assert.deepEqual(
+      expectationsOf(harness(name, 'assert.ok(x);\n    assert.equal(x, 1);'), 'a.test.ts').assertions,
+      ['assert.ok(x)', 'assert.equal(x,1)'],
+      name,
+    );
 });

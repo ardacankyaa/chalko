@@ -12,6 +12,8 @@ import { withoutComments } from './test-text.mjs';
 
 const MODULE_SOURCE = /\.(?:[cm]?[jt]sx?|vue|svelte)$/i;
 const SPECIFIER = /\b(from|import|require)\s*\(?\s*['"]([^'"\n]{1,300})['"]/g;
+// A path that ends so is a folder's, never lib.js beside it.
+const FOLDER = /(?:^|\/)\.{0,2}$/;
 const ALIAS = /^[@~#]\//;
 const PACKAGE_FILE = /(?:^|\/)package\.json$/;
 const PYTHON = /\.py$/i;
@@ -65,17 +67,20 @@ function resolver(files, packages = []) {
     byName.set(name, [...(byName.get(name) ?? []), key]);
   }
   const byFolder = new Map(packages.map(entry => [entry.folder, entry]));
-  const at = path => {
+  const at = (path, folder = false) => {
     if (path === null) return [];
-    if (path && exact.has(path)) return [path];
+    if (path && exact.has(path) && !folder) return [path];
     // As Node.js resolves it: lib.js, then the folder lib by its package.json, then lib/index.js.
     const found = byKey.get(path);
     const own = byFolder.get(path)?.main;
-    if (own && !found?.some(file => folderOf(file) !== path)) return own;
+    const module = found?.filter(file => folderOf(file) !== path) ?? [];
+    if (module.length && !folder) return module;
+    if (own) return own;
+    if (folder) return found?.filter(file => folderOf(file) === path) ?? [];
     return found ?? byKey.get(path.replace(/\.[^./]+$/, '')) ?? [];
   };
   return (file, { specifier, loader }, any = false) => {
-    if (specifier.startsWith('.')) return at(resolvePath(folderOf(file), specifier));
+    if (specifier.startsWith('.')) return at(resolvePath(folderOf(file), specifier), FOLDER.test(specifier));
     for (const entry of packages) {
       if (!entry.name) continue;
       if (specifier === entry.name) return entry.entry[loader];
@@ -104,9 +109,10 @@ const specifiersIn = (text, path) =>
  * @param {string[]} files
  * @param {(file: string) => string} read
  * @param {Package[]} [packages]
+ * @param {string[]} [others] files of the project a specifier can stand for instead
  */
-export function moduleImports(files, read, packages) {
-  const resolve = resolver(files, packages);
+export function moduleImports(files, read, packages, others = []) {
+  const resolve = resolver([...new Set([...files, ...others])], packages);
   const result = {};
   for (const file of files.filter(f => MODULE_SOURCE.test(f))) {
     const found = new Set(specifiersIn(read(file), file).flatMap(specifier => resolve(file, specifier, true)));

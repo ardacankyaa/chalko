@@ -491,10 +491,19 @@ function callsByName(bare) {
     const word = new RegExp('(?<![\\w$.])' + name.replaceAll('$', '\\$') + '(?![\\w$])', 'g');
     const uses = [...bare.matchAll(word)].map(({ index }) => index);
     const declared = new Set();
+    // The variable of a for loop is the loop's: its head and its body, a block or a statement.
+    const loops = [];
     for (const index of uses) {
       const keyword = /(?<![\w$.])(const|let|var|function|class)\s+$/.exec(
         bare.slice(Math.max(0, index - 40), index),
       )?.[1];
+      const head = keyword && keyword !== 'var' ? innermost(bare, index) : -1;
+      if (head >= 0 && bare[head] === '(') {
+        const body = closing(bare, head) + 1;
+        const start = body + /^\s*/.exec(bare.slice(body, body + 200))[0].length;
+        loops.push({ open: head, end: bare[start] === '{' ? closing(bare, start) : assertionEnd(bare, start) });
+        continue;
+      }
       let block = keyword ? around(index) : null;
       while (keyword === 'var' && block && !isFunctionBody(bare, block.open)) block = block.parent;
       if (block) declared.add(block);
@@ -502,7 +511,8 @@ function callsByName(bare) {
     const scopeAt = index => {
       let block = around(index);
       while (block && !declared.has(block)) block = block.parent;
-      return block;
+      const loop = loops.findLast(({ open, end }) => open < index && index < end);
+      return loop && loop.open > (block?.open ?? -1) ? loop : block;
     };
     const scopes = new Map();
     for (const index of uses) {
@@ -687,6 +697,7 @@ function readTestFile(text, path, { checking = false } = {}) {
   const regions = markers.map(marker => marker.region).filter(Boolean);
   const quotes = SAME_QUOTES.test(path);
   const python = PYTHON.test(path);
+  const script = SCRIPT.test(path);
   const skipped = markers.map(({ at, region }) => {
     const [start, end] = region ?? [at, code.indexOf('\n', at) < 0 ? code.length : code.indexOf('\n', at)];
     return normalize(code.slice(Math.min(start, at), end + 1), { quotes });
@@ -725,6 +736,14 @@ function readTestFile(text, path, { checking = false } = {}) {
       continue;
     }
     const at = lineStart + match.index;
+    // assertValid(x) { in a class or after function is a helper's head; what it asserts is inside.
+    if (script && match[0].endsWith('(')) {
+      const close = closing(bare, at + match[0].length - 1);
+      if (/^\s*(?::[^;(){}=]*)?\{/.test(bare.slice(close + 1, close + 200))) {
+        from = close + 1;
+        continue;
+      }
+    }
     positions.push(at);
     const end = assertionEnd(bare, at);
     const statement = normalize(code.slice(at, end), { quotes }) + constantsUsed(bare.slice(at, end), constants);
@@ -987,15 +1006,19 @@ function namesNothing(piece) {
 
 /**
  * What stands between a title and its code, as ranges: a test's options, and the names and types of the parameters a test or suite
- * takes, used or not. What a parameter defaults to is code, unless it is a literal. Read forward from the title: a bracket or a quote in a regular
+ * takes, used or not. What a parameter defaults to is code, a literal where the test uses the parameter. Read forward from the title: a bracket or a quote in a regular
  * expression further down can put the end of the call, and with it the function's body, in the wrong place.
  */
 function headerRanges(titleless, bare) {
   const ranges = [];
+  const usesOf = name => new RegExp('(?<![\\w$.])' + name.replaceAll('$', '\\$') + '(?![\\w$])');
   const parameters = (open, close) => {
     for (let i = open + 1, depth = 0, start = i, value = -1; i <= close; i++) {
       if (i === close || (depth === 0 && bare[i] === ',')) {
-        ranges.push([start, value >= 0 && /[\p{L}_$]/u.test(bare.slice(value, i)) ? value : i]);
+        const name = /[\w$]+/.exec(bare.slice(start, Math.max(start, value)))?.[0];
+        const used =
+          name && (/[\p{L}_$]/u.test(bare.slice(value, i)) || usesOf(name).test(bare.slice(close, close + 2000)));
+        ranges.push([start, used ? value : i]);
         start = i + 1;
         value = -1;
       } else if (depth === 0 && value < 0 && bare[i] === '=' && bare[i + 1] !== '>') value = i;

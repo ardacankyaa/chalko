@@ -167,7 +167,7 @@ export function onlyTypesDiffer(before, now, path) {
 // A program can print its docstrings, as click, typer and fire do for help, or read its options from them, as docopt does.
 const READS_DOCSTRINGS = /\b(?:__doc__|getdoc|docopt|click|typer|fire)\b/;
 // From a line's >>> to the next blank line, or the docstring's end. The text starts with the docstring's quotes.
-const EXAMPLE = /(?<=^[ \t]*|^(?:"""|'''|["'])[ \t]*)>>>[^]*?(?=\n[ \t]*\n|(?![^]))/gm;
+const EXAMPLE = /(?<=^[ \t]*|\\n[ \t]*|^(?:"""|'''|["'])[ \t]*)>>>[^]*?(?=\n[ \t]*\n|(?![^]))/gm;
 // Past this length a header with a bracket left open is given up; its docstring then counts as behavior.
 const MAX_HEADER = 2000;
 const PYTHON_HEADER = /^[ \t]*(?:async[ \t]+def|def|class)\b/gm;
