@@ -991,7 +991,7 @@ test('a record in an earlier format is not compared; Git gives the earlier versi
     weakened: [],
     unread: [],
   });
-  assert.equal((await recordTestExpectations(p.root, now)).format, 11);
+  assert.equal((await recordTestExpectations(p.root, now)).format, 12);
   // A 2.0.2 record (format 2) kept quotes as written, so it is not compared either.
   const older = {
     ...baseline,

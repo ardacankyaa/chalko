@@ -29,6 +29,7 @@ const HASH_COMMENTS = /\.(?:py|pyi|rb|sh|bash|zsh|ps1|r|pl|pm|ex|exs|jl|nim|cr|c
 const DASH_COMMENTS = /\.(?:lua|sql|hs|elm|adb|ads)$/i;
 
 const SCRIPT = /\.[cm]?[jt]sx?$/i;
+const PYTHON = /\.pyi?$/i;
 
 export function syntaxOf(path) {
   const hashOnly = HASH_COMMENTS.test(path);
@@ -44,10 +45,12 @@ export const SAME_QUOTES = /\.(?:[cm]?[jt]sx?|pyi?)$/i;
 // not open one; a single or double quote ends at the line's end, since an apostrophe in an unrecognized comment is not a quote.
 // Outside a string a backslash escapes the next character, as in the regular expression /https?:\/\//, which has no comment.
 // With strings false, what is inside quotes is blanked too: test.skip written in a test name or a message skips nothing, while
-// the quote itself stays, so { skip: 'reason' } is still a skip.
+// the quote itself stays, so { skip: 'reason' } is still a skip. A line break in a blanked triple-quoted Python string is not one
+// of the code, where it would end a statement or a block, so it is written as a vertical tab.
 export function withoutComments(text, path, { strings = true } = {}) {
   const { slashes, hash, hashOnly, dash } = syntaxOf(path);
   const script = SCRIPT.test(path);
+  const python = PYTHON.test(path);
   const lineStart = i => /^[ \t]*$/.test(text.slice(text.lastIndexOf('\n', i - 1) + 1, i));
   const lineComment = i => {
     const ch = text[i];
@@ -82,6 +85,14 @@ export function withoutComments(text, path, { strings = true } = {}) {
       const end = text.indexOf('\n', i);
       i = (end < 0 ? text.length : end) - 1;
     } else {
+      const end = python ? tripleEnd(text, i) : -1;
+      if (end > 0) {
+        const inside = text.slice(i + 3, end - 3);
+        const blanked = () => inside.replace(/[^\n]/g, ' ').replaceAll('\n', '\v');
+        out += ch.repeat(3) + (strings ? inside : blanked()) + ch.repeat(3);
+        i = end - 1;
+        continue;
+      }
       if (ch === '"' || ch === "'" || ch === '`') quote = ch;
       out += ch;
     }
@@ -89,10 +100,21 @@ export function withoutComments(text, path, { strings = true } = {}) {
   return out;
 }
 
+/** The index after the triple-quoted string that starts at i, or -1 when none does or it is not closed. */
+function tripleEnd(text, i) {
+  const quotes = text.slice(i, i + 3);
+  if (quotes !== '"""' && quotes !== "'''") return -1;
+  for (let j = i + 3; j < text.length; j++) {
+    if (text[j] === '\\') j++;
+    else if (text.startsWith(quotes, j)) return j + 3;
+  }
+  return -1;
+}
+
 // Whitespace and a trailing comma are dropped only outside literals, so reformatting is not a change while 'Order paid' →
 // 'Orderpaid' is. A regular expression literal is told from division by what comes before it, as a parser would. Where single
 // and double quotes make the same string (JavaScript, TypeScript, Python), 'a' and "a" are one statement, as a formatter that
-// swaps them leaves the test checking what it did.
+// swaps them leaves the test checking what it did. There three quotes hold a text of several lines, which only Python has.
 export function normalize(statement, { quotes = false } = {}) {
   let out = '';
   let quote = null;
@@ -100,7 +122,11 @@ export function normalize(statement, { quotes = false } = {}) {
   for (let i = 0; i < statement.length; i++) {
     const ch = statement[i];
     const literal = quotes && !quote && (ch === '"' || ch === "'") ? quotedLiteral(statement, i, out) : null;
-    if (literal) {
+    const triple = quotes && !quote ? tripleEnd(statement, i) : -1;
+    if (triple > 0) {
+      out += '"""' + statement.slice(i + 3, triple - 3).replaceAll('\r\n', '\n') + '"""';
+      i = triple - 1;
+    } else if (literal) {
       out += literal.text;
       i = literal.end - 1;
     } else if (quote) {
@@ -152,10 +178,12 @@ export function enclosing(text, index, open) {
   return -1;
 }
 
-/** The end of the lines after start that are blank or indented deeper than base: a Python block. */
+/**
+ * The end of the lines after start that are blank or indented deeper than base: a Python block. Its header can go over several
+ * lines and end with ): on one that is not indented.
+ */
 export function blockEnd(text, start, base) {
-  let end = text.indexOf('\n', start);
-  if (end < 0) return text.length;
+  let end = statementEnd(text, start);
   while (end < text.length) {
     const next = text.indexOf('\n', end + 1);
     const stop = next < 0 ? text.length : next;

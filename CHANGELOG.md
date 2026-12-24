@@ -2,8 +2,20 @@
 
 ## 2.1.1 (2026-12-24)
 
+### Upgrading during a session
+
+As with 2.1.0, a prompt snapshot or hold taken by an earlier version records test files in a format this version does not
+compare. See [Upgrading during a session](docs/COMPLETION-GATE.md#upgrading-during-a-session).
+
 ### Fixed
 
+- In Python, an expected value written as a triple-quoted string of several lines is compared whole. After
+  `assert page() == """`, a change from the second line on was not reported, and neither was one after a `#` in such a
+  string anywhere. Its spaces count too. What is written in such a string, a docstring included, is no longer read as an
+  assertion or a test.
+- A Python test whose parameters go over several lines is read to its end: an assertion after a `return` in it is
+  reported. The same holds for the cases of a list over several lines that a `for` loop with an assertion runs over, and for
+  `contextlib.suppress(…)` broken over lines.
 - A new test that only calls its assertion library is no evidence for a behavior change, whatever name it calls it by:
   `require('assert').ok(true)`, or `ok(true)` after `const { ok } = require('assert')`. The same holds for an import of a test
   library alone, such as `import pytest`, and for a Python test class that names no class of the project. With 2.1.0 a change

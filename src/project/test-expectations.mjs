@@ -725,8 +725,8 @@ function readTestFile(text, path, { checking = false } = {}) {
   const positions = [];
   const found = assertionsIn(path);
   for (let from = 0; from < code.length;) {
-    const lineStart = lineStartOf(code, from);
-    const next = code.indexOf('\n', from);
+    const lineStart = lineStartOf(bare, from);
+    const next = bare.indexOf('\n', from);
     const lineEnd = next < 0 ? code.length : next;
     const line = code.slice(lineStart, lineEnd).replace(/\r$/, '');
     found.lastIndex = from - lineStart;
@@ -736,6 +736,10 @@ function readTestFile(text, path, { checking = false } = {}) {
       continue;
     }
     const at = lineStart + match.index;
+    if (python && bare[at] !== code[at]) {
+      from = at + match[0].length;
+      continue;
+    }
     // assertValid(x) { in a class or after function is a helper's head; what it asserts is inside.
     if (script && match[0].endsWith('(')) {
       const close = closing(bare, at + match[0].length - 1);
@@ -1265,9 +1269,10 @@ export function newStatements(earlier, files, elsewhere = []) {
 // statements, each as often as it occurs, were kept, normalize differently or lack what is compared: comparing with one would
 // report unchanged assertions or miss a removed test. One written before a file's tokens and statements were each kept as one
 // string reads them differently, one written before assertions called on an object were read lacks them, and one written before
-// the cases of a table and code that cannot fail were told apart lacks those. A record of another format is not used, and Git
+// the cases of a table and code that cannot fail were told apart lacks those. One written before a Python block was read past a
+// header of several lines and a triple-quoted string as one value holds other code for the same test. A record of another format is not used, and Git
 // gives the earlier version instead.
-const RECORD_FORMAT = 11;
+const RECORD_FORMAT = 12;
 
 /**
  * What is kept of a test file between evaluations: digests, so the record stays small. idle holds the hidden assertions that no

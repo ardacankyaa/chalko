@@ -26,7 +26,7 @@ const FUNCTION = /(?<![\w$.])(?:async\s+)?function\b/y;
 const PY_FALSE = /^([ \t]*)(?:if|while)[ \t]+(?:False|0|not[ \t]+True)[ \t]*:/gm;
 const PY_TRY = /^([ \t]*)try[ \t]*:/gm;
 const PY_EXCEPT = /^[ \t]*except\b([^\n]*):([^\n]*)/;
-const PY_SUPPRESS = /^([ \t]*)with[ \t]+(?:contextlib\.)?suppress\(([^\n]*)\)[ \t]*:/gm;
+const PY_SUPPRESS = /^([ \t]*)with[ \t]+(?:contextlib\.)?suppress\(([^\n]*|[^()]{0,500})\)[ \t]*:/gm;
 // What an except clause has to name to drop a failed assertion.
 const DROPS_ASSERTION = /^\s*(?:as\b|$)|\b(?:AssertionError|Exception|BaseException)\b/;
 

@@ -29,7 +29,7 @@ so an agent's own commits stay in; a `base` it passes must be that commit or an 
 ## Upgrading during a session
 
 Finish the session, or review the test files it changed, before you upgrade Chalko. A new version may not be able to
-compare with the snapshot or hold an earlier one took of a test file, as 2.1.0 cannot with those of 2.0.5 and before. It
+compare with the snapshot or hold an earlier one took of a test file, as 2.1.1 cannot with those of 2.1.0 and before. It
 then compares the file with its version at the last commit.
 
 Without Git, or for a test file not committed yet, there is no such version, and a weakened test can go unreported:
