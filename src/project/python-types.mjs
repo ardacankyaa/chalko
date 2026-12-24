@@ -1,72 +1,119 @@
-// Whether two versions of a Python file differ in types alone. Python keeps annotations without acting on them, so they are no
-// behavior by themselves: not those of parameters, results and variables, nor what only type checkers read, such as the block
-// under `if TYPE_CHECKING:`, @overload stubs and the names imported from typing for an annotation.
+// Whether two versions of a Python file differ in types alone: in annotations, in what only type checkers read, such as the block
+// under `if TYPE_CHECKING:` and @overload stubs, and in names imported from typing for an annotation. Python acts on none of them
+// by itself, so such a change is no behavior.
 //
-// But a program can read its annotations, as pydantic, FastAPI and dataclasses do, and then a type decides what it does. So an
-// annotation stays where the class or a decorator beside it may read it, and a project that names a library or a function that
-// reads them (readsAnnotations) has no such change at all. Text this cannot take apart is left as it is, so it counts.
+// It is one wherever this cannot show that. A program can read its annotations, as pydantic and dataclasses do. Python also
+// evaluates most of them when it loads the file, where a name that is not there raises, and a name annotated in a function is
+// local to it from then on. So a type is left out only when it is written in the plain form of a type, its names are there, and
+// the classes and decorators around it are known, by where the file imports them from, to leave it alone. Any other stays in the
+// text that is compared. What the rest of the project does with the file is for the caller to ask: readsAnnotations, takesName.
 import { behaviorText, blankPython, withoutDocstrings } from './behavior.mjs';
 
-const MAX_BYTES = 1024 * 1024;
+// The time grows with the square of the size: about a second at this one.
+const MAX_BYTES = 256 * 1024;
+const words = text => new Set(text.trim().split(/\s+/));
 
-// Modules that only name types. Loading one does nothing else, so an import of a name that no code uses is no behavior.
-const TYPE_MODULES = 'typing|typing_extensions|_typeshed|collections\\.abc|types';
 const NAME = '[\\p{L}_][\\p{L}\\p{N}_]*';
-const TYPING = '(?:(?:typing|typing_extensions|_?t|_?te)\\.)?';
-const FROM = new RegExp(`^([ \\t]*)from[ \\t]+(${TYPE_MODULES}|__future__)[ \\t]+import\\b([^;*]*)$`);
-const IMPORT = /^([ \t]*)import[ \t]+([^;]*)$/;
-const TYPE_IMPORT = new RegExp(`^(?:${TYPE_MODULES})$`);
-const DEF = new RegExp(`^[ \\t]*(?:async[ \\t]+)?def[ \\t]+(${NAME})`, 'u');
-const CLASS = new RegExp(`^[ \\t]*class[ \\t]+${NAME}`, 'u');
-const ANNOTATED = new RegExp(
-  `^[ \\t]*(?!(?:else|try|finally|except|lambda)\\b)(${NAME}(?:\\.${NAME})*)[ \\t]*:(?!=)`,
+const WORD = new RegExp(NAME, 'gu');
+const WORD_AT_START = new RegExp(`^[\\s*]*(${NAME})`, 'u');
+const DOTTED = `${NAME}(?:[ \\t]*\\.[ \\t]*${NAME})*`;
+const KEYWORDS =
+  words(`and as assert async await break class continue def del elif else except finally for from global if import in
+  is lambda nonlocal not or pass raise return try while with yield`);
+const NO_NAME = new Set([...KEYWORDS, 'None', 'True', 'False']);
+const BUILTINS =
+  words(`None True False object int str bytes bool float complex list dict set frozenset tuple type range slice
+  bytearray memoryview property staticmethod classmethod BaseException Exception ArithmeticError AssertionError AttributeError
+  ConnectionError EOFError FileExistsError FileNotFoundError ImportError IndexError KeyError LookupError MemoryError
+  ModuleNotFoundError NameError NotImplementedError OSError OverflowError PermissionError RecursionError RuntimeError SyntaxError
+  TimeoutError TypeError UnicodeError ValueError ZeroDivisionError Warning DeprecationWarning FutureWarning ImportWarning
+  PendingDeprecationWarning ResourceWarning RuntimeWarning SyntaxWarning UserWarning`);
+
+// What these modules have in every Python since 3.9, so that importing it can neither fail nor do anything else.
+const ABSTRACT = `Awaitable Coroutine AsyncIterable AsyncIterator AsyncGenerator Hashable Iterable Iterator Generator Reversible
+  Sized Container Callable Collection Set MutableSet Mapping MutableMapping MappingView KeysView ItemsView ValuesView Sequence
+  MutableSequence`;
+const PLAIN_TYPING = `${ABSTRACT} Any AnyStr Union Optional Literal Type Tuple List Dict FrozenSet DefaultDict OrderedDict Counter
+  ChainMap Deque ContextManager AsyncContextManager Text IO TextIO BinaryIO Pattern Match AbstractSet NoReturn NewType
+  SupportsInt SupportsFloat SupportsComplex SupportsBytes SupportsIndex SupportsAbs SupportsRound`;
+const TYPE_MODULES = {
+  typing:
+    words(`${PLAIN_TYPING} Annotated ClassVar Final ForwardRef Generic NamedTuple Protocol TypedDict TypeVar TYPE_CHECKING
+    cast final get_args get_origin no_type_check overload runtime_checkable`),
+  'collections.abc': words(ABSTRACT),
+  types:
+    words(`TracebackType FrameType CodeType FunctionType LambdaType MethodType ModuleType MappingProxyType SimpleNamespace
+    GeneratorType CoroutineType AsyncGeneratorType BuiltinFunctionType GenericAlias`),
+};
+// Types a dataclass takes for those of a field. It treats ClassVar, InitVar and KW_ONLY in another way, and a name this does not
+// know may stand for one of them.
+const FIELD_TYPES = new Set([
+  ...[...BUILTINS].map(name => 'builtins.' + name),
+  ...[...words(PLAIN_TYPING)].map(name => 'typing.' + name),
+  ...[...words(ABSTRACT)].map(name => 'collections.abc.' + name),
+]);
+
+const isTypeName = origin => {
+  const at = origin.lastIndexOf('.');
+  return (
+    Object.hasOwn(TYPE_MODULES, origin.slice(0, at)) && TYPE_MODULES[origin.slice(0, at)].has(origin.slice(at + 1))
+  );
+};
+// How many types a name of typing takes in its brackets, 0 for any number.
+const TAKES = Object.fromEntries(
+  /** @type {[number, string][]} */ ([
+    [0, 'Union Tuple'],
+    [
+      1,
+      `Optional Type List Set FrozenSet Deque Counter ClassVar Final AbstractSet Awaitable AsyncIterable AsyncIterator Iterable
+        Iterator Reversible Container Collection MutableSet KeysView ValuesView Sequence MutableSequence IO Pattern Match`,
+    ],
+    [2, 'Dict DefaultDict OrderedDict ChainMap Mapping MutableMapping ItemsView'],
+    [3, 'Coroutine Generator'],
+  ]).flatMap(([count, names]) => [...words(names)].map(name => [name, count])),
+);
+
+// Decorators that do not read the types of what they decorate, those that are called with a value among them.
+const PLAIN_DECORATORS =
+  words(`builtins.staticmethod builtins.classmethod builtins.property typing.final typing.override
+  typing.overload typing.runtime_checkable abc.abstractmethod functools.total_ordering functools.cached_property functools.cache
+  functools.lru_cache functools.lru_cache() functools.wraps() contextlib.contextmanager contextlib.asynccontextmanager`);
+// Of these a class takes which names have an annotation.
+const FIELDS_DECORATORS = words('dataclasses.dataclass dataclasses.dataclass() typing.runtime_checkable');
+const FIELDS_BASES = words('typing.NamedTuple typing.TypedDict typing.Protocol');
+const PLAIN_BASES = new Set([
+  ...words('builtins.object typing.Generic abc.ABC'),
+  ...[...BUILTINS].filter(name => /(?:Exception|Error|Warning)$/.test(name)).map(name => 'builtins.' + name),
+]);
+
+const STATEMENT_IMPORT = /^[ \t]*(?:from|import)\b/;
+const IMPORTED = `${DOTTED}(?:\\s+as\\s+${NAME})?`;
+const IMPORTS = `${IMPORTED}(?:\\s*,\\s*${IMPORTED})*`;
+const FROM = new RegExp(
+  `^([ \\t]*)from[ \\t]+(\\.*[ \\t]*(?:${DOTTED})?)[ \\t]+import\\b(?:[ \\t]+(\\*|${IMPORTS})|[ \\t]*\\(\\s*(${IMPORTS})\\s*,?\\s*\\))\\s*$`,
   'u',
 );
-const ASSIGNED = new RegExp(`^[ \\t]*${NAME}(?:\\.${NAME})*[ \\t]*=(?!=)`, 'u');
-const CHECKING = new RegExp(`^[ \\t]*if[ \\t]+${TYPING}TYPE_CHECKING[ \\t]*:`);
-// A file can define the flag itself, to save the import of typing.
-const FLAG_SET = /\bTYPE_CHECKING\b[^\n=]*=(?!=)(?!\s*False\b)/;
-// An annotation that calls something, as Annotated[int, Gt(1)] does, runs code when the file is loaded.
-const RUNS = /[\p{L}\p{N}_)\]][ \t]*\(|:=|\b(?:lambda|yield|await)\b/u;
-
-const OVERLOAD = new RegExp(`^@[ \\t]*${TYPING}overload$`);
-// Decorators that do not read the types of what they decorate.
-const PLAIN_DECORATOR = new RegExp(
-  '^@[ \\t]*(?:(?:staticmethod|classmethod|property|total_ordering)$|[\\w.]+\\.(?:setter|getter|deleter)$' +
-    `|${TYPING}(?:final|override|overload|runtime_checkable)$|(?:abc\\.)?abstractmethod$|functools\\.total_ordering$` +
-    '|(?:functools\\.)?(?:cached_property|cache|lru_cache|wraps)(?:$|[ \\t]*\\()' +
-    '|(?:contextlib\\.)?(?:async)?contextmanager$)',
-);
-// Of these a class takes the names that have an annotation, not the types, except for those that FIELD_TYPE finds.
-const FIELDS_DECORATOR = new RegExp(
-  `^@[ \\t]*(?:(?:dataclasses\\.)?dataclass(?:$|[ \\t]*\\()|${TYPING}runtime_checkable$)`,
-);
-const FIELDS_BASE = new RegExp(
-  `^(?:${TYPING}(?:NamedTuple|TypedDict|Protocol(?:[ \\t]*\\[.*)?)|total[ \\t]*=.*)$`,
-  's',
-);
-const FIELD_TYPE = /\b(?:ClassVar|InitVar|KW_ONLY|Required|NotRequired|ReadOnly)\b/;
-// Base classes that read no annotations.
-const PLAIN_BASE = new RegExp(
-  `^(?:object|${TYPING}Generic[ \\t]*\\[.*|(?:abc\\.)?ABC|metaclass[ \\t]*=[ \\t]*(?:abc\\.)?ABCMeta|(?:Base)?Exception|Warning` +
-    '|(?:Arithmetic|Assertion|Attribute|Connection|EOF|FileExists|FileNotFound|IO|Import|Index|Key|Lookup|Memory|ModuleNotFound' +
-    '|Name|NotImplemented|OS|Overflow|Permission|Recursion|Runtime|Syntax|Timeout|Type|Unicode|Value|ZeroDivision)Error' +
-    '|(?:Deprecation|Future|Import|PendingDeprecation|Resource|Runtime|Syntax|User)Warning)$',
-  's',
-);
+const IMPORT = new RegExp(`^([ \\t]*)import[ \\t]+(${IMPORTS})\\s*$`, 'u');
+const DEF = new RegExp(`^[ \\t]*(?:async[ \\t]+)?def[ \\t]+(${NAME})`, 'u');
+const CLASS = new RegExp(`^[ \\t]*class[ \\t]+(${NAME})`, 'u');
+const ANNOTATED = new RegExp(`^[ \\t]*(${NAME})((?:[ \\t]*\\.[ \\t]*${NAME})*)[ \\t]*:(?!=)`, 'u');
+const ASSIGNED = new RegExp(`^[ \\t]*${DOTTED}[ \\t]*=(?!=)`, 'u');
+const CHECKING = new RegExp(`^[ \\t]*if[ \\t]+(${DOTTED})[ \\t]*:\\s*$`, 'u');
+const ELSE = /^[ \t]*(?:else|elif)\b/;
 
 // What reads annotations: the functions and attributes that give them, and libraries that do so for undecorated code too, or that
-// compile by them.
+// compile by them. A dataclass can be made by a call as well, of a class this takes for a plain one.
 const READS = new RegExp(
-  '\\b(?:__annotations__|__annotate__|annotationlib|get_type_hints|get_annotations|get_overloads)\\b' +
-    '|\\.(?:return_)?annotation\\b|\\btorch\\.jit\\b' +
+  '\\b(?:__annotations__|__annotate__|annotationlib|get_type_hints|get_annotations|get_overloads|getfullargspec|pydoc)\\b' +
+    '|\\.(?:return_)?annotation\\b|\\btorch\\.jit\\b|\\binspect\\b[^\\n]*\\bsignature\\b' +
+    `|(?<!@[ \\t]*(?:dataclasses\\.)?)\\bdataclass[ \\t]*\\(\\s*${NAME}\\s*[,)]` +
     '|^[ \\t]*(?:from|import)[ \\t]+(?:[^#\\n]*[ \\t,])?(?:' +
     'pydantic\\w*|fastapi\\w*|typer|sqlalchemy|sqlmodel|beartype|typeguard|msgspec|cattrs?|marshmallow_dataclass|dacite|mashumaro' +
     '|serde|dataclasses_json|strawberry|ninja\\w*|litestar|starlite|blacksheep|injector|punq|lagom|wireup|dishka' +
     '|dependency_injector|plum|multimethod|ovld|jsonargparse|simple_parsing|tap|tyro|cyclopts|clize|defopt|discord|nextcord' +
     '|disnake|interactions|mcp|fastmcp|langchain\\w*|pandera|jaxtyping|polyfactory|mypyc|[cC]ython' +
     ')\\b',
-  'm',
+  'mu',
 );
 const COMPILES = /\b(?:mypyc|cython)\b/i;
 
@@ -76,19 +123,48 @@ export function readsAnnotations(text, path) {
   return READS.test(text) || (/\bdataclasses\b/.test(text) && /\bfields\b/.test(text) && /\.type\b/.test(text));
 }
 
-/** Whether two versions of a Python file differ in types alone, docstrings that nothing reads aside. */
-export function onlyAnnotationsDiffer(before, now, path) {
-  const code = withoutAnnotations(now, path);
-  return code !== null && code === withoutAnnotations(before, path);
+/** Whether a Python file may take a name from another module of the project than the one the name comes from: by an import, as an
+ * attribute, in a text such as the target of a mock, or with a star. */
+export function takesName(text, name) {
+  const type = /^(?:typing|typing_extensions|collections(?:\.abc)?|types)$/;
+  for (const [, module, list] of text.matchAll(
+    /\bfrom[ \t]+([\w. \t]+?)[ \t]+import\b[ \t]*(\([^)]*\)|(?:[^\n\\]|\\[^])*)/g,
+  ))
+    if (!type.test(module) && (/^\s*\*/.test(list) || (list.match(WORD) ?? []).includes(name))) return true;
+  const modules = new Set(['typing', 'typing_extensions', 'abc', 'types', 'collections']);
+  for (const [, module, alias] of text.matchAll(/\bimport[ \t]+([\w.]+)[ \t]+as[ \t]+(\w+)/g))
+    if (type.test(module)) modules.add(alias);
+  for (const [, owner] of text.matchAll(new RegExp(`(\\w*)\\s*\\.\\s*${name}(?![\\p{L}\\p{N}_])`, 'gu')))
+    if (!modules.has(owner)) return true;
+  return false;
 }
 
-/** @typedef {{ start: number, end: number, indent: number, text: string }} Statement a statement, or the header of a block */
+/**
+ * What a change to the types of a Python file alone comes with, docstrings that nothing reads aside: names holds the names
+ * imported from a module of types that the file no longer has or has now, which another file may take from it. Null when more
+ * than types changed, or may have.
+ * @returns {{ names: string[] } | null}
+ */
+export function typeChange(before, now, path) {
+  const [old, current] = [withoutTypes(before, path), withoutTypes(now, path)];
+  if (!old || !current || old.code !== current.code) return null;
+  const differ = [...old.unused].filter(name => !current.unused.has(name));
+  differ.push(...[...current.unused].filter(name => !old.unused.has(name)));
+  return { names: [...new Set(differ.map(name => name.split('=')[0]))] };
+}
+
+/** @typedef {{ start: number, end: number, indent: number, text: string, parent: number }} Statement a statement, or the header of
+ * a block; parent is the index of the class or function it is in, or -1 */
 /** @typedef {{ from: number, to: number, by: string }} Edit */
+/** @typedef {{ index: number, parent: number, origin: string | null, checking: boolean }} Binding where a name gets a value: from
+ * which module, or null for any other value, and whether only type checkers see it */
+/** @typedef {{ source: string, bare: string, ends: Map<number, number>, statements: Statement[] }} Source */
 
 /** The text with what is in its comments and strings blanked, the quotes around a string kept, and where each string ends. */
 function blanked(source) {
   const { bare, ends } = blankPython(source);
-  const chars = bare.split('');
+  // An empty comment keeps its mark there, and would pass for a line of code.
+  const chars = bare.replaceAll('#', ' ').split('');
   for (const [from, end] of ends) chars[end - 1] = source[from];
   return { bare: chars.join(''), ends };
 }
@@ -103,16 +179,39 @@ function* outside(bare, ends, from, to) {
   }
 }
 
+/** The parts of a stretch of text between its commas, as offsets, the last one left out when it is blank.
+ * @returns {[number, number][]} */
+function listed(bare, ends, from, to) {
+  /** @type {[number, number][]} */
+  const out = [];
+  let start = from;
+  for (const i of [...outside(bare, ends, from, to)].filter(i => bare[i] === ',').concat(to)) {
+    if (i < to || bare.slice(start, i).trim()) out.push([start, i]);
+    start = i + 1;
+  }
+  return out;
+}
+
 /** The statements of a file, each to the end of its last line, or null when its brackets do not close.
  * @returns {Statement[] | null} */
 function statementsOf(bare, ends) {
+  /** @type {Statement[]} */
   const out = [];
+  /** @type {number[]} */
+  const around = [];
+  const add = (start, end) => {
+    const text = bare.slice(start, end);
+    if (!text.trim()) return;
+    const indent = /^[ \t]*/.exec(text)?.[0].length ?? 0;
+    while (around.length && indent <= out[around[around.length - 1]].indent) around.pop();
+    out.push({ start, end, indent, text, parent: around.at(-1) ?? -1 });
+    if (DEF.test(text) || CLASS.test(text)) around.push(out.length - 1);
+  };
   let start = 0;
   let depth = 0;
   for (let i = 0; i <= bare.length; i++) {
     if (i === bare.length || (bare[i] === '\n' && depth === 0)) {
-      const text = bare.slice(start, i);
-      if (text.trim()) out.push({ start, end: i, indent: /^[ \t]*/.exec(text)?.[0].length ?? 0, text });
+      add(start, i);
       start = i + 1;
     } else if (ends.has(i)) i = (ends.get(i) ?? i + 1) - 1;
     else if (bare[i] === '\\') i++;
@@ -122,23 +221,65 @@ function statementsOf(bare, ends) {
   return depth ? null : out;
 }
 
-/** The behavior text of a Python file without its types, or null for another file and one this cannot take apart. */
-function withoutAnnotations(text, path) {
+const CONTINUES = {
+  elif: /^(?:if|elif)\b/,
+  else: /^(?:if|elif|for|async[ \t]+for|while|except)\b/,
+  except: /^(?:try|except)\b/,
+  finally: /^(?:try|except|else)\b/,
+};
+/** Whether each statement is where Python allows one: at the depth of its block, a decorator before what it decorates, and an else
+ * or except after what it belongs to. A type left out of a place where none can be would hide that the file does not load. */
+function wellFormed(statements) {
+  /** @type {{ indent: number, last: string, cases: boolean }[]} */
+  const blocks = [{ indent: 0, last: '', cases: false }];
+  let opens = false;
+  let decorates = -1;
+  for (const { text, indent } of statements) {
+    if (opens) {
+      const { indent: outer, last } = blocks[blocks.length - 1];
+      if (indent <= outer) return false;
+      blocks.push({ indent, last: '', cases: /^match\b/.test(last) });
+    }
+    while (blocks.length > 1 && indent < blocks[blocks.length - 1].indent) blocks.pop();
+    const block = blocks[blocks.length - 1];
+    if (indent !== block.indent) return false;
+    const line = text.trim();
+    if (block.cases && !/^case\b/.test(line)) return false;
+    if (decorates >= 0 && (indent !== decorates || !/^(?:@|(?:async[ \t]+)?def\b|class\b)/.test(line))) return false;
+    decorates = line.startsWith('@') ? indent : -1;
+    const after = CONTINUES[/^(?:elif|else|except|finally)\b/.exec(line)?.[0] ?? ''];
+    if (after && !after.test(block.last)) return false;
+    block.last = line;
+    opens = line.endsWith(':');
+  }
+  return !opens && decorates < 0;
+}
+
+/** The code of a Python file without its types, and the names of types it imports without use, each with its origin. Null for
+ * another file and one this cannot take apart. */
+function withoutTypes(text, path) {
   if (!/\.py$/i.test(path) || text.length > MAX_BYTES) return null;
-  const source = withoutDocstrings(text) ?? text.replace(/\r\n?/g, '\n');
+  const whole = text.replace(/\r\n?/g, '\n');
+  const original = blanked(whole);
+  const lines = statementsOf(original.bare, original.ends);
+  if (!lines || !wellFormed(lines)) return null;
+  const source = withoutDocstrings(text) ?? whole;
   const { bare, ends } = blanked(source);
   const statements = statementsOf(bare, ends);
   // Python counts a tab as up to eight spaces; a file that has both kinds of indentation is not worth telling apart.
   if (!statements || (/^\t/m.test(bare) && /^ /m.test(bare))) return null;
-  const { edits, imports, kept } = typesIn({ source, bare, ends, statements });
+  const types = typesIn({ source, bare, ends, statements });
+  if (!types) return null;
+  const { edits, imports, kept } = types;
   const rest = edited(source, [...edits, ...imports.map(({ start, end }) => ({ from: start, to: end, by: '' }))]);
   const used = namesIn(rest);
+  const unused = new Set();
   const needed = imports.map(statement => ({
     from: statement.start,
     to: statement.end,
-    by: usedImport(statement.text, used, kept),
+    by: usedImport(statement.text, used, kept, unused),
   }));
-  return behaviorText(edited(source, [...edits, ...needed]), path);
+  return { code: behaviorText(edited(source, [...edits, ...needed]), path), unused };
 }
 
 /** @param {string} source @param {Edit[]} edits none inside another */
@@ -152,114 +293,418 @@ function edited(source, edits) {
   return out + source.slice(at);
 }
 
+/** An import statement taken apart, or null for any other text: the module of a `from`, and the names, each with its alias. */
+function importOf(text) {
+  const from = FROM.exec(text);
+  const plain = from ? null : IMPORT.exec(text);
+  if (!from && !plain) return null;
+  const list = from ? (from[3] ?? from[4]) : (plain?.[2] ?? '');
+  const items = list.split(',').map(item => {
+    const [name, alias] = item.trim().split(/\s+as\s+/);
+    return { name: name.replace(/\s/g, ''), alias };
+  });
+  // Python takes no keyword for a name, and no dotted name after a from.
+  const names = items.flatMap(({ name, alias }) => [...name.split('.'), ...(alias ? [alias] : [])]);
+  names.push(...(from?.[2].match(WORD) ?? []));
+  if (from && !from[2].trim()) return null;
+  if (names.some(name => NO_NAME.has(name)) || (from && items.some(({ name }) => name.includes('.')))) return null;
+  return { indent: (from ?? plain)?.[1] ?? '', module: from ? from[2].replace(/\s/g, '') : null, items };
+}
+
+const canonical = origin => origin.replace(/^typing_extensions(?=$|\.)/, 'typing');
+
 /**
- * The edits that leave a file's types out, the import statements that may be there for them, and whether an annotation was kept
- * since something may read it.
- * @param {{ source: string, bare: string, ends: Map<number, number>, statements: Statement[] }} file
+ * What the names of a file stand for.
+ * @param {Source} file
  */
-function typesIn({ source, bare, ends, statements }) {
-  /** @type {Edit[]} */
-  const edits = [];
-  const imports = [];
-  let kept = false;
-  // The classes and functions around a statement. mode is what becomes of an annotation in the body of a class: drop it, keep
-  // only that there is one (name), or keep it. read says that a decorator may read the types of its functions.
-  /** @type {{ index: number, indent: number, mode: 'drop' | 'name' | 'keep', isClass: boolean, read: boolean }[]} */
-  const scopes = [];
-  /** @type {Statement[]} */
-  let decorators = [];
-  const afterBlock = index => {
+function namesOf({ bare, ends, statements }) {
+  /** @type {Map<string, Binding[]>} */
+  const bound = new Map();
+  let star = false;
+  const bind = (name, index, origin) => {
+    const all = bound.get(name) ?? bound.set(name, []).get(name);
+    all?.push({ index, parent: statements[index].parent, origin, checking: false });
+  };
+  // Names that may get a value in a way that is not worth telling exactly: such a name stands for nothing known.
+  const unclear = new Set();
+  const blur = text => {
+    for (const name of text.match(WORD) ?? []) unclear.add(name);
+  };
+  const targets = (from, to, index) => {
+    for (const [a, b] of listed(bare, ends, from, to)) {
+      const name = bare.slice(a, b).trim().replace(/^\*/, '');
+      if (new RegExp(`^${NAME}$`, 'u').test(name)) bind(name, index, null);
+      else if (!new RegExp(`^${DOTTED}$`, 'u').test(name)) blur(name);
+    }
+  };
+  statements.forEach(({ start, end, text }, index) => {
+    if (STATEMENT_IMPORT.test(text)) {
+      const statement = importOf(text);
+      if (!statement) return blur(text);
+      for (const { name, alias } of statement.items) {
+        if (name === '*') star = true;
+        else if (statement.module !== null) bind(alias ?? name, index, canonical(statement.module + '.' + name));
+        else if (alias) bind(alias, index, canonical(name));
+        else bind(name.split('.')[0], index, canonical(name.split('.')[0]));
+      }
+      return;
+    }
+    const block = DEF.exec(text) ?? CLASS.exec(text);
+    if (block) {
+      bind(block[1], index, null);
+      if (!DEF.test(text)) return;
+      const header = headerTypes({ bare, ends }, start + block[0].length, end);
+      return blur(header ? header.names.join(' ') : text);
+    }
+    const loop = /^[ \t]*(?:async[ \t]+)?for\b/.exec(text);
+    const over = loop && /\bin\b/.exec(text);
+    if (loop && over) targets(start + loop[0].length, start + over.index, index);
+    const annotated = ANNOTATED.exec(text);
+    if (annotated && !KEYWORDS.has(annotated[1])) {
+      if (!annotated[2] && assignment(bare, ends, start + annotated[0].length, end) >= 0)
+        bind(annotated[1], index, null);
+      else unclear.add(annotated[1]);
+      return;
+    }
+    if (KEYWORDS.has(/^[ \t]*([a-z]+)/.exec(text)?.[1] ?? '')) return;
+    let from = start;
+    for (let to; (to = assignment(bare, ends, from, end)) >= 0; from = to + 1) {
+      const augmented = /(?:[-+*/%@&|^]|<<|>>)+$/.exec(bare.slice(from, to));
+      targets(from, to - (augmented?.[0].length ?? 0), index);
+    }
+  });
+  for (const [, name] of bare.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_.])(${NAME})\\s*:=`, 'gu'))) unclear.add(name);
+  for (const [, list] of bare.matchAll(/\b(?:for\b([^:=]*?))\bin\b/g)) blur(list);
+  for (const [, list] of bare.matchAll(/\b(?:lambda|case|del|type)\b([^:\n]*)/g)) blur(list);
+  for (const { text } of statements) {
+    if (STATEMENT_IMPORT.test(text)) continue;
+    for (const [, name] of text.matchAll(new RegExp(`\\bas\\s+\\(?\\s*(${NAME})`, 'gu'))) unclear.add(name);
+    for (const [, list] of text.matchAll(/\bimport\b([^;]*)/g)) blur(list);
+  }
+
+  const parents = index => {
+    const out = [];
+    for (let at = statements[index].parent; at >= 0; at = statements[at].parent) out.push(at);
+    return out;
+  };
+  /** The statement that ends a block. */
+  const blockEnd = index => {
     let next = index + 1;
     while (next < statements.length && statements[next].indent > statements[index].indent) next++;
     return next;
   };
-  const startOf = index => statements[index]?.start ?? source.length;
-  const flagSet = FLAG_SET.test(bare);
+  return {
+    parents,
+    blockEnd,
+    /** Whether a statement is in a function, whose names are local when anything in it gives them a value. */
+    inFunction: index => parents(index).some(at => DEF.test(statements[at].text)),
+    /** What a dotted name stands for, such as typing.Any, or null when that is not certain. */
+    origin(name) {
+      const [first, ...more] = name.replace(/\s/g, '').split('.');
+      const all = bound.get(first);
+      if (unclear.has(first) || (!all && (star || !BUILTINS.has(first)))) return null;
+      const origins = new Set(all?.map(({ origin }) => origin) ?? ['builtins.' + first]);
+      const [only] = origins;
+      return origins.size === 1 && only ? [only, ...more].join('.') : null;
+    },
+    /** Whether a name has a value when Python runs a statement, for all the file shows. */
+    there(name, index) {
+      const all = bound.get(name);
+      if (!all) return !star && BUILTINS.has(name);
+      // A function sees the class right around it as little as the functions in that class do, but its header does.
+      const around = parents(index);
+      return all.some(
+        ({ index: at, parent, checking }) =>
+          !checking &&
+          at < index &&
+          !around.includes(at) &&
+          (parent === -1 || parent === around[0] || (around.includes(parent) && DEF.test(statements[parent].text))),
+      );
+    },
+    /** Whether a name can stand beside others in a type: a class of the file, a type variable, or what another module gives, which
+     * the file does not show. */
+    isType: name =>
+      bound.get(name)?.every(
+        ({ index, origin }) =>
+          // A module, as import x gives it, is no type.
+          origin?.includes('.') ||
+          CLASS.test(statements[index].text) ||
+          /=\s*(?:\w+\.)?(?:TypeVar|NewType)[ \t]*\(/.test(statements[index].text),
+      ) === true,
+    /** Whether a statement of a function or class itself gives a name a value, other than the one at index. */
+    given: (name, index) =>
+      bound.get(name)?.some(at => at.index !== index && at.parent === statements[index].parent) === true,
+    /** Marks the names of a block as seen by type checkers alone. */
+    hide(from, to) {
+      for (const all of bound.values()) for (const at of all) if (at.index > from && at.index < to) at.checking = true;
+    },
+    flagOff: () => {
+      const all = bound.get('TYPE_CHECKING') ?? [];
+      return (
+        all.length > 0 &&
+        !unclear.has('TYPE_CHECKING') &&
+        all.every(
+          ({ index, origin, parent }) =>
+            origin === 'typing.TYPE_CHECKING' ||
+            (parent === -1 && /^TYPE_CHECKING(?:[ \t]*:[^=]*)?[ \t]*=[ \t]*False[ \t]*$/.test(statements[index].text)),
+        )
+      );
+    },
+  };
+}
 
+/** @typedef {{ kind: 'name' | 'text' | 'number' | 'dots' | 'or' | 'list' | 'group' | 'of', value: string, parts: Type[] }} Type a
+ * type taken apart: `of` is a name and what it has in square brackets */
+
+/**
+ * A type taken apart, or null for text that is not in the plain form of one: names, texts, numbers, brackets and |. So a call,
+ * which runs, is none, nor is what Python cannot parse.
+ * @param {{ source: string, bare: string, ends: Map<number, number> }} file
+ * @returns {Type | null}
+ */
+function typeAt({ source, bare, ends }, from, to) {
+  const tokens = [];
+  const token = new RegExp(`\\s+|(${DOTTED})|(\\d+)(?![\\w.])|(\\.\\.\\.)|([[\\](),|*-])`, 'uy');
+  for (let i = from; i < to;) {
+    if (ends.has(i)) {
+      const end = ends.get(i) ?? to;
+      const quotes = /^(?:"""|'''|["'])/.exec(source.slice(i, end))?.[0].length ?? 1;
+      tokens.push('"' + source.slice(i + quotes, end - quotes));
+      i = end;
+      continue;
+    }
+    token.lastIndex = i;
+    const match = token.exec(bare);
+    if (!match || token.lastIndex > to) return null;
+    i = token.lastIndex;
+    const [, name, number, dots, mark] = match;
+    // The prefix of a string. An f-string runs code, and bytes and raw strings are values, as in Literal[b"a"], but no types.
+    if (name && ends.has(i)) return null;
+    if (name) {
+      const parts = name.replace(/\s/g, '').split('.');
+      if (parts.some(part => KEYWORDS.has(part)) || (parts.length > 1 && /^(?:None|True|False)$/.test(parts[0])))
+        return null;
+      tokens.push(parts.join('.'));
+    } else if (number ?? dots ?? mark) tokens.push(number ?? dots ?? mark);
+  }
+  let at = 0;
+  /** @returns {Type[] | null} */
+  const list = close => {
+    /** @type {Type[]} */
+    const parts = [];
+    while (tokens[at] !== close) {
+      const part = union();
+      if (!part) return null;
+      parts.push(part);
+      if (tokens[at] === ',') at++;
+      else if (tokens[at] !== close) return null;
+    }
+    at++;
+    return parts;
+  };
+  /** @returns {Type | null} */
+  const operand = () => {
+    const first = tokens[at++] ?? '';
+    if (first === '-') return /^\d/.test(tokens[at++] ?? '') ? { kind: 'number', value: '', parts: [] } : null;
+    if (/^\d/.test(first)) return { kind: 'number', value: first, parts: [] };
+    if (first === '...') return { kind: 'dots', value: '', parts: [] };
+    if (first[0] === '"') return { kind: 'text', value: first.slice(1), parts: [] };
+    if (first === '(' || first === '[') {
+      const trailing = tokens[tokens.indexOf(')', at) - 1] === ',';
+      const parts = list(first === '(' ? ')' : ']');
+      if (!parts) return null;
+      return first === '(' && parts.length === 1 && !trailing
+        ? parts[0]
+        : { kind: first === '(' ? 'group' : 'list', value: '', parts };
+    }
+    if (!/^[\p{L}_]/u.test(first)) return null;
+    if (tokens[at] !== '[') return { kind: 'name', value: first, parts: [] };
+    at++;
+    const parts = list(']');
+    return parts?.length ? { kind: 'of', value: first, parts } : null;
+  };
+  /** @returns {Type | null} */
+  function union() {
+    const parts = [operand()];
+    while (tokens[at] === '|') {
+      at++;
+      parts.push(operand());
+    }
+    const all = parts.filter(part => part !== null);
+    if (all.length < parts.length) return null;
+    return all.length === 1 ? all[0] : { kind: 'or', value: '', parts: all };
+  }
+  const type = union();
+  return at === tokens.length ? type : null;
+}
+
+/** The names in a type. @param {Type} type @returns {string[]} */
+const namesOfType = ({ kind, value, parts }) => [
+  ...(kind === 'name' || kind === 'of' ? [value] : []),
+  ...parts.flatMap(namesOfType),
+];
+
+/**
+ * The edits that leave a file's types out, the import statements that may be there for them, and whether an annotation was kept.
+ * Null for a file with an import from __future__ where Python does not allow it.
+ * @param {Source} file
+ */
+function typesIn(file) {
+  const { source, bare, ends, statements } = file;
+  /** @type {Edit[]} */
+  const edits = [];
+  /** @type {Statement[]} */
+  const imports = [];
+  let kept = false;
+  const names = namesOf(file);
+  const startOf = index => statements[index]?.start ?? source.length;
+
+  // Blocks that only type checkers read. In a function an import there would still make its name local.
+  const checked = new Set();
+  statements.forEach(({ text, indent }, index) => {
+    const flag = CHECKING.exec(text)?.[1];
+    if (!flag || names.inFunction(index)) return;
+    const known = flag === 'TYPE_CHECKING' ? names.flagOff() : names.origin(flag) === 'typing.TYPE_CHECKING';
+    if (!known || !names.there(flag.split('.')[0].trim(), index)) return;
+    const next = names.blockEnd(index);
+    names.hide(index, next);
+    const other = statements[next];
+    if (other?.indent === indent && ELSE.test(other.text)) return;
+    const body = statements.slice(index + 1, next);
+    // The rest of the project, or a reader, sees none of it, but it has to parse. Only imports are easy to tell.
+    if (
+      body.length &&
+      body.every(line => line.indent === body[0].indent && (/^\s*pass\s*$/.test(line.text) || importOf(line.text)))
+    )
+      checked.add(index);
+  });
+
+  // from __future__ import annotations keeps types from being evaluated, and only at the start of a file is it allowed.
+  let deferred = false;
+  let leading = true;
+  let late = false;
+  statements.forEach((statement, index) => {
+    const isFuture = importOf(statement.text)?.module === '__future__';
+    if (leading && isFuture) {
+      if (/\bannotations\b/.test(statement.text)) deferred = true;
+    } else if (isFuture) late = true;
+    else if (index > 0 || !/^["']|^[rRuU]["']/.test(statement.text)) leading = false;
+  });
+
+  if (late) return null;
+
+  /** Whether the type in a part of the text can be left out. evaluated says that Python runs it when it loads the file. */
+  const plain = (from, to, index, evaluated, parameters = []) => {
+    const type = typeAt(file, from, to);
+    const good = type !== null && (!evaluated || deferred || loads(type, index, parameters, 'top'));
+    if (!good) kept = true;
+    return good;
+  };
+
+  /** What a decorator is, as in PLAIN_DECORATORS, or null. */
+  const decorator = ({ start, end, text }) => {
+    const at = new RegExp(`^[ \\t]*@[ \\t]*(${DOTTED})[ \\t]*(\\()?`, 'u').exec(text);
+    if (!at) return null;
+    if (at[2]) {
+      const close = [...outside(bare, ends, start + at[0].length - 1, end)].find(i => bare[i] === ')') ?? end;
+      if (bare.slice(close + 1, end).trim()) return null;
+    } else if (text.slice(at[0].length).trim()) return null;
+    const origin = names.origin(at[1]);
+    return origin && origin + (at[2] ? '()' : '');
+  };
+  // The properties of each class: @size.setter is one's own decorator only after @property def size.
+  const properties = new Set();
+
+  /** What becomes of the annotations in a class: drop them, keep only that there is one, or keep them; and whether a decorator may
+   * read those of its functions. */
+  const classes = new Map();
+  /** @type {Statement[]} */
+  let decorators = [];
   for (let index = 0; index < statements.length; index++) {
     const statement = statements[index];
-    const { start, end, text } = statement;
-    while (scopes.length && statement.indent <= scopes[scopes.length - 1].indent) scopes.pop();
-    const scope = scopes.at(-1);
+    const { start, end, text, parent } = statement;
     if (/^[ \t]*@/.test(text)) {
       decorators.push(statement);
       continue;
     }
-    const own = decorators.map(decorator => decorator.text.trim());
-    const first = decorators[0]?.start ?? start;
+    const own = decorators;
     decorators = [];
+    const around = classes.get(parent);
 
     const def = DEF.exec(text);
     if (def) {
-      if (own.some(decorator => OVERLOAD.test(decorator))) {
-        const next = afterBlock(index);
-        let described = next;
-        while (/^[ \t]*@/.test(statements[described]?.text ?? '')) described++;
-        const target = statements[described];
-        if (target?.indent === statement.indent && DEF.exec(target.text)?.[1] === def[1]) {
-          edits.push({ from: first, to: startOf(next), by: '' });
-          index = next - 1;
-          continue;
-        }
+      const property = parent + ' ' + def[1];
+      const accessor = new RegExp(`^[ \\t]*@[ \\t]*${def[1]}\\.(?:setter|getter|deleter)[ \\t]*$`, 'u');
+      const known = own.map(line =>
+        accessor.test(line.text) && properties.has(property) ? 'property' : decorator(line),
+      );
+      if (known.includes('builtins.property')) properties.add(property);
+      const header = headerTypes(file, start + def[0].length, end);
+      if (
+        header?.formed &&
+        known.includes('typing.overload') &&
+        known.every(name => /^(?:typing\.overload|builtins\.(?:static|class)method)$/.test(name ?? '')) &&
+        describes(index, def[1], header.colon) &&
+        header.defaults.every(([from, to]) => literal(from, to)) &&
+        header.types.every(([from, to]) => plain(from, to, index, true, header.parameters))
+      ) {
+        const next = names.blockEnd(index);
+        edits.push({ from: own[0].start, to: startOf(next), by: '' });
+        index = next - 1;
+        continue;
       }
-      const read = own.some(decorator => !PLAIN_DECORATOR.test(decorator)) || (scope?.isClass === true && scope.read);
-      const header = read ? null : headerTypes(bare, ends, start + def[0].length, end);
-      if (header) edits.push(...header.edits);
-      if (header?.kept !== false) kept = true;
-      scopes.push({ index, indent: statement.indent, mode: 'drop', isClass: false, read: false });
+      const read = around?.read || known.some(name => name !== 'property' && !PLAIN_DECORATORS.has(name ?? ''));
+      if (!header || read) {
+        kept = true;
+        continue;
+      }
+      if (header.comma) edits.push(header.comma);
+      for (const [from, to, mark] of header.types)
+        if (plain(from, to, index, true, header.parameters)) edits.push({ from: from - mark, to, by: '' });
       continue;
     }
     if (CLASS.test(text)) {
-      const fields = own.filter(decorator => FIELDS_DECORATOR.test(decorator));
-      const unknown = own.some(decorator => !fields.includes(decorator) && !PLAIN_DECORATOR.test(decorator));
-      const bases = basesOf(bare, ends, start, end);
-      const mode =
-        unknown || bases.some(base => !PLAIN_BASE.test(base) && !FIELDS_BASE.test(base))
-          ? 'keep'
-          : fields.length || bases.some(base => FIELDS_BASE.test(base))
-            ? 'name'
-            : 'drop';
-      scopes.push({
-        index,
-        indent: statement.indent,
-        mode,
-        isClass: true,
-        read: unknown || (scope?.isClass === true && scope.read),
-      });
+      const known = own.map(decorator);
+      const unknown = known.some(name => !PLAIN_DECORATORS.has(name ?? '') && !FIELDS_DECORATORS.has(name ?? ''));
+      const bases = basesOf(file, statement).map(base => names.origin(base) ?? '');
+      const fields = [...known, ...bases].some(
+        name => FIELDS_DECORATORS.has(name ?? '') || FIELDS_BASES.has(name ?? ''),
+      );
+      const sure = !unknown && bases.every(base => PLAIN_BASES.has(base) || FIELDS_BASES.has(base));
+      classes.set(index, { mode: !sure ? 'keep' : fields ? 'name' : 'drop', read: unknown || around?.read === true });
       continue;
     }
-    if (CHECKING.test(text) && !flagSet) {
-      const next = afterBlock(index);
-      const other = statements[next];
-      if (other?.indent !== statement.indent || !/^[ \t]*(?:else|elif)\b/.test(other.text)) {
-        edits.push({ from: start, to: startOf(next), by: '' });
-        index = next - 1;
-      }
+    if (checked.has(index)) {
+      const next = names.blockEnd(index);
+      edits.push({ from: start, to: startOf(next), by: '' });
+      index = next - 1;
       continue;
     }
-    if (FROM.test(text) || IMPORT.test(text)) {
-      imports.push(statement);
+    if (STATEMENT_IMPORT.test(text)) {
+      const statement = importOf(text);
+      // In a class it makes a member, which a Protocol or an enum counts.
+      if (statement && !around) imports.push(statements[index]);
       continue;
     }
     if (text.includes(';')) continue;
     const annotated = ANNOTATED.exec(text);
-    if (annotated) {
+    if (annotated && !KEYWORDS.has(annotated[1])) {
+      const [, name, more] = annotated;
       const colon = start + annotated[0].length - 1;
       const equals = assignment(bare, ends, colon + 1, end);
       const typeEnd = equals < 0 ? end : equals;
-      const simple = !annotated[1].includes('.');
-      const mode = scope?.isClass && simple ? scope.mode : 'drop';
-      if (
-        mode === 'keep' ||
-        RUNS.test(bare.slice(colon + 1, typeEnd)) ||
-        (mode === 'name' && FIELD_TYPE.test(source.slice(colon, typeEnd)))
-      ) {
+      const inFunction = parent >= 0 && !around;
+      const mode = around && !more ? around.mode : 'drop';
+      const type = plain(colon + 1, typeEnd, index, !inFunction);
+      if (!type || mode === 'keep' || (mode === 'name' && !isField(colon + 1, typeEnd)) || declared(name, index)) {
         kept = true;
         continue;
       }
       if (mode === 'name') edits.push({ from: colon + 1, to: typeEnd, by: '' });
       else if (equals >= 0) edits.push({ from: colon, to: equals, by: '' });
-      else if (!scope || scope.isClass || !simple || assigns(bodyOf(scope.index), annotated[1]))
+      else if (
+        more ? inFunction && !/\..*\./.test(more) && takesSelf(name, statements[parent].text) : harmless(name, index)
+      )
         edits.push({ from: start, to: end, by: '' });
       if (equals >= 0) edits.push(...bracketed(bare, ends, equals + 1, end));
       continue;
@@ -269,17 +714,100 @@ function typesIn({ source, bare, ends, statements }) {
   }
   return { edits, imports, kept };
 
-  function bodyOf(index) {
-    return bare.slice(statements[index].end, startOf(afterBlock(index)));
+  /** Whether an annotation without a value leaves the scope of its name as it is. In a function it makes the name local. */
+  function harmless(name, index) {
+    return !names.inFunction(index) || names.given(name, index);
   }
-}
-
-/** Whether a function's body gives a name a value, so that the name is local to it without an annotation too. */
-function assigns(body, name) {
-  return new RegExp(
-    `(?<![\\p{L}\\p{N}_.])${name}[ \\t]*(?:=(?!=)|:[^\\n=]*=|,[^\\n]*=)|\\b(?:for|as)[ \\t]+\\(?[^\\n:]*(?<![\\p{L}\\p{N}_.])${name}(?![\\p{L}\\p{N}_])`,
-    'u',
-  ).test(body);
+  /** Whether a name is the object a method is of. An annotation of its attribute reads that name. */
+  function takesSelf(name, header) {
+    return /^(?:self|cls)$/.test(name) && new RegExp(`^[^(]*\\(\\s*${name}\\s*[,)]`).test(header);
+  }
+  /** Whether a function says that a name is not its own, which Python does not let have an annotation. */
+  function declared(name, index) {
+    return statements.some(
+      ({ text, parent }) =>
+        parent === statements[index].parent &&
+        /^[ \t]*(?:global|nonlocal)\b/.test(text) &&
+        text.match(WORD)?.includes(name),
+    );
+  }
+  function isField(from, to) {
+    const type = typeAt(file, from, to);
+    return (
+      type !== null &&
+      namesOfType(type).every(name => FIELD_TYPES.has(names.origin(name) ?? '')) &&
+      !/["']/.test(bare.slice(from, to))
+    );
+  }
+  /**
+   * Whether Python can evaluate a type without an error, for all the file shows. place is where the type is: alone (top), an
+   * operand of |, or in the brackets of a name from typing (item), which refuses what is no type.
+   * @param {Type} type @param {'top' | 'operand' | 'item'} place @returns {boolean}
+   */
+  function loads(type, index, parameters, place) {
+    const { kind, value, parts } = type;
+    const all = (types, where) => types.every(part => loads(part, index, parameters, where));
+    if (kind === 'text') {
+      if (place === 'operand') return false;
+      const { bare, ends } = blanked(value);
+      // typing parses a text it is given.
+      return (
+        place === 'top' || (!/^\s|\n/.test(value) && typeAt({ source: value, bare, ends }, 0, value.length) !== null)
+      );
+    }
+    if (kind === 'or') return all(parts, 'operand');
+    if (kind !== 'name' && kind !== 'of') return place === 'top' && all(parts, 'top');
+    if (parameters.includes(value)) return kind === 'name';
+    const first = value.split('.')[0];
+    if (!names.there(first, index)) return false;
+    const origin = names.origin(value);
+    const known = origin !== null && (FIELD_TYPES.has(origin) || isTypeName(origin));
+    if (value !== first && !known) return false;
+    // None is an operand of | beside a type alone, and these are no operand or item at all.
+    if (
+      place !== 'top' &&
+      /^(?:builtins\.(?:True|False|range|slice)|typing\.(?:ClassVar|Final|TYPE_CHECKING))$/.test(origin ?? '')
+    )
+      return false;
+    if (kind === 'name') return known || place === 'top' || names.isType(first);
+    if (!known || !origin) return false;
+    const name = origin.slice(origin.lastIndexOf('.') + 1);
+    if (origin.startsWith('builtins.'))
+      return /^(?:list|dict|set|frozenset|tuple|type)$/.test(name) && all(parts, 'top');
+    if (origin === 'typing.Literal') return parts.every(({ kind }) => kind === 'text' || kind === 'number');
+    if (name === 'Callable') {
+      const [takes, gives] = parts;
+      return (
+        parts.length === 2 &&
+        (takes.kind === 'dots' || (takes.kind === 'list' && all(takes.parts, 'item'))) &&
+        loads(gives, index, parameters, 'item')
+      );
+    }
+    if (origin === 'typing.Tuple' && parts.length === 2 && parts[1].kind === 'dots')
+      return loads(parts[0], index, parameters, 'item');
+    if (origin.startsWith('typing.') && !(name in TAKES ? TAKES[name] === 0 || TAKES[name] === parts.length : false))
+      return false;
+    if (origin.startsWith('types.')) return false;
+    return all(parts, 'item');
+  }
+  /** Whether a stub has no body, and the next function beside it is the one it describes. */
+  function describes(index, name, colon) {
+    const next = names.blockEnd(index);
+    const body = bare.slice(colon + 1, startOf(next)).trim();
+    if (body && body !== '...' && body !== 'pass') return false;
+    // A docstring left out leaves nothing, and any other text is still there.
+    let described = next;
+    while (/^[ \t]*@/.test(statements[described]?.text ?? '')) described++;
+    const target = statements[described];
+    return target?.indent === statements[index].indent && DEF.exec(target.text)?.[1] === name;
+  }
+  /** Whether a default is a value written out, which does nothing when Python loads the file. */
+  function literal(from, to) {
+    const text = bare.slice(from, to).trim();
+    const first = from + bare.slice(from, to).search(/\S/);
+    const quote = first + (/^[rRbBuU]{0,2}(?=["'])/.exec(text)?.[0].length ?? 0);
+    return /^(?:\.\.\.|None|True|False|-?\d[\w.]*)$/.test(text) || ends.get(quote) === first + text.length;
+  }
 }
 
 /** The offset of the = that gives a value, or -1. */
@@ -307,9 +835,13 @@ function bracketed(bare, ends, from, to) {
   }
 }
 
-/** The edits that leave out the types of a function's parameters and result, and a comma after the last parameter, and whether
- * one of the types stays. */
-function headerTypes(bare, ends, from, to) {
+/**
+ * The parts of a function's header: its types, each with the length of the mark before it, its defaults, a comma after the last
+ * parameter, the colon that ends it, and the names it gives values. Null when they cannot be told. formed says that
+ * Python takes the parameters.
+ * @param {{ bare: string, ends: Map<number, number> }} file
+ */
+function headerTypes({ bare, ends }, from, to) {
   let open = -1;
   let close = -1;
   let colon = -1;
@@ -323,87 +855,110 @@ function headerTypes(bare, ends, from, to) {
       break;
     }
   }
-  if (colon < 0) return { edits: [], kept: true };
-  /** @type {Edit[]} */
-  const edits = [];
-  let kept = false;
-  const type = (start, end) => {
-    if (RUNS.test(bare.slice(start + 1, end))) kept = true;
-    else edits.push({ from: start, to: end, by: '' });
-  };
+  if (colon < 0) return null;
+  // Type parameters, as in def first[T](items: list[T]), are names that only the function has.
+  const parameters = [...outside(bare, ends, from, open)].filter(i => /[[\]]/.test(bare[i]));
+  const named = parameters.length
+    ? listed(bare, ends, parameters[0] + 1, parameters[1]).map(
+        ([a, b]) => WORD_AT_START.exec(bare.slice(a, b))?.[1] ?? '',
+      )
+    : [];
+  /** @type {[number, number, number][]} */
+  const types = [];
+  /** @type {[number, number][]} */
+  const defaults = [];
+  let comma = /** @type {Edit | null} */ (null);
   // Where the current parameter starts, its type, and its default. A lambda has commas and a colon of its own.
   let start = open + 1;
   let typed = -1;
   let equals = -1;
   let lambdas = 0;
+  let formed = !bare.slice(from, open).trim() && !bare.slice(close + 1, arrow < 0 ? colon : arrow).trim();
+  const seen = new Set();
   for (const i of [...outside(bare, ends, start, close), close]) {
     if (/^lambda\b/.test(bare.slice(i, i + 7)) && !/[\p{L}\p{N}_.]/u.test(bare[i - 1])) lambdas++;
     else if (bare[i] === ':' && lambdas) lambdas--;
     else if (bare[i] === ':' && typed < 0 && equals < 0) typed = i;
     else if (bare[i] === '=' && equals < 0 && !lambdas) equals = i;
     else if (i === close || (bare[i] === ',' && !lambdas)) {
-      if (typed >= 0) type(typed, equals < 0 ? i : equals);
-      else if (i === close && start > open + 1 && !bare.slice(start, i).trim())
-        edits.push({ from: start - 1, to: start, by: '' });
+      const name = bare.slice(start, typed >= 0 ? typed : equals >= 0 ? equals : i).trim();
+      if (i < close || name || typed >= 0 || equals >= 0 || start === open + 1) {
+        // A stub is left out whole, so its parameters are checked in the simple order: names, those with a default, * and names.
+        const starred = seen.has('*');
+        if (name && !new RegExp(`^(?:\\*|\\*{0,2}${NAME})$`, 'u').test(name)) formed = false;
+        if (
+          (!name && (i < close || typed >= 0 || equals >= 0)) ||
+          NO_NAME.has(name.replace(/^\*+/, '')) ||
+          seen.has('**')
+        )
+          formed = false;
+        if (name.startsWith('*') && (equals >= 0 || (!name.startsWith('**') && starred))) formed = false;
+        if (name === '*' && (typed >= 0 || i === close)) formed = false;
+        if (name && !name.startsWith('*') && equals < 0 && !starred && seen.has('=')) formed = false;
+        if (seen.has(name.replace(/^\*+/, '') || '=none')) formed = false;
+        seen.add(name.replace(/^\*+/, ''));
+        if (name.startsWith('*')) seen.add(name.startsWith('**') ? '**' : '*');
+        if (equals >= 0) seen.add('=');
+      }
+      if (typed >= 0) types.push([typed + 1, equals < 0 ? i : equals, 1]);
+      if (equals >= 0) defaults.push([equals + 1, i]);
+      else if (typed < 0 && i === close && start > open + 1 && !bare.slice(start, i).trim())
+        comma = { from: start - 1, to: start, by: '' };
       start = i + 1;
       typed = equals = -1;
     }
   }
-  if (arrow >= 0) type(arrow, colon);
-  return { edits, kept };
+  if (arrow >= 0) types.push([arrow + 2, colon, 2]);
+  return { types, defaults, comma, colon, formed, names: [...seen, ...named], parameters: named };
 }
 
-/** What a class statement names in brackets: its bases and keywords. */
-function basesOf(bare, ends, from, to) {
-  const at = [...outside(bare, ends, from, to)];
-  const colon = at.find(i => bare[i] === ':') ?? to;
+/** What a class statement names in brackets, without what a base has in square ones; a keyword but metaclass=ABCMeta is no name.
+ * @param {Source} file @param {Statement} statement */
+function basesOf({ bare, ends }, { start, end }) {
+  const at = [...outside(bare, ends, start, end)];
+  const colon = at.find(i => bare[i] === ':') ?? end;
   const open = at.find(i => bare[i] === '(' && i < colon);
   if (open === undefined) return [];
-  const close = at.find(i => bare[i] === ')') ?? to;
-  const out = [];
-  let start = open + 1;
-  for (const i of [...outside(bare, ends, start, close)].filter(i => bare[i] === ',').concat(close)) {
-    out.push(bare.slice(start, i).trim());
-    start = i + 1;
-  }
-  return out.filter(Boolean);
+  const close = at.find(i => bare[i] === ')') ?? end;
+  return listed(bare, ends, open + 1, close).map(([from, to]) =>
+    bare
+      .slice(from, to)
+      .trim()
+      .replace(/[ \t]*\[[^]*\]$/, ''),
+  );
 }
 
 /** The names that a text uses in its code, in f-strings, and in strings that are a name, as those of __all__ are. */
 function namesIn(source) {
   const { bare, ends } = blanked(source);
-  const word = new RegExp(NAME, 'gu');
-  const names = new Set(bare.match(word));
+  const names = new Set(bare.match(WORD));
   for (const [from, end] of ends) {
     const string = source.slice(from, end);
     const formatted = /(?:^|[^\p{L}\p{N}_])[rR]?[fFtT][rR]?$/u.test(source.slice(Math.max(0, from - 3), from));
     if (formatted || /^(["'])[\p{L}\p{N}_.]+\1$/u.test(string))
-      for (const name of string.match(word) ?? []) names.add(name);
+      for (const name of string.match(WORD) ?? []) names.add(name);
   }
   return names;
 }
 
-/** An import statement with those of its type names that the code uses, or that are there for others: X as X. The switch that
- * keeps annotations as text goes too, unless one was kept, since what reads that one then reads something else. */
-function usedImport(statement, used, kept) {
-  const items = list =>
-    list
-      .replace(/[()\\]/g, ' ')
-      .split(',')
-      .map(item => item.trim().split(/\s+/))
-      .filter(([name]) => name);
-  const from = FROM.exec(statement);
-  if (from) {
-    const [, indent, module, list] = from;
-    const names = items(list).filter(([name, , alias]) =>
-      module === '__future__' ? kept || name !== 'annotations' : alias === name || used.has(alias ?? name),
-    );
-    const written = names.map(item => item.join(' ')).sort();
-    return names.length ? `${indent}from ${module} import ${written.join(', ')}` : '';
-  }
-  const [, indent = '', list = ''] = IMPORT.exec(statement) ?? [];
-  const modules = items(list).filter(
-    ([name, , alias]) => !TYPE_IMPORT.test(name) || used.has(alias ?? name.split('.')[0]),
-  );
-  return modules.length ? `${indent}import ${modules.map(item => item.join(' ')).join(', ')}` : '';
+/** An import statement with those of its type names that the code uses, or that are there for others: X as X. The ones left out go
+ * to unused. The switch that keeps annotations as text goes too, unless one was kept, since what reads that one then reads
+ * something else. */
+function usedImport(text, used, kept, unused) {
+  const statement = importOf(text);
+  if (!statement) return text;
+  const { indent, module, items } = statement;
+  const written = ({ name, alias }) => name + (alias ? ' as ' + alias : '');
+  const needed = items.filter(({ name, alias }) => {
+    if (module === '__future__') return kept || name !== 'annotations';
+    const local = alias ?? name.split('.')[0];
+    const plain = module === null ? Object.hasOwn(TYPE_MODULES, name) : TYPE_MODULES[module]?.has(name);
+    if (!plain || alias === name || used.has(local)) return true;
+    unused.add(local + '=' + (module === null ? name : canonical(module + '.' + name)));
+    return false;
+  });
+  if (!needed.length) return '';
+  const known = module === '__future__' || (module !== null && Object.hasOwn(TYPE_MODULES, module));
+  const list = known ? needed.map(written).sort() : needed.map(written);
+  return `${indent}${module === null ? '' : `from ${module} `}import ${list.join(', ')}`;
 }

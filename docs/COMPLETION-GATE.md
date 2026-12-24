@@ -285,22 +285,31 @@ time. Declaration files (`.d.ts`) and type tests (`.test-d.ts`) are no behavior 
 Nor is a change to a Python file's docstrings, unless it adds, removes or changes examples that doctest runs, or the file has
 `__doc__`, `getdoc`, `docopt`, `click`, `typer` or `fire` in it, which can print a docstring or read options from it.
 
-Nor is a change to a Python file's types: the annotations of parameters, results and variables, `if TYPE_CHECKING:` blocks
-without an `else`, `@overload` stubs, and names imported from `typing`, `typing_extensions`, `collections.abc` or `types` that
-no code uses. Python programs can read their annotations, so a type still counts:
+Nor is a change to a Python file's types: the annotations of parameters, results and variables, `if TYPE_CHECKING:` blocks that
+hold only imports, `@overload` stubs, and names imported from `typing`, `collections.abc` or `types` that no code uses. Python
+evaluates most annotations when it loads the file, and programs can read them, so a type still counts:
 
 - in the body of a class with a base or a decorator Chalko does not know to leave it alone, such as a model or an enum. Of a
-  dataclass, `NamedTuple`, `TypedDict` or `Protocol` it counts which fields have an annotation, not their types, except for
-  `ClassVar`, `InitVar` and the like;
+  dataclass, `NamedTuple`, `TypedDict` or `Protocol` it counts which fields have an annotation, but not the type where both the
+  old and the new one are built-in types or common ones of `typing`. `ClassVar`, `InitVar`, and a name that may stand for one of
+  them, count;
 - on a function with a decorator that may read it, such as `@app.get("/")`. `@property`, `@lru_cache` and other common ones of
-  the standard library do not;
-- when it calls something, as `Annotated[int, Gt(1)]` does;
+  the standard library do not, when the file imports them from there;
+- when it runs something, as `Annotated[int, Gt(1)]` does, or an `@overload` stub with a default that is no plain value;
+- when Python would evaluate it and the file does not show that it can: a name that is only imported for type checkers or comes
+  later in the file, `"Item" | None`, or an attribute of a module other than `typing`. Under
+  `from __future__ import annotations` this does not matter;
+- when it changes which names are local to a function: `x: int` without a value, or an import under `if TYPE_CHECKING:`, in one;
+- when a name the file no longer imports, or now does, is taken from it by another file of the project;
 - anywhere, when a Python file of the project imports a library that reads annotations, such as pydantic, FastAPI, SQLAlchemy or
-  Typer, or uses `get_type_hints`, `__annotations__` or the like, or when the project is compiled with mypyc or Cython.
+  Typer, or uses `get_type_hints`, `__annotations__` or the like, or when the project is compiled with mypyc or Cython;
+- in a file over 256 KiB, or one whose structure Chalko cannot tell.
 
-A library Chalko does not know can still read the annotations of a plain function passed to it. An annotation that fails when
-the file is loaded, such as one that uses a name nothing defines, only shows in a check that loads the file. An added
-`Generic` base, `TypeVar` or `cast` runs, so it counts. A test file changed in its types alone is no new test.
+Chalko reads the files and runs nothing, so some cases stay out of its sight. A library it does not know can read the
+annotations of a plain function passed to it. A name imported from another module may turn out to be no type. And it takes types
+as Python 3.10 and later do: `int | None` fails to load in 3.9 without the import from `__future__`. A type that fails when the
+file is loaded shows in any check that loads the file. An added `Generic` base, `TypeVar` or `cast` runs, so it counts. A test
+file changed in its types alone is no new test.
 
 Turn the rule off with `--allow-untested`, or exempt paths in `regressionTests.exempt`.
 

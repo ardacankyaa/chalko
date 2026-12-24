@@ -6,8 +6,10 @@
 
 - A change to the types of a Python file alone needs no test, as with TypeScript since 2.1.0: annotations,
   `if TYPE_CHECKING:` blocks, `@overload` stubs, and imports from `typing` and `collections.abc` that no code uses. It still
-  does where something may read the types while the program runs: a model class, an unknown decorator such as a route's, or
-  anywhere in a project that uses a library such as pydantic, FastAPI or SQLAlchemy, or that is compiled with mypyc.
+  does where the types can be felt when the program runs: a model class, an unknown decorator such as a route's, a type that
+  Python may fail to evaluate, a name that becomes local to a function, an import another file takes, or anywhere in a project
+  that uses a library such as pydantic, FastAPI or SQLAlchemy, or that is compiled with mypyc. See
+  [Regression rule](docs/COMPLETION-GATE.md#regression-rule) for the whole list.
 - A Python test file changed in its types alone is no longer taken for a new test of the code changed beside it.
 
 ## 2.1.2 (2026-12-24)

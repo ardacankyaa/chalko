@@ -9,7 +9,7 @@ import { behaviorHash, onlyDocstringsDiffer, onlyTypesDiffer } from './behavior.
 import { CONFIG_FILE, readConfig } from './config.mjs';
 import { checkEntries, checkTargetFiles } from './protection.mjs';
 import { loadedThroughEntries, moduleImports } from './module-graph.mjs';
-import { onlyAnnotationsDiffer, readsAnnotations } from './python-types.mjs';
+import { readsAnnotations, takesName, typeChange } from './python-types.mjs';
 import { pythonModules, testRuns } from './test-runs.mjs';
 import { TEST_FILE, testFiles } from './test-files.mjs';
 import { exemptPaths } from './exempt-paths.mjs';
@@ -360,8 +360,8 @@ export async function regressionCoverage(
  * language behavior.mjs does not cover, is a real change. */
 async function layoutOnlyChanges(root, paths, { manifest, snapshot, earlier }) {
   const out = new Set();
-  let typesRead;
-  const typesMatter = () => (typesRead ??= readsTypes(root, manifest?.files));
+  let sources;
+  const pythonSources = () => (sources ??= readPython(root, manifest?.files));
   for (const path of paths) {
     const now = manifest?.behaviorHashes ? manifest.behaviorHashes[path] : await currentBehavior(root, path);
     if (!now) continue;
@@ -372,35 +372,44 @@ async function layoutOnlyChanges(root, paths, { manifest, snapshot, earlier }) {
     // The snapshot holds a hash, not the text: Git's version stands for it where the two do the same.
     if (
       before === now ||
-      (compared && before && before === committed && (await sameCode(root, path, text, typesMatter)))
+      (compared && before && before === committed && (await sameCode(root, path, text, pythonSources)))
     )
       out.add(path);
   }
   return out;
 }
-/** @param {() => Promise<boolean>} typesMatter whether the project reads its Python types while it runs */
-async function sameCode(root, path, before, typesMatter) {
+/** @param {() => Promise<Map<string, string> | null>} pythonSources see readPython */
+async function sameCode(root, path, before, pythonSources) {
   try {
     const now = await readFile(join(root, path), 'utf8');
     if (onlyTypesDiffer(before, now, path) || onlyDocstringsDiffer(before, now, path)) return true;
-    return onlyAnnotationsDiffer(before, now, path) && !(await typesMatter());
+    const change = typeChange(before, now, path);
+    const sources = change && (await pythonSources());
+    if (!change || !sources) return false;
+    // Another file of the project can read the types, or take a name this one imported for them.
+    return ![...sources].some(
+      ([file, text]) =>
+        readsAnnotations(text, file) ||
+        (file !== path && /\.py$/i.test(file) && change.names.some(name => takesName(text, name))),
+    );
   } catch {
     return false;
   }
 }
-/** Whether a file of the project names something that reads Python annotations, so that a type can change what the program does.
- * A project whose files are not known, or not all readable within the limits, may. */
-async function readsTypes(root, files) {
-  if (!files) return true;
-  const sources = files.filter(path => /(?:\.py|(?:^|\/)pyproject\.toml)$/i.test(path));
-  if (sources.length > MAX_TYPE_FILES) return true;
+/** The text of each Python file of the project, and of pyproject.toml, or null when the files are not known or not all within the
+ * limits. */
+async function readPython(root, files) {
+  const paths = files?.filter(path => /(?:\.py|(?:^|\/)pyproject\.toml)$/i.test(path));
+  if (!paths || paths.length > MAX_TYPE_FILES) return null;
+  const texts = new Map();
   let budget = MAX_TYPE_BYTES;
-  for (const path of sources) {
+  for (const path of paths) {
     const text = await readFile(join(root, path), 'utf8');
     budget -= text.length;
-    if (budget < 0 || readsAnnotations(text, path)) return true;
+    if (budget < 0) return null;
+    texts.set(path, text);
   }
-  return false;
+  return texts;
 }
 async function currentBehavior(root, path) {
   try {
