@@ -12,10 +12,11 @@ import { readProjectFile } from '../platform/files.mjs';
 import { blobAt, deletedSince, git, presentAt } from '../platform/git.mjs';
 import { isTestFile, TEST_FILE } from './test-files.mjs';
 import { casesOf } from './test-cases.mjs';
-import { idleRegions, without } from './test-idle.mjs';
+import { idleRegions, uncalledRegions, without } from './test-idle.mjs';
 import { testRuns } from './test-runs.mjs';
 import {
   assertionEnd,
+  BEFORE_REGEX,
   blockEnd,
   closing,
   enclosing,
@@ -25,6 +26,7 @@ import {
   lineOf,
   lineStartOf,
   normalize,
+  regexEnd,
   SAME_QUOTES,
   statementEnd,
   syntaxOf,
@@ -87,9 +89,11 @@ const SKIP = [
   // xit(…), and fit('…', () => …), which skips the others (skipMarkers tells it from a project's own fit function).
   /(?<![\w$.])x(?:it|describe|test|context|specify)\s*\(/,
   /(?<![\w$.])f(?:it|describe|context)\s*\(\s*(?=['"`])/,
-  // node:test's t.skip() and t.todo(), mocha's this.skip(), { skip: true } and { todo: true }.
+  // node:test's t.skip() and t.todo(), mocha's this.skip(), and the options { skip: true }, { skip: onWindows } and { skip }, whose
+  // value may be computed as the condition of skipIf is.
   /(?<![\w$.])(?:t|ctx|this|testInfo)\.(?:skip|todo)\s*\(/,
-  /\b(?:skip|todo)\s*:\s*(?:true|['"`])/,
+  /\b(?:skip|todo)\s*:(?!\s*(?:false|undefined|null|0|!1|!true)\s*[,}])(?=\s*\S)/,
+  /(?<=[{,]\s*)(?:skip|todo)(?=\s*[,}])/,
   // pytest and unittest, whose marks also stand without a decorator: pytestmark = pytest.mark.skip.
   /@?\bpytest\.mark\.(?:skip|skipif|xfail)\b/,
   /@(?:unittest\.)?(?:skip\w*|expectedFailure\b)/,
@@ -630,8 +634,8 @@ function skipMarkers(bare, path) {
 }
 
 // A constant an assertion compares with, such as const EXPECTED = 20 beside assert.equal(total, EXPECTED), is part of what the
-// assertion checks: turning it into 4 loosens the assertion as surely as editing the line. Only a name defined once in the file
-// with a literal value counts, a number, string, boolean, null or a list or object of those, so a test's setup, such as
+// assertion checks: turning it into 4 loosens the assertion as surely as editing the line. Only a name with a literal value
+// counts, a number, string, boolean, null or a list or object of those, so a test's setup, such as
 // const result = checkout(cart), can change without the assertions that read it counting as changed. JavaScript, TypeScript,
 // Go and Rust define one with const, let or var; Python and Ruby at the start of a line.
 const DEFINITION = /^[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+([A-Za-z_$][\w$]*)[ \t]*(?::[^=\n]*)?=(?![=>])/gm;
@@ -650,23 +654,61 @@ function isLiteral(bare) {
   return /[^\s;]/.test(bare) && /^[\s.+\-,:[\]{}()]*$/.test(rest);
 }
 
-/** The constants of a file that assertions may compare with: name to normalized value. */
+/**
+ * The constants of a file that assertions may compare with: a function that gives the normalized value a name has at an offset, or
+ * null. In Python a name counts when the file defines it once. Elsewhere each test can have its own const expected, so of several
+ * the one in the innermost block around the offset does, unless that block has two. A name that is given another value later,
+ * as let context = {} is in a callback, is no constant.
+ */
 function literalConstants(code, bare, path, quotes) {
+  const python = syntaxOf(path).hashOnly;
+  /** @type {Map<string, { at: number, value: string | null, typed: boolean, block?: number[] }[]>} */
   const found = new Map();
-  for (const match of bare.matchAll(syntaxOf(path).hashOnly ? MODULE_DEFINITION : DEFINITION)) {
+  for (const match of bare.matchAll(python ? MODULE_DEFINITION : DEFINITION)) {
     const start = match.index + match[0].length;
     const end = statementEnd(bare, start);
     const literal = isLiteral(bare.slice(start, end)) && !code.slice(start, end).includes('${');
-    found.set(match[1], found.has(match[1]) || !literal ? null : normalize(code.slice(start, end), { quotes }));
+    if (!found.has(match[1])) found.set(match[1], []);
+    const value = literal ? normalize(code.slice(start, end), { quotes }) : null;
+    found.get(match[1]).push({ at: match.index, value, typed: /:/.test(match[0]) });
   }
-  return new Map([...found].filter(([, value]) => value !== null));
+  const blockOf = definition => {
+    if (!definition.block) {
+      const open = enclosing(bare, definition.at, '{');
+      definition.block = [open, open < 0 ? bare.length : closing(bare, open)];
+    }
+    return definition.block;
+  };
+  const assigned = new Map();
+  const isAssigned = (name, definitions) => {
+    if (!assigned.has(name)) {
+      const set = new RegExp('(?<![\\w$.])' + name.replaceAll('$', '\\$') + '\\s*=(?![=>])', 'g');
+      // A definition with a type, let total: number = 1, is none of these.
+      const own = definitions.filter(({ typed }) => !typed).length;
+      assigned.set(name, (bare.match(set) ?? []).length > own);
+    }
+    return assigned.get(name);
+  };
+  return (name, at) => {
+    const all = found.get(name);
+    if (!all || all.every(({ value }) => value === null) || (!python && isAssigned(name, all))) return null;
+    if (all.length === 1) return all[0].value;
+    if (python) return null;
+    const around = all.filter(definition => blockOf(definition)[0] < at && blockOf(definition)[1] > at);
+    const inner = Math.max(...around.map(definition => blockOf(definition)[0]));
+    const own = around.filter(definition => blockOf(definition)[0] === inner);
+    return own.length === 1 ? own[0].value : null;
+  };
 }
 
-/** What an assertion reads of the file's constants, added to its statement so a change to one is a change to it. */
-function constantsUsed(bare, constants) {
-  if (!constants.size) return '';
-  const names = [...new Set(bare.match(NAME) ?? [])].filter(name => constants.has(name)).sort();
-  return names.map(name => '\0' + name + '=' + constants.get(name)).join('');
+/** What the assertion in [start, end) reads of the file's constants, added to its statement so a change to one is a change to it. */
+function constantsUsed(bare, start, end, constantAt) {
+  return [...new Set(bare.slice(start, end).match(NAME) ?? [])]
+    .sort()
+    .map(name => ({ name, value: constantAt(name, start) }))
+    .filter(({ value }) => value !== null)
+    .map(({ name, value }) => '\0' + name + '=' + value)
+    .join('');
 }
 
 /**
@@ -715,12 +757,14 @@ function readTestFile(text, path, { checking = false } = {}) {
   );
   // What gave a name its skip, for a test called by one.
   const given = markers.map(({ definition }) => (definition ? normalize(code.slice(...definition), { quotes }) : null));
-  const constants = literalConstants(code, bare, path, quotes);
+  const constantAt = literalConstants(code, bare, path, quotes);
   const spans = declarationSpans(code, bare, path);
   const idleAt = idleRegions(bare, path, [...spans.map(({ body }) => body).filter(Boolean), ...tableBodies(bare)]);
+  const uncalled = uncalledRegions(code, bare, path);
   const assertions = [];
   const hidden = [];
   const idle = [];
+  const loose = [];
   // Where each assertion starts, in order, so a test's code can be asked whether it holds one.
   const positions = [];
   const found = assertionsIn(path);
@@ -750,11 +794,13 @@ function readTestFile(text, path, { checking = false } = {}) {
     }
     positions.push(at);
     const end = assertionEnd(bare, at);
-    const statement = normalize(code.slice(at, end), { quotes }) + constantsUsed(bare.slice(at, end), constants);
+    const statement = normalize(code.slice(at, end), { quotes }) + constantsUsed(bare, at, end, constantAt);
     const within = ([start, end]) => at >= start && at <= end;
     const skippedHere = regions.some(within);
-    if (!skippedHere && idleAt.some(within)) idle.push(statement);
-    (skippedHere || idleAt.some(within) ? hidden : assertions).push(statement);
+    const idleHere = idleAt.some(within);
+    if (!skippedHere && idleHere) idle.push(statement);
+    else if (!skippedHere && uncalled.some(within)) loose.push(statement);
+    (skippedHere || idleHere ? hidden : assertions).push(statement);
     from = Math.max(end, at + match[0].length);
   }
   const live = without(bare, idleAt);
@@ -793,6 +839,7 @@ function readTestFile(text, path, { checking = false } = {}) {
     assertions,
     hidden,
     idle,
+    loose,
     cases,
     tables,
     inheriting,
@@ -827,21 +874,6 @@ function holdsAny(sorted, start, end) {
 // one where both are the same and a relative path read as the project path it names.
 const STARTS = /[\p{L}\p{N}_$'"`@#]/u;
 const WORD_CHARS = /[\p{L}\p{N}_$]/u;
-const BEFORE_REGEX = new Set([
-  'return',
-  'typeof',
-  'case',
-  'in',
-  'of',
-  'void',
-  'yield',
-  'await',
-  'throw',
-  'new',
-  'delete',
-  'do',
-  'else',
-]);
 
 /**
  * The index after the string literal that starts at i: a single or double quote ends at its line's end, a template or a triple
@@ -856,17 +888,6 @@ function literalEnd(code, i) {
     else if (code[j] === '\n' && quote !== '`' && !triple) return j;
   }
   return code.length;
-}
-
-/** The index after the regular expression literal that starts at i, or -1 when the / is division or the literal is not closed. */
-function regexEnd(code, i) {
-  for (let j = i + 1, inClass = false; j < code.length && code[j] !== '\n'; j++) {
-    if (code[j] === '\\') j++;
-    else if (code[j] === '[') inClass = true;
-    else if (code[j] === ']') inClass = false;
-    else if (code[j] === '/' && !inClass) return j + 1 + (/^[a-z]*/.exec(code.slice(j + 1))?.[0].length ?? 0);
-  }
-  return -1;
 }
 
 /**
@@ -1270,13 +1291,14 @@ export function newStatements(earlier, files, elsewhere = []) {
 // report unchanged assertions or miss a removed test. One written before a file's tokens and statements were each kept as one
 // string reads them differently, one written before assertions called on an object were read lacks them, and one written before
 // the cases of a table and code that cannot fail were told apart lacks those. One written before a Python block was read past a
-// header of several lines and a triple-quoted string as one value holds other code for the same test. A record of another format is not used, and Git
+// header of several lines and a triple-quoted string as one value holds other code for the same test. One written before regular
+// expressions and functions that nothing calls were read has other ends of assertions and lacks those. A record of another format is not used, and Git
 // gives the earlier version instead.
-const RECORD_FORMAT = 12;
+const RECORD_FORMAT = 13;
 
 /**
  * What is kept of a test file between evaluations: digests, so the record stays small. idle holds the hidden assertions that no
- * skip hides but that cannot fail (test-idle.mjs), and cases the rows of its tables, which tables counts (test-cases.mjs). inheriting names the Python test classes that
+ * skip hides but that cannot fail (test-idle.mjs), loose those of assertions in a function nothing in the file calls, and cases the rows of its tables, which tables counts (test-cases.mjs). inheriting names the Python test classes that
  * inherit tests. tests holds each declared test's title
  * and code, with plain, skipped and empty only when true. tokens holds the digests of the file's tokens, one after another, and
  * pieces the file's statements in order, a statement as often as the file has it, each token as its index in tokens
@@ -1289,6 +1311,7 @@ const recorded = (text, path, runByCheck = new Set()) => {
     assertions,
     hidden,
     idle,
+    loose,
     cases,
     tables,
     inheriting,
@@ -1313,6 +1336,7 @@ const recorded = (text, path, runByCheck = new Set()) => {
     assertions: assertions.map(digest),
     hidden: hidden.map(digest),
     ...(idle.length ? { idle: idle.map(digest) } : {}),
+    ...(loose.length ? { loose: loose.map(digest) } : {}),
     ...(cases.length ? { cases: cases.map(digest), tables } : {}),
     ...(inheriting.length ? { inheriting: inheriting.map(digest) } : {}),
     skips,
@@ -1340,7 +1364,7 @@ const recorded = (text, path, runByCheck = new Set()) => {
  * @param {string} root
  * @param {{ files?: string[] }} manifest
  * @returns {Promise<{ format: number, files: Record<string, { assertions: string[], hidden: string[], skips: number,
- *   skipped: string[], names: string[], titles?: (string | null)[], untitled?: (string | null)[], given?: (string | null)[], idle?: string[], cases?: string[], tables?: number, inheriting?: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean,
+ *   skipped: string[], names: string[], titles?: (string | null)[], untitled?: (string | null)[], given?: (string | null)[], idle?: string[], loose?: string[], cases?: string[], tables?: number, inheriting?: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean,
  *   empty?: boolean }[], tokens: string, pieces: string }>, unrecorded: number }>}
  */
 export async function recordTestExpectations(root, manifest, { runByCheck = new Set() } = {}) {
@@ -1608,9 +1632,16 @@ export async function weakenedTests(
       for (const statement of entry.assertions) add(shown, statement);
       for (const statement of entry.hidden ?? []) add(hiddenAway, statement);
     }
+  const newlyLoose = file => {
+    const then = counts(before.get(file)?.loose);
+    return (now.get(file)?.loose ?? []).filter(statement => !take(then, statement));
+  };
   const missing = new Map();
   for (const [file, earlier] of compared) {
     const own = counts(now.get(file)?.assertions);
+    // A test made a function that nothing in the file calls, as test_total renamed check_total, no longer runs. A function that
+    // was there before may be called from another file.
+    for (const statement of newlyLoose(file)) take(own, statement);
     const ownHidden = counts(now.get(file)?.hidden);
     const newlySkipped = (newly.get(file) ?? 0) > 0;
     const left = [];
@@ -1692,7 +1723,7 @@ export async function weakenedTests(
           (ran || !(take(spareHidden, statement) || (away && take(unrunHidden, statement)))),
       );
     // An assertion still written in the file, where it cannot fail, is said to be there and idle rather than removed.
-    const idle = counts(deleted ? [] : now.get(file)?.idle);
+    const idle = counts(deleted ? [] : [...(now.get(file)?.idle ?? []), ...newlyLoose(file)]);
     const disabled = gone.filter(({ statement }) => take(idle, statement)).length;
     const removed = gone.length - disabled;
     const cases = lostCases.get(file).filter(row => !take(spareCases, row) && !(away && take(unrunCases, row))).length;

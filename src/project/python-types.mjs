@@ -121,8 +121,14 @@ const READS = new RegExp(
     'pydantic\\w*|fastapi\\w*|typer|sqlalchemy|sqlmodel|beartype|typeguard|msgspec|cattrs?|marshmallow_dataclass|dacite|mashumaro' +
     '|serde|dataclasses_json|strawberry|ninja\\w*|litestar|starlite|blacksheep|injector|punq|lagom|wireup|dishka' +
     '|dependency_injector|plum|multimethod|ovld|jsonargparse|simple_parsing|tap|tyro|cyclopts|clize|defopt|discord|nextcord' +
-    '|disnake|interactions|mcp|fastmcp|langchain\\w*|pandera|jaxtyping|polyfactory|mypyc|[cC]ython' +
-    ')\\b',
+    '|disnake|interactions|mcp|fastmcp|langchain\\w*|langgraph|pandera|jaxtyping|polyfactory|mypyc|[cC]ython' +
+    // These make a tool for a language model, a command or a service of a plain function they are given.
+    '|ollama|google[ \\t]*\\.[ \\t]*(?:genai|generativeai|adk)|vertexai|smolagents|autogen\\w*|agent_framework|llama_index|crewai|agno' +
+    '|dspy|semantic_kernel|haystack|strands|litellm|gradio|argh|plac|fire|rodi|svcs|fast_depends|aioinject' +
+    ')\\b' +
+    '|^[ \\t]*from[ \\t]+google[ \\t]+import\\b[^#\\n]*\\b(?:genai|generativeai|adk)\\b' +
+    // Of the OpenAI Agents SDK and of transformers only this reads them; agents is a common name for a folder of a project.
+    '|\\bfunction_tool\\b|\\bget_json_schema\\b|\\bapply_chat_template\\b',
   'mu',
 );
 const DISPATCHES = /(?<!@[\w. \t]*)\.\s*register\b|@[\w. \t]*\.[ \t]*register[ \t]*(?:#[^\n]*)?\n\s*(?:#[^\n]*\n\s*)*@/;
@@ -200,11 +206,23 @@ function takesName(text, name) {
   if (/\b(?:getattr|hasattr)[ \t]*\((?!\s*(?:self|cls)\s*,)[^,]*,(?!\s*["']\s*["']?\s*[,)])/.test(code)) return true;
   if (/(?<!\b(?:self|cls)\s*)\.\s*__dict__\b/.test(code) || seesModules(code)) return true;
   // In a string only without a space, as patch("cart.Any") has it: a sentence can end before a word that is such a name too.
+  // The name is found first and its owner read back from it, since a search that starts with the owner tries a long word, such as a
+  // file kept in a string, from each of its letters.
   const end = `${name}(?![\\p{L}\\p{N}_])`;
-  const spaced = code.matchAll(new RegExp(`(\\w*)\\s*\\.\\s*${end}`, 'gu'));
-  for (const [, owner] of [...text.matchAll(new RegExp(`(\\w*)\\.${end}`, 'gu')), ...spaced])
-    if (!modules.has(owner) || others.has(owner)) return true;
-  return false;
+  const owners = [
+    ...[...text.matchAll(new RegExp(`\\.${end}`, 'gu'))].map(({ index }) => wordBefore(text, index)),
+    ...[...code.matchAll(new RegExp(`\\.\\s*${end}`, 'gu'))].map(({ index }) => wordBefore(code, index, /\s/)),
+  ];
+  return owners.some(owner => !modules.has(owner) || others.has(owner));
+}
+
+/** The word that ends at at, or before the characters of space there. */
+function wordBefore(text, at, space = /$^/) {
+  let end = at;
+  while (end > 0 && space.test(text[end - 1])) end--;
+  let start = end;
+  while (start > 0 && /\w/.test(text[start - 1])) start--;
+  return text.slice(start, end);
 }
 
 /** Whether a file can stand for a module of types in an import: it has the name of one, and is in no package. */

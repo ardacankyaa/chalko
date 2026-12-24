@@ -29,7 +29,7 @@ so an agent's own commits stay in; a `base` it passes must be that commit or an 
 ## Upgrading during a session
 
 Finish the session, or review the test files it changed, before you upgrade Chalko. A new version may not be able to
-compare with the snapshot or hold an earlier one took of a test file, as 2.1.1 cannot with those of 2.1.0 and before. It
+compare with the snapshot or hold an earlier one took of a test file, as 2.1.4 cannot with those of 2.1.3 and before. It
 then compares the file with its version at the last commit.
 
 Without Git, or for a test file not committed yet, there is no such version, and a weakened test can go unreported:
@@ -122,7 +122,7 @@ assertions on a line, read as on lines of their own. In JavaScript, TypeScript a
 literal. Commented-out assertions count as removed, and so does an existing assertion whose expected value changed: the
 gate cannot tell an update from a loosening, so a person decides. An assertion that reads a constant of its file, as
 `assert.equal(total, EXPECTED)` beside `const EXPECTED = 20`, holds that constant's value, so turning it into `4` is a
-change too. Only a name defined once in the file with a literal value counts: a number, string, boolean, null, or a list
+change too. Only a name with a literal value counts, which each test can define for itself, in Python one the file defines once: a number, string, boolean, null, or a list
 or object of those. A setup value, such as `const cart = makeCart()`, can change without the assertions that read it
 counting as changed. New test files and new tests are fine, and so is an assertion moved to another test file a required
 check runs. One moved into a test file the checks leave out, as `node --test cart.test.mjs` leaves out `total.test.mjs`,
@@ -141,13 +141,19 @@ or a filter by test name or shard, any test file counts as run. A check that run
 --check`, or a script that, with the local scripts it imports or names, names no test runner, package-manager test
 script or test file, such as a build script.
 
-An assertion that is still written but can no longer fail counts as lost, and the finding says so. Three forms are read, in
+An assertion that is still written but can no longer fail counts as lost, and the finding says so. Three forms are read in
 languages with braces and in Python: code after a `return` in the test's own block, code under a condition that is always
 false (`if (false)`, `if (0)`, `false && …`, `if False:`), and a `try` whose `catch` or `except` does nothing with the
 failure or only prints it, `contextlib.suppress(AssertionError)` included. A clause that does not get a failed assertion, such as `catch (IOException e)` in Java or `except KeyError`, drops none. A `return` or a condition that depends on
 anything, such as `if (process.env.CI) return;`, may be right on another machine and is not reported, and an assertion that
 was in such a place before the session is no loss. A test with no assertion Chalko reads that is disabled in one of these
 ways reads as emptied.
+
+Two more are read in JavaScript, TypeScript and Python. One is a file that ends the runner with success, as `process.exit(0)` or
+`process.exit()` and `os._exit(0)` do outside any block and condition: no test of the file can fail. The other is a test made a
+function that no runner takes for a test and nothing in the file names, such as `test_total` renamed `check_total`, a method of a
+pytest class renamed so, `class TestCart` renamed `CartChecks`, or `test('total', () => …)` made `function total()`. A function
+that is called or named anywhere in the file, exported, a fixture, or in a class with a base of its own is not one.
 
 The cases of a table are followed one by one: the rows of `test.each([…])`, its tagged template and pytest's
 `parametrize`, the `[InlineData(…)]`, `[TestCase(…)]` and `[DataRow(…)]` attributes of C# and rstest's `#[case(…)]`, and the
@@ -162,7 +168,8 @@ a test of its own: removing it takes away every test it ran.
 With neither a Git commit nor a prompt snapshot there is no earlier version to compare with. Chalko says it did not look
 for edited validators or weakened tests, and the result is Needs review, with `--allow-untested` too.
 
-A skip hides a test: `test.skip`, `it.todo`, `xit`, a `{ skip: true }` or `{ todo: true }` option of a test call,
+A skip hides a test: `test.skip`, `it.todo`, `xit`, a `skip` or `todo` option of a test call, as in
+`{ skip: true }`, `{ skip: onWindows }` and `{ skip }`, unless it is written as `false` or the like,
 node:test's `t.skip()` and `t.todo()`, mocha's `this.skip()`, pytest and unittest skips with `self.skipTest()` and a
 `pytestmark`, Go's `t.Skip()`, JUnit's `@Disabled` and `assumeTrue(…)`, TestNG's `enabled = false`, Rust's `#[ignore]`,
 xUnit's `[Fact(Skip = "…")]` and `[Fact(Explicit = true)]`, NUnit's and MSTest's `[Ignore]` and `Assert.Ignore(…)`,
@@ -305,8 +312,9 @@ can feel it, so a type still counts:
 - when it is an import in a function, or one of `typing` in a file that may count on it to load `collections.abc`;
 - when a name the file no longer imports, now does, or imports in another place, such as under an `if`, is taken from it by
   another file of the project, or may be looked up without being written, as `eval`, `globals()` and `vars(module)` can;
-- anywhere, when a Python file of the project imports a library that reads annotations, such as pydantic, FastAPI, SQLAlchemy or
-  Typer, uses `get_type_hints`, `__annotations__`, `inspect.signature`, `help` or the like, calls `dataclass` other than as a
+- anywhere, when a Python file of the project imports a library that reads annotations, such as pydantic, FastAPI, SQLAlchemy,
+  Typer or Fire, or one that makes tools for a language model of plain functions, such as Ollama, `google.genai`, smolagents,
+  LangChain, LlamaIndex or AutoGen, uses `function_tool` of the OpenAI Agents SDK, `get_type_hints`, `__annotations__`, `inspect.signature`, `help` or the like, calls `dataclass` other than as a
   decorator, dispatches with `singledispatch` on functions registered by a call, or sets `TYPE_CHECKING`, or when the project is
   compiled with mypyc or Cython;
 - in a file over 256 KiB, or one whose structure Chalko cannot tell.

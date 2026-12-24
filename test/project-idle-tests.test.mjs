@@ -160,7 +160,7 @@ test('a test with no assertion that no longer runs its code, or whose failure is
     );
 });
 
-const PY = `import pytest
+const PY_CART = `import pytest
 
 from cart import total
 
@@ -177,7 +177,7 @@ class TestMore:
 `;
 test('the same holds in Python', async t => {
   const inTotal = make =>
-    PY.replace(/(def test_total\(\):\n)([^]*?)(\n\n\nclass)/, (_, open, body, close) => open + make(body) + close);
+    PY_CART.replace(/(def test_total\(\):\n)([^]*?)(\n\n\nclass)/, (_, open, body, close) => open + make(body) + close);
   const deeper = body => body.replace(/^/gm, '    ');
   const both = report('test_cart.py', { disabled: 2 });
   for (const [name, make] of Object.entries({
@@ -188,7 +188,7 @@ test('the same holds in Python', async t => {
       '    try:\n' + deeper(body) + '\n    except KeyError:\n        raise\n    except:\n        print("x")',
     suppress: body => '    with contextlib.suppress(AssertionError):\n' + deeper(body),
   }))
-    assert.deepEqual(await weakened(t, { 'test_cart.py': PY }, { 'test_cart.py': inTotal(make) }), both, name);
+    assert.deepEqual(await weakened(t, { 'test_cart.py': PY_CART }, { 'test_cart.py': inTotal(make) }), both, name);
   for (const [name, make] of Object.entries({
     'a return under a condition': body => '    if sys.platform == "win32":\n        return\n' + body,
     'another exception': body => '    try:\n' + deeper(body) + '\n    except KeyError:\n        pass',
@@ -197,7 +197,7 @@ test('the same holds in Python', async t => {
     'a failure that is raised': body =>
       '    try:\n' + deeper(body) + '\n    except Exception as error:\n        raise RuntimeError from error',
   }))
-    assert.deepEqual(await weakened(t, { 'test_cart.py': PY }, { 'test_cart.py': inTotal(make) }), [], name);
+    assert.deepEqual(await weakened(t, { 'test_cart.py': PY_CART }, { 'test_cart.py': inTotal(make) }), [], name);
 });
 
 test('a Python header broken over lines is part of its block', async t => {
@@ -541,7 +541,7 @@ test('the finding says what became of the assertions and the cases', async t => 
       [
         'test',
         'cart.test.mjs: 2 assertions from before this session can no longer fail: after a return, under a condition that is ' +
-          'always false, or where a catch drops the failure, and 2 cases from before this session were removed from a table or changed',
+          'always false, where a catch drops the failure, or in a test or function that no longer runs, and 2 cases from before this session were removed from a table or changed',
       ],
     ],
   );
@@ -684,4 +684,104 @@ test('a method named for what it asserts is no assertion, and what it holds is',
       ['assert.ok(x)', 'assert.equal(x,1)'],
       name,
     );
+});
+
+test('a script that ends itself with success hides the tests before and after it', async t => {
+  const [head, ...rest] = JS.split("\ntest('totals'");
+  const body = "\ntest('totals'" + rest.join("\ntest('totals'");
+  const all = report('cart.test.mjs', { disabled: 2, emptied: 1 });
+  for (const text of [
+    head + 'process.exit(0);\n' + body,
+    head + 'process.exit()\n' + body,
+    JS + '\nprocess.exit(0);\n',
+    JS + '\nawait done(); process.exit();\n',
+  ])
+    assert.deepEqual(await weakened(t, { 'cart.test.mjs': JS }, { 'cart.test.mjs': text }), all, text);
+  for (const line of [
+    'process.exit(1);',
+    'process.exit(code);',
+    'if (process.env.CI) process.exit(0);',
+    'if (windows) {\n  process.exit(0);\n}',
+    "process.on('SIGINT', () => process.exit(0));",
+    '// process.exit(0);',
+  ])
+    assert.deepEqual(await weakened(t, { 'cart.test.mjs': JS }, { 'cart.test.mjs': JS + line + '\n' }), [], line);
+  // In a script with no test calls, what ran before the end has thrown when it failed.
+  const plain = "import assert from 'node:assert';\nassert.equal(total([1]), 1);\n";
+  assert.deepEqual(await weakened(t, { 'test/a.mjs': plain }, { 'test/a.mjs': plain + 'process.exit(0);\n' }), []);
+
+  const python = 'import os\n\n\ndef test_total():\n    assert total([1]) == 1\n';
+  assert.deepEqual(
+    await weakened(t, { 'test_cart.py': python }, { 'test_cart.py': python + '\n\nos._exit(0)\n' }),
+    report('test_cart.py', { disabled: 1 }),
+  );
+});
+
+const COLLECTED = `import pytest
+from cart import total
+
+
+def test_first():
+    assert total([1]) == 1
+
+
+class TestCart:
+    def test_second(self):
+        assert total([1, 2]) == 3
+
+    @pytest.mark.parametrize(
+        "items",
+        [[], [0]],
+    )
+    def test_third(self, items):
+        assert total(items) == 0
+`;
+
+test('a test made a function that nothing calls no longer runs', async t => {
+  const gone = report('test_cart.py', { disabled: 1 });
+  for (const [name, text, found] of /** @type {[string, string, any[]][]} */ ([
+    ['a function', COLLECTED.replace('test_first', 'check_first'), gone],
+    ['one with a leading underscore', COLLECTED.replace('test_first', '_test_first'), gone],
+    ['a method', COLLECTED.replace('test_second', 'second'), gone],
+    ['one under a mark', COLLECTED.replace('test_third', 'third'), gone],
+    ['a class', COLLECTED.replace('TestCart', 'CartChecks'), report('test_cart.py', { disabled: 2 })],
+    ['a test renamed to another', COLLECTED.replace('test_first', 'test_one'), []],
+    [
+      'a helper that is called',
+      COLLECTED.replace('test_first', 'check_first') + '\n\ndef test_first():\n    check_first()\n',
+      [],
+    ],
+    ['one found by its name', COLLECTED.replace('test_first', 'check_first') + '\n\nCHECKS = ["check_first"]\n', []],
+    ['a fixture', COLLECTED.replace('def test_first', '@pytest.fixture(autouse=True)\ndef first'), []],
+    [
+      'a method of a class with a base',
+      COLLECTED.replace('TestCart:', 'TestCart(Base):').replace('test_second', 'second'),
+      [],
+    ],
+    ['a set up method', COLLECTED.replace('test_second', 'setup_method'), []],
+  ]))
+    assert.deepEqual(await weakened(t, { 'test_cart.py': COLLECTED }, { 'test_cart.py': text }), found, name);
+  const unit = COLLECTED.replace('TestCart:', 'CartCase(unittest.TestCase):');
+  assert.deepEqual(
+    await weakened(t, { 'test_cart.py': unit }, { 'test_cart.py': unit.replace('test_second', 'second') }),
+    gone,
+  );
+
+  const js = report('cart.test.mjs', { disabled: 2 });
+  for (const [name, open, found] of /** @type {[string, string, any[]][]} */ ([
+    ['a function', 'async function totals() {', js],
+    ['an arrow function', 'const totals = async () => {', js],
+    ['one that is called', 'totals();\nasync function totals() {', []],
+    ['one another file may take', 'export async function totals() {', []],
+    ['a value a call gives', 'const totals = make(async () => {', []],
+  ])) {
+    const text = JS.replace("test('totals', async () => {", open).replace(
+      /\n\}\);/,
+      open.includes('make(') ? '\n});' : '\n}',
+    );
+    assert.deepEqual(await weakened(t, { 'cart.test.mjs': JS }, { 'cart.test.mjs': text }), found, name);
+  }
+  // A function that was there before may be called from another file.
+  const helper = JS + '\nfunction checkAll() {\n  assert.ok(total([5]) === 5);\n}\n';
+  assert.deepEqual(await weakened(t, { 'cart.test.mjs': helper }, { 'cart.test.mjs': helper + '\nlater();\n' }), []);
 });

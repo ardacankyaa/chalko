@@ -1,8 +1,9 @@
 // The parts of a test that are there but check nothing: code after an unconditional return, code under a condition that is
-// always false, and code whose failure a catch drops. An assertion there reads as it did before and can no longer fail, so it
+// always false, code whose failure a catch drops, a file that ends the runner before its tests can fail, and a test that was made
+// a function no runner takes for one. An assertion there reads as it did before and can no longer fail, so it
 // counts as one that does not run. Only forms that hold whatever the test's data is are read: a return or a skip under a real
 // condition may be right on another machine, and stays unseen.
-import { assertionEnd, blockEnd, closing, indentOf, innermost, syntaxOf } from './test-text.mjs';
+import { assertionEnd, blockEnd, closing, indentOf, innermost, lineStartOf, syntaxOf } from './test-text.mjs';
 
 const FALSE = String.raw`(?:false|0|!1|!true)`;
 const FALSE_BLOCK = new RegExp(
@@ -20,6 +21,7 @@ const CATCHES = [
   [/\.php$/i, /\b(?:Throwable|Exception|AssertionFailedError|ExpectationFailedException)\b/],
   [/(?:)/, /^\s*(?:\.\.\.)?\s*$/],
 ];
+const SCRIPT = /\.[cm]?[jt]sx?$/i;
 const RETURN = /(?<![\w$.])return(?![\w$])/g;
 const FUNCTION = /(?<![\w$.])(?:async\s+)?function\b/y;
 
@@ -97,8 +99,25 @@ function blockIn(bare, [start, end]) {
 /** The end of the statement at or after at, which may start on the next line. */
 const statementFrom = (bare, at) => assertionEnd(bare, at + /^\s*/.exec(bare.slice(at))[0].length);
 
+// Node.js ends there and says that all went well, whatever a test before it did.
+const EXIT = /(?<![\w$.])process\s*\.\s*exit\s*\(\s*(?:0\s*)?\)/g;
+const PY_EXIT = /^os\._exit\([ \t]*0[ \t]*\)/m;
+
+/**
+ * What does not count when a script ends itself outside any block and condition: what comes after, and its tests before.
+ * @param {string} bare
+ * @param {[number, number][]} bodies
+ * @returns {[number, number][]}
+ */
+function afterExit(bare, bodies) {
+  for (const { index } of bare.matchAll(EXIT))
+    if (/(?:^|[;}\n])\s*$/.test(bare.slice(0, index)) && innermost(bare, index) < 0 && !conditional(bare, index))
+      return [[index, bare.length], ...bodies.filter(([start]) => start < index)];
+  return [];
+}
+
 function braceRegions(bare, path, bodies) {
-  const regions = [];
+  const regions = SCRIPT.test(path) ? afterExit(bare, bodies) : [];
   const [, catches] = CATCHES.find(([files]) => files.test(path));
   for (const match of bare.matchAll(FALSE_BLOCK)) {
     const at = match.index + match[0].length;
@@ -128,7 +147,9 @@ function braceRegions(bare, path, bodies) {
 }
 
 function indentedRegions(bare, bodies) {
-  const regions = [];
+  /** @type {[number, number][]} */
+  // pytest loads the whole file before it runs a test of it.
+  const regions = PY_EXIT.test(bare) ? [[0, bare.length]] : [];
   const lineAfter = at => {
     const end = bare.indexOf('\n', at);
     return end < 0 ? bare.length : end + 1;
@@ -177,6 +198,81 @@ function indentedRegions(bare, bodies) {
  */
 export function idleRegions(bare, path, bodies) {
   return syntaxOf(path).hashOnly ? indentedRegions(bare, bodies) : braceRegions(bare, path, bodies);
+}
+
+// Functions pytest and unittest call by their name, or look for in a class.
+const PY_CALLED = /^(?:test|pytest_|set_?up|tear_?down|async(?:SetUp|TearDown)|runTest$|__)/i;
+const PY_FUNCTION_OR_CLASS =
+  /^([ \t]*)(?:(?:async[ \t]+)?def[ \t]+(\w+)|class[ \t]+(\w+)[ \t]*(?:\(([^()]*)\))?[ \t]*:)/gm;
+// Decorators that leave a function one to be called by its name. Another, such as a fixture's, may hand it to something.
+const PY_PLAIN_DECORATOR = /^[ \t]*@[ \t]*(?:pytest\.mark\.|(?:unittest\.)?(?:mock\.)?patch\b)/;
+const PY_PLAIN_BASES = /^\s*(?:object\s*)?$/;
+const JS_FUNCTION =
+  /^(?:(?:async[ \t]+)?function\b[ \t]*\*?[ \t]*([\w$]+)|(?:const|let|var)[ \t]+([\w$]+)[ \t]*(?::[^=\n]*)?=[ \t]*(?:async\b[ \t]*)?(?:function\b|[\w$]+[ \t]*=>|(?=\()))/gm;
+
+/** Whether the lines above a Python definition have a decorator that may call it or register it. */
+function handedOn(bare, index) {
+  for (let end = index; end > 0;) {
+    const start = lineStartOf(bare, end - 1);
+    const line = bare.slice(start, end);
+    if (/^[ \t]*@/.test(line)) {
+      if (!PY_PLAIN_DECORATOR.test(line)) return true;
+    } else if (!/^[ \t]*[)\]}]/.test(line) && innermost(bare, start) < 0) return false;
+    end = start;
+  }
+  return false;
+}
+
+/**
+ * The functions of a Python or JavaScript test file that no runner takes for a test and that nothing in the file names, as
+ * offsets: a test that is now one of them no longer runs, though its assertions are there. One in another function is left out,
+ * and so is a method of a class with a base, which may call it.
+ * @param {string} code the text without comments
+ * @param {string} bare the same with its strings blanked
+ * @param {string} path
+ * @returns {[number, number][]}
+ */
+export function uncalledRegions(code, bare, path) {
+  const python = syntaxOf(path).hashOnly;
+  if (python ? !/\.py$/i.test(path) : !SCRIPT.test(path)) return [];
+  /** @type {Map<string, number> | null} */
+  let uses = null;
+  // A name in a string counts: a function can be looked up by it.
+  const named = name => {
+    if (!uses) {
+      uses = new Map();
+      for (const word of code.match(/[\p{L}\p{N}_$]+/gu) ?? []) uses.set(word, (uses.get(word) ?? 0) + 1);
+    }
+    return (uses.get(name) ?? 0) > 1;
+  };
+  /** @type {[number, number][]} */
+  const regions = [];
+  if (!python) {
+    for (const match of bare.matchAll(JS_FUNCTION)) {
+      const [, declared, given] = match;
+      const at = match.index + match[0].length;
+      if (named(declared ?? given) || innermost(bare, match.index) >= 0) continue;
+      const parameters = given && bare[at] === '(' ? closing(bare, at) + 1 : at;
+      if (parameters > at && !/^\s*(?::[^={]*)?=>/.test(bare.slice(parameters, parameters + 200))) continue;
+      const open = declared ? bare.indexOf('{', closing(bare, bare.indexOf('(', at))) : -1;
+      regions.push([match.index, open >= 0 ? closing(bare, open) : assertionEnd(bare, at)]);
+    }
+    return regions;
+  }
+  /** @type {{ indent: number, open: boolean }[]} the definitions around, and whether what is in each is looked at */
+  const around = [];
+  for (const { index, 1: space, 2: name, 3: type, 4: bases } of bare.matchAll(PY_FUNCTION_OR_CLASS)) {
+    const indent = indentOf(space + 'x');
+    while (around.length && around[around.length - 1].indent >= indent) around.pop();
+    const inside = around.at(-1);
+    const plain = type !== undefined && PY_PLAIN_BASES.test(bases ?? '');
+    const looked = !inside || inside.open;
+    const own = name ? !PY_CALLED.test(name) : plain && !/^Test/.test(type);
+    const uncalled = looked && own && !named(name ?? type) && !handedOn(bare, index);
+    if (uncalled) regions.push([index, blockEnd(bare, index, indent)]);
+    around.push({ indent, open: looked && !uncalled && type !== undefined && (plain || /TestCase\s*$/.test(bases)) });
+  }
+  return regions;
 }
 
 /** The text with these regions blanked, line breaks kept. */

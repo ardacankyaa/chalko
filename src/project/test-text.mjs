@@ -41,16 +41,57 @@ const ATTRIBUTE = /^#!?\[/;
 // Languages where 'a' and "a" are the same string.
 export const SAME_QUOTES = /\.(?:[cm]?[jt]sx?|pyi?)$/i;
 
+// The words after which a / starts a regular expression, not a division.
+export const BEFORE_REGEX = new Set([
+  'return',
+  'typeof',
+  'case',
+  'in',
+  'of',
+  'void',
+  'yield',
+  'await',
+  'throw',
+  'new',
+  'delete',
+  'do',
+  'else',
+]);
+
+/** The index after the regular expression literal that starts at i, or -1 when the / is division or the literal is not closed. */
+export function regexEnd(code, i) {
+  for (let j = i + 1, inClass = false; j < code.length && code[j] !== '\n'; j++) {
+    if (code[j] === '\\') j++;
+    else if (code[j] === '[') inClass = true;
+    else if (code[j] === ']') inClass = false;
+    else if (code[j] === '/' && !inClass) return j + 1 + (/^[a-z]*/.exec(code.slice(j + 1))?.[0].length ?? 0);
+  }
+  return -1;
+}
+
+/** Whether a / after the code that ends at last starts a regular expression, in JavaScript: < before it is a closing tag of JSX. */
+function regexMayFollow(text, last) {
+  if (last < 0) return true;
+  if (text[last] === '>') return text[last - 1] === '=';
+  if (!/[\p{L}\p{N}_$]/u.test(text[last])) return !')]}<"\'`'.includes(text[last]);
+  let start = last;
+  while (start > 0 && /[\p{L}\p{N}_$]/u.test(text[start - 1])) start--;
+  return text[start - 1] !== '.' && BEFORE_REGEX.has(text.slice(start, last + 1));
+}
+
 // The text without its comments, newlines kept so line numbers stay. Quotes are followed so a comment marker in a string does
 // not open one; a single or double quote ends at the line's end, since an apostrophe in an unrecognized comment is not a quote.
 // Outside a string a backslash escapes the next character, as in the regular expression /https?:\/\//, which has no comment.
-// With strings false, what is inside quotes is blanked too: test.skip written in a test name or a message skips nothing, while
+// A regular expression of JavaScript is read as one, so that a quote or a bracket in it opens nothing.
+// With strings false, what is inside quotes and in a regular expression is blanked too: test.skip written in a test name or a message skips nothing, while
 // the quote itself stays, so { skip: 'reason' } is still a skip. A line break in a blanked triple-quoted Python string is not one
 // of the code, where it would end a statement or a block, so it is written as a vertical tab.
 export function withoutComments(text, path, { strings = true } = {}) {
   const { slashes, hash, hashOnly, dash } = syntaxOf(path);
   const script = SCRIPT.test(path);
   const python = PYTHON.test(path);
+  const regexAt = i =>
+    script && !'/*'.includes(text[i + 1] ?? '') && regexMayFollow(text, last) ? regexEnd(text, i) : -1;
   const lineStart = i => /^[ \t]*$/.test(text.slice(text.lastIndexOf('\n', i - 1) + 1, i));
   const lineComment = i => {
     const ch = text[i];
@@ -66,6 +107,9 @@ export function withoutComments(text, path, { strings = true } = {}) {
   };
   let out = '';
   let quote = null;
+  let end;
+  // Where the last character of the code is, comments and space aside.
+  let last = -1;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (quote) {
@@ -74,9 +118,15 @@ export function withoutComments(text, path, { strings = true } = {}) {
       else if (ch === quote || (ch === '\n' && quote !== '`')) {
         out += ch;
         quote = null;
+        last = i;
       } else out += kept(ch);
-    } else if (ch === '\\' && i + 1 < text.length) out += ch + text[++i];
-    else if (slashes && ch === '/' && text[i + 1] === '*') {
+    } else if (ch === '\\' && i + 1 < text.length) {
+      out += ch + text[++i];
+      last = i;
+    } else if (ch === '/' && (end = regexAt(i)) > 0) {
+      out += strings ? text.slice(i, end) : '/' + ' '.repeat(end - i - 2) + '/';
+      last = i = end - 1;
+    } else if (slashes && ch === '/' && text[i + 1] === '*') {
       const end = text.indexOf('*/', i + 2);
       const stop = end < 0 ? text.length : end + 2;
       out += text.slice(i, stop).replace(/[^\n]/g, ' ');
@@ -95,6 +145,7 @@ export function withoutComments(text, path, { strings = true } = {}) {
       }
       if (ch === '"' || ch === "'" || ch === '`') quote = ch;
       out += ch;
+      if (!/\s/.test(ch)) last = i;
     }
   }
   return out;
