@@ -144,7 +144,10 @@ export function takesName(text, name) {
   const modules = new Set(['typing', 'typing_extensions', 'abc', 'types', 'collections']);
   for (const [, module, alias] of text.matchAll(/\bimport[ \t]+([\w.]+)[ \t]+as[ \t]+(\w+)/g))
     if (type.test(module)) modules.add(alias);
-  for (const [, owner] of text.matchAll(new RegExp(`(\\w*)\\s*\\.\\s*${name}(?![\\p{L}\\p{N}_])`, 'gu')))
+  // In a string only without a space, as patch("cart.Any") has it: a sentence can end before a word that is such a name too.
+  const end = `${name}(?![\\p{L}\\p{N}_])`;
+  const spaced = blankPython(text).bare.matchAll(new RegExp(`(\\w*)\\s*\\.\\s*${end}`, 'gu'));
+  for (const [, owner] of [...text.matchAll(new RegExp(`(\\w*)\\.${end}`, 'gu')), ...spaced])
     if (!modules.has(owner)) return true;
   return false;
 }

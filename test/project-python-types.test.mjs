@@ -514,6 +514,7 @@ test('a name can be taken from a module in more than one way', () => {
   for (const text of [
     'from cart import (\n    x,\n    Any,\n)\n',
     'from . import *\n',
+    'x = (cart.\n    Any)\n',
     'patch("cart.Any")\n',
     'from cart import x, \\\n    Any\n',
   ])
@@ -521,6 +522,7 @@ test('a name can be taken from a module in more than one way', () => {
   for (const text of [
     'from collections.abc import Any\n',
     'import typing as t\nt.Any\n',
+    '"""Reads the cart.\n\nAny rate."""\n',
     'Any = 1\n',
     'cart.Anything\n',
   ])
