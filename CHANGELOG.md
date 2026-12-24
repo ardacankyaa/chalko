@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.1.2 (2026-12-24)
+
+### Fixed
+
+- A test that a required check runs is no longer said to be one that may not run in three common setups, so a change that
+  comes with such a test can be Verified:
+  - `jest src` and `vitest run src`: the tests whose path holds the word run;
+  - pytest's `-m "not slow"`, in `addopts` or on the command, for a marker the project declares: the test files that do not
+    use the marker run;
+  - pytest options written as dotted keys, such as `ini_options.testpaths` under `[tool.pytest]`, and `-p no:…` for more of
+    the plugins that collect no tests.
+- `jest --projects` and `jest --filter` choose tests, so what they run is no longer taken to be every test.
+
 ## 2.1.1 (2026-12-24)
 
 ### Upgrading during a session

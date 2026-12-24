@@ -3,7 +3,7 @@
   "name": "io.github.ardacankyaa/chalko",
   "title": "Chalko",
   "description": "Completion gate for coding agents: gate status, open findings and a one-shot check run.",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "websiteUrl": "https://ardacankyaa.github.io/chalko/",
   "repository": {
     "url": "https://github.com/ardacankyaa/chalko",
@@ -14,7 +14,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@ardacankyaa/chalko",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "runtimeHint": "npx",
       "transport": { "type": "stdio" },
       "packageArguments": [{ "type": "positional", "value": "mcp" }]
