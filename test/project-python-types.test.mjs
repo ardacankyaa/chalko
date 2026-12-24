@@ -593,6 +593,77 @@ const CHANGED = [
       'cart2.py': "import sys\nsys.modules.pop('cart')\nimport user\nfrom cart import x\n",
     },
   ],
+  [
+    'field converter',
+    "from dataclasses import dataclass\n@dataclass\nclass Item:\n    price: int\ncost = Item.__dataclass_fields__['price'].type('5')\n",
+    "from dataclasses import dataclass\n@dataclass\nclass Item:\n    price: str\ncost = Item.__dataclass_fields__['price'].type('5')\n",
+  ],
+  [
+    'module discovery',
+    'from typing import List\nx = 1\n',
+    'x = 1\n',
+    { 'user.py': "import cart\npublic = sorted(k for k in vars(cart) if not k.startswith('_'))\n" },
+  ],
+  [
+    'future export',
+    "__all__ = [n for n in globals() if not n.startswith('_')]\n",
+    "from __future__ import annotations\n__all__ = [n for n in globals() if not n.startswith('_')]\n",
+  ],
+  [
+    'generated class help',
+    'from dataclasses import dataclass\n@dataclass\nclass Item:\n    price: int\nusage = Item.__doc__\n',
+    'from dataclasses import dataclass\n@dataclass\nclass Item:\n    price: float\nusage = Item.__doc__\n',
+  ],
+  ['chained assignment', 'x = y = 0\n', 'x: int = y = 0\n'],
+  [
+    'inline local binding',
+    'T = int\ndef build(flag):\n    if flag: T = str\n    def f(x): return x\n    return f(1)\n',
+    'T = int\ndef build(flag):\n    if flag: T = str\n    def f(x: T): return x\n    return f(1)\n',
+  ],
+  [
+    'wildcard replaces list',
+    'from typing import List\nfrom ast import *\ndef walk(nodes): return len(nodes)\n',
+    "from typing import List\nfrom ast import *\ndef walk(nodes: List['AST']): return len(nodes)\n",
+  ],
+  [
+    'conditional typevar',
+    "from typing import TYPE_CHECKING, TypeVar\nT = TypeVar('T') if TYPE_CHECKING else None\ndef f(x): return x\n",
+    "from typing import TYPE_CHECKING, TypeVar\nT = TypeVar('T') if TYPE_CHECKING else None\ndef f(x: T | None): return x\n",
+  ],
+  [
+    'cached choice order',
+    "from typing import List, Literal, get_args\ndef f(x): pass\nChoices = List[Literal['a', 'b']]\ndefault = get_args(get_args(Choices)[0])[0]\n",
+    "from typing import List, Literal, get_args\ndef f(x: List[Literal['b', 'a']]): pass\nChoices = List[Literal['a', 'b']]\ndefault = get_args(get_args(Choices)[0])[0]\n",
+  ],
+  ['variadic type parameter', 'def f[*Ts](x): return x\n', 'def f[*Ts](x: Ts | None): return x\n'],
+  [
+    'name given after a semicolon',
+    'T = int\ndef build():\n    a: int = 1; b = 2\n    if a: b = 1; T = str\n    return b\ndef g(x): return x\n',
+    'T = int\ndef build():\n    a: int = 1; b = 2\n    if a: b = 1; T = str\n    return b\ndef g(x: T.no): return x\n',
+  ],
+  [
+    'loop on one line that takes a name',
+    'T = int\ndef build(some):\n    for _ in some: T = str\n    def f(x): return x\n    return f(1)\n',
+    'T = int\ndef build(some):\n    for _ in some: T = str\n    def f(x: T): return x\n    return f(1)\n',
+  ],
+  [
+    'module looked through by getattr',
+    'from typing import Any\n',
+    '',
+    { 'user.py': "import cart\nx = [hasattr(cart, 'A' + 'ny')]\n" },
+  ],
+  [
+    'module loaded by its name',
+    'from typing import Any\n',
+    '',
+    { 'user.py': "import importlib\nx = sorted(k for k in dir(importlib.import_module('cart')) if k[0] != '_')\n" },
+  ],
+  [
+    'generated class help, in another module',
+    'from dataclasses import dataclass\n@dataclass\nclass Item:\n    price: int\n',
+    'from dataclasses import dataclass\n@dataclass\nclass Item:\n    price: float\n',
+    { 'user.py': 'import cart\nx = cart.Item.__doc__\n' },
+  ],
 ];
 test('a change that looks like one to types but is felt when the program runs is behavior', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-types-')));

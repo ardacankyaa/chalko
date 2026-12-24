@@ -104,12 +104,13 @@ const DEF = new RegExp(`^[ \\t]*(?:async[ \\t]+)?def[ \\t]+(${NAME})`, 'u');
 const CLASS = new RegExp(`^[ \\t]*class[ \\t]+(${NAME})`, 'u');
 const ANNOTATED = new RegExp(`^[ \\t]*(${NAME})((?:[ \\t]*\\.[ \\t]*${NAME})*)[ \\t]*:(?!=)`, 'u');
 const CHECKING = new RegExp(`^[ \\t]*if[ \\t]+(${DOTTED})[ \\t]*:\\s*$`, 'u');
+const SUITE = /^[ \t]*(?:if|elif|else|for|while|try|except|finally|with|async|case)\b/;
 const ELSE = /^[ \t]*(?:else|elif)\b/;
 
 // What reads annotations: the functions and attributes that give them, and libraries that do so for undecorated code too, or that
 // compile by them. A dataclass can be made by a call as well, of a class this takes for a plain one.
 const READS = new RegExp(
-  '\\b(?:__annotations__|__annotate__|annotationlib|get_type_hints|get_annotations|get_overloads|getfullargspec|pydoc)\\b' +
+  '\\b(?:__annotations__|__annotate__|__dataclass_fields__|_field_types|__args__|get_args|annotationlib|get_type_hints|get_annotations|get_overloads|getfullargspec|pydoc)\\b' +
     '|\\.[ \\t]*TYPE_CHECKING[ \\t]*=(?!=)|["\'](?:typing\\.)?TYPE_CHECKING["\']' +
     '|\\.(?:return_)?annotation\\b|\\btorch\\.jit\\b|\\binspect\\b[^\\n]*\\bsignature\\b' +
     `|(?<!@[ \\t]*(?:dataclasses\\.)?)\\bdataclass[ \\t]*\\(\\s*${NAME}\\s*[,)]` +
@@ -121,6 +122,8 @@ const READS = new RegExp(
     ')\\b',
   'mu',
 );
+// The docstring that a dataclass gets has its fields with their types in it.
+const SHOWS = /\.[ \t]*__doc__\b|\bgetdoc\b|(?<!\bdef[ \t]+)(?<![.\w])help[ \t]*\(/;
 const DISPATCHES = new RegExp(`\\.register[ \\t]*\\(\\s*${DOTTED}\\s*\\)`, 'u');
 const COMPILES = /\b(?:mypyc|cython)\b/i;
 
@@ -157,6 +160,10 @@ function takesName(text, name) {
       const [module, alias] = item.trim().split(/\s+as\s+/);
       (type.test(module) ? modules : others).add(alias ?? module.split('.')[0]);
     }
+  // vars(cart), getattr(cart, some) and cart.__dict__ find a name that this file does not write. What a call gives is not known.
+  const LOOKED = /\b(?:vars|dir|getattr|hasattr|getmembers)[ \t]*\(\s*(\w+)|\b(\w+)[ \t]*\.[ \t]*__dict__\b/g;
+  const loaded = /\b(?:import_module|__import__|modules)\b/.test(code);
+  for (const [, given, owner] of code.matchAll(LOOKED)) if (loaded || others.has(given ?? owner)) return true;
   // In a string only without a space, as patch("cart.Any") has it: a sentence can end before a word that is such a name too.
   const end = `${name}(?![\\p{L}\\p{N}_])`;
   const spaced = code.matchAll(new RegExp(`(\\w*)\\s*\\.\\s*${end}`, 'gu'));
@@ -175,6 +182,7 @@ export function feltElsewhere(sources, path, names) {
   const python = files.filter(([file]) => isPython(file));
   return (
     files.some(([file, text]) => readsTypes(text, file)) ||
+    (python.some(([, text]) => /\bdataclass\b/.test(text)) && python.some(([, text]) => SHOWS.test(text))) ||
     // show.register(one) takes the class to dispatch on from the annotation in one, and each of the three can be in a file of its
     // own. As a decorator it is one Chalko does not know.
     (python.some(([, text]) => /\bsingledispatch(?:method)?\b/.test(text)) &&
@@ -398,6 +406,8 @@ function namesOf({ bare, ends, statements }) {
       }
       return;
     }
+    // if a: b = 1, and more than one statement on a line.
+    if (text.includes(';') || (SUITE.test(text) && !text.trimEnd().endsWith(':'))) blur(text);
     const block = DEF.exec(text) ?? CLASS.exec(text);
     if (block) {
       bind(block[1], index, null);
@@ -453,7 +463,7 @@ function namesOf({ bare, ends, statements }) {
     origin(name) {
       const [first, ...more] = name.replace(/\s/g, '').split('.');
       const all = bound.get(first);
-      if (unclear.has(first) || (!all && (star || !BUILTINS.has(first)))) return null;
+      if (star || unclear.has(first) || (!all && !BUILTINS.has(first))) return null;
       const origins = new Set(all?.map(({ origin }) => origin) ?? ['builtins.' + first]);
       const [only] = origins;
       return origins.size === 1 && only ? [only, ...more].join('.') : null;
@@ -669,17 +679,19 @@ function typesIn(file) {
     return good;
   };
 
-  /** What a decorator is, as in PLAIN_DECORATORS, or null. */
-  const decorator = ({ start, end, text }) => {
-    const at = new RegExp(`^[ \\t]*@[ \\t]*(${DOTTED})[ \\t]*(\\()?`, 'u').exec(text);
+  /** What a name, or a call of one with nothing after it, stands for, as in PLAIN_DECORATORS, or null. */
+  const called = (from, end) => {
+    const text = bare.slice(from, end);
+    const at = new RegExp(`^[ \\t]*(${DOTTED})[ \\t]*(\\()?`, 'u').exec(text);
     if (!at) return null;
     if (at[2]) {
-      const close = [...outside(bare, ends, start + at[0].length - 1, end)].find(i => bare[i] === ')') ?? end;
+      const close = [...outside(bare, ends, from + at[0].length - 1, end)].find(i => bare[i] === ')') ?? end;
       if (bare.slice(close + 1, end).trim()) return null;
     } else if (text.slice(at[0].length).trim()) return null;
     const origin = names.origin(at[1]);
     return origin && origin + (at[2] ? '()' : '');
   };
+  const decorator = ({ start, end }) => called(bare.indexOf('@', start) + 1, end);
   // The properties of each class: @size.setter is one's own decorator only after @property def size.
   const properties = new Set();
 
@@ -748,10 +760,18 @@ function typesIn(file) {
       const colon = start + annotated[0].length - 1;
       const equals = assignment(bare, ends, colon + 1, end);
       const typeEnd = equals < 0 ? end : equals;
+      // Python takes no annotation in a = b = 1.
+      const chained = equals >= 0 && assignment(bare, ends, equals + 1, end) >= 0;
       const inFunction = parent >= 0 && !around;
       const mode = around && !more ? around.mode : 'drop';
       const type = plain(colon + 1, typeEnd, index, !inFunction);
-      if (!type || mode === 'keep' || (mode === 'name' && !isField(colon + 1, typeEnd)) || declared(name, index)) {
+      if (
+        !type ||
+        chained ||
+        mode === 'keep' ||
+        (mode === 'name' && !isField(colon + 1, typeEnd)) ||
+        declared(name, index)
+      ) {
         kept = true;
         continue;
       }
@@ -789,12 +809,12 @@ function typesIn(file) {
   /** Whether a name stands for a class of the file without anything unknown in it, or for a type variable. | and typing take these,
    * while another value, or a metaclass, can do anything. */
   function isType(name) {
-    const call = new RegExp(`=\\s*(${DOTTED})[ \\t]*\\(`, 'u');
     return names.given(name).every(({ index }) => {
-      const made = call.exec(statements[index].text)?.[1];
-      return classes.has(index)
-        ? classes.get(index).mode !== 'keep'
-        : made !== undefined && /^typing\.(?:TypeVar|NewType)$/.test(names.origin(made) ?? '');
+      if (classes.has(index)) return classes.get(index).mode !== 'keep';
+      const { start, end } = statements[index];
+      const made = /^typing\.(?:TypeVar|NewType)\(\)$/;
+      const equals = assignment(bare, ends, start, end);
+      return equals >= 0 && made.test(called(equals + 1, end) ?? '');
     });
   }
   /**
@@ -873,13 +893,12 @@ function headerTypes({ bare, ends }, from, to) {
     }
   }
   if (colon < 0) return null;
-  // Type parameters, as in def first[T](items: list[T]), are names that only the function has.
+  // Type parameters, as in def first[T](items: list[T]), are names that only the function has. *Ts stands for many types.
   const parameters = [...outside(bare, ends, from, open)].filter(i => /[[\]]/.test(bare[i]));
-  const named = parameters.length
-    ? listed(bare, ends, parameters[0] + 1, parameters[1]).map(
-        ([a, b]) => WORD_AT_START.exec(bare.slice(a, b))?.[1] ?? '',
-      )
+  const listedNames = parameters.length
+    ? listed(bare, ends, parameters[0] + 1, parameters[1]).map(([a, b]) => bare.slice(a, b).trim())
     : [];
+  const named = listedNames.map(text => WORD_AT_START.exec(text)?.[1] ?? '');
   /** @type {[number, number, number][]} */
   const types = [];
   let comma = /** @type {Edit | null} */ (null);
@@ -905,7 +924,12 @@ function headerTypes({ bare, ends }, from, to) {
     }
   }
   if (arrow >= 0) types.push([arrow + 2, colon, 2]);
-  return { types, comma, names: [...seen, ...named], parameters: named };
+  return {
+    types,
+    comma,
+    names: [...seen, ...named],
+    parameters: named.filter((_, i) => !listedNames[i].startsWith('*')),
+  };
 }
 
 /** What a class statement names in brackets, without what a base has in square ones; a keyword but metaclass=ABCMeta is no name.
@@ -946,8 +970,8 @@ function usedImport(text, used, kept, unused, looksUp) {
   const { indent, module, items } = statement;
   const written = ({ name, alias }) => name + (alias ? ' as ' + alias : '');
   const needed = items.filter(({ name, alias }) => {
-    if (module === '__future__') return kept || name !== 'annotations';
     const local = alias ?? name.split('.')[0];
+    if (module === '__future__') return kept || looksUp || used.has(local) || name !== 'annotations';
     const plain = module === null ? Object.hasOwn(TYPE_MODULES, name) : TYPE_MODULES[module]?.has(name);
     // The import also loads collections.abc, which import collections alone does not.
     const loads = module === 'collections.abc' && used.has('collections');

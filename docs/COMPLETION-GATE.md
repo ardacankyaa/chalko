@@ -303,10 +303,10 @@ can feel it, so a type still counts:
   `from __future__ import annotations` this does not matter;
 - when it changes which names are local to a function, or taken from one around it: `x: int` without a value, or an import under
   `if TYPE_CHECKING:`, in one;
-- when a name the file no longer imports, or now does, is taken from it by another file of the project, or may be looked up as
-  text, as `eval` and `globals()` can;
+- when a name the file no longer imports, or now does, is taken from it by another file of the project, or may be looked up
+  without being written, as `eval`, `globals()` and `vars(module)` can;
 - anywhere, when a Python file of the project imports a library that reads annotations, such as pydantic, FastAPI, SQLAlchemy or
-  Typer, uses `get_type_hints`, `__annotations__` or the like, dispatches with `singledispatch` on functions registered by a call,
+  Typer, uses `get_type_hints`, `__annotations__` or the like, prints the docstring of a dataclass, dispatches with `singledispatch` on functions registered by a call,
   or sets `TYPE_CHECKING`, or when the project is compiled with mypyc or Cython;
 - in a file over 256 KiB, or one whose structure Chalko cannot tell.
 
