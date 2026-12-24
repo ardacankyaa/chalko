@@ -86,6 +86,8 @@ const PLAIN_DECORATORS =
 // These make fields of the annotations in a class, and read none of its functions'.
 const FIELDS_DECORATORS = words('dataclasses.dataclass dataclasses.dataclass() typing.runtime_checkable');
 const FIELDS_BASES = words('typing.NamedTuple typing.TypedDict typing.Protocol');
+// Those that give back the class they are put on. functools.cache makes another thing of it.
+const CLASS_DECORATORS = new Set([...FIELDS_DECORATORS, ...words('typing.final functools.total_ordering')]);
 const PLAIN_BASES = new Set([
   ...words('builtins.object typing.Generic abc.ABC'),
   ...[...BUILTINS].filter(name => /(?:Exception|Error|Warning)$/.test(name)).map(name => 'builtins.' + name),
@@ -112,7 +114,7 @@ const ELSE = /^[ \t]*(?:else|elif)\b/;
 // What reads annotations: the functions and attributes that give them, and libraries that do so for undecorated code too, or that
 // compile by them.
 const READS = new RegExp(
-  '\\b(?:__annotations__|__annotate__|__args__|get_args|annotationlib|get_type_hints|get_annotations|get_overloads|getfullargspec|pydoc)\\b' +
+  '\\b(?:__annotations__|__annotate__|__signature__|__args__|get_args|annotationlib|get_type_hints|get_annotations|get_overloads|getfullargspec|pydoc)\\b' +
     '|\\.[ \\t]*TYPE_CHECKING[ \\t]*=(?!=)|["\'](?:typing\\.)?TYPE_CHECKING["\']' +
     '|\\.(?:return_)?annotation\\b|\\btorch\\.jit\\b|(?<!\\bdef[ \\t]+)(?<![.\\w])help[ \\t]*\\(' +
     '|^[ \\t]*(?:from|import)[ \\t]+(?:[^#\\n]*[ \\t,])?(?:' +
@@ -123,7 +125,7 @@ const READS = new RegExp(
     ')\\b',
   'mu',
 );
-const DISPATCHES = new RegExp(`\\.register[ \\t]*\\(\\s*${DOTTED}\\s*\\)`, 'u');
+const DISPATCHES = /(?<!@[\w. \t]*)\.\s*register\b/;
 const COMPILES = /\b(?:mypyc|cython)\b/i;
 
 // Code that can find an imported name without writing it as code.
@@ -172,16 +174,23 @@ function takesName(text, name) {
       const [module, alias] = item.trim().split(/\s+as\s+/);
       (type.test(module) ? modules : others).add(alias ?? module.split('.')[0]);
     }
-  // vars(cart), getattr(cart, some) and cart.__dict__ find a name that this file does not write. What a call gives is not known.
-  const LOOKED = /\b(?:vars|dir|getattr|hasattr|getmembers)[ \t]*\(\s*(\w+)|\b(\w+)[ \t]*\.[ \t]*__dict__\b/g;
-  const loaded = /\b(?:import_module|__import__|modules)\b/.test(code);
-  for (const [, given, owner] of code.matchAll(LOOKED)) if (loaded || others.has(given ?? owner)) return true;
+  // vars(cart), getattr(cart, some) and cart.__dict__ find a name that this file does not write, and what they are given may be a
+  // module under any name, but for the object of a method. sys.modules says whether typing was loaded.
+  if (/\b(?:vars|dir|getmembers)[ \t]*\(\s*(?!(?:self|cls)\s*\)|\))/.test(code)) return true;
+  if (/\b(?:getattr|hasattr)[ \t]*\(\s*(?!(?:self|cls)\s*,)[^,]*,\s*(?!["'])/.test(code)) return true;
+  if (/(?<!\b(?:self|cls)\s*)\.\s*__dict__\b|\bsys\s*\.\s*modules\b(?!\s*\[\s*__name__\s*\])/.test(code)) return true;
   // In a string only without a space, as patch("cart.Any") has it: a sentence can end before a word that is such a name too.
   const end = `${name}(?![\\p{L}\\p{N}_])`;
   const spaced = code.matchAll(new RegExp(`(\\w*)\\s*\\.\\s*${end}`, 'gu'));
   for (const [, owner] of [...text.matchAll(new RegExp(`(\\w*)\\.${end}`, 'gu')), ...spaced])
     if (!modules.has(owner) || others.has(owner)) return true;
   return false;
+}
+
+/** Whether a file can stand for a module of types in an import: it has the name of one, and is in no package. */
+function shadows(path, sources) {
+  const at = /^(.*\/)?(?:typing|typing_extensions|types|collections|collections\/__init__)\.py$/i.exec(path);
+  return at !== null && !sources.has((at[1] ?? '') + '__init__.py');
 }
 
 /**
@@ -193,9 +202,9 @@ export function feltElsewhere(sources, path, names) {
   const files = [...sources];
   const python = files.filter(([file]) => isPython(file));
   return (
-    files.some(([file, text]) => readsTypes(text, file)) ||
-    // show.register(one) takes the class to dispatch on from the annotation in one, and each of the three can be in a file of its
-    // own. As a decorator it is one Chalko does not know.
+    files.some(([file, text]) => readsTypes(text, file) || shadows(file, sources)) ||
+    // show.register(one) takes the class to dispatch on from the annotation in one, under any name that show.register is given, and
+    // each can be in a file of its own. As a decorator it is one Chalko does not know.
     (python.some(([, text]) => /\bsingledispatch(?:method)?\b/.test(text)) &&
       python.some(([, text]) => DISPATCHES.test(text))) ||
     python.some(([file, text]) => file !== path && names.some(name => takesName(text, name)))
@@ -322,10 +331,11 @@ function wellFormed(statements) {
 
 const FORMATTED = /(?:^|[^\p{L}\p{N}_])[rR]?[fFtT][rR]?$/u;
 const isFormatted = (source, from) => FORMATTED.test(source.slice(Math.max(0, from - 3), from));
-/** Whether each f-string ends where blankPython says. Since 3.12 an expression in one can have the quotes of the string itself,
+/** Whether each string ends where blankPython says. One without its last quote does not load. And since 3.12 an expression in an f-string can have the quotes of the string itself,
  * which look like its end, inside an open brace. */
-function formattedEnd(source, ends) {
+function stringsEnd(source, ends) {
   for (const [from, end] of ends) {
+    if (!/^("""|'''|["'])(?:[^\\]|\\[^])*?\1$/.test(source.slice(from, end))) return false;
     if (!isFormatted(source, from)) continue;
     let depth = 0;
     for (let i = from; i < end; i++) {
@@ -345,7 +355,7 @@ function withoutTypes(text, path) {
   const whole = text.replace(/\r\n?/g, '\n');
   const original = blanked(whole);
   const lines = statementsOf(original.bare, original.ends);
-  if (!lines || !wellFormed(lines) || !formattedEnd(whole, original.ends)) return null;
+  if (!lines || !wellFormed(lines) || !stringsEnd(whole, original.ends)) return null;
   const source = withoutDocstrings(text) ?? whole;
   const { bare, ends } = blanked(source);
   const statements = statementsOf(bare, ends);
@@ -361,12 +371,17 @@ function withoutTypes(text, path) {
   const unused = new Set();
   const looksUp = LOOKS_UP.test(bare);
   const abc = /\.\s*abc\b/.test(blanked(rest).bare);
-  const needed = imports.map(statement => ({
-    from: statement.start,
-    to: statement.end,
-    // What a function imports is in no module for others to take.
-    by: usedImport(statement.text, used, kept, statement.parent < 0 ? unused : new Set(), looksUp, abc),
-  }));
+  // With each name goes how many imports come before it: in a cycle, one of those may already take the name from here. What a
+  // function imports is in no module for others to take.
+  let before = 0;
+  const needed = imports.map(({ start, end, text, parent }) => {
+    /** @type {Set<string>} */
+    const dropped = new Set();
+    const by = usedImport(text, used, kept, dropped, looksUp, abc);
+    if (parent < 0) for (const name of dropped) unused.add(name + '@' + before);
+    if (by) before++;
+    return { from: start, to: end, by };
+  });
   return { code: behaviorText(edited(source, [...edits, ...needed]), path), unused };
 }
 
@@ -775,7 +790,7 @@ function typesIn(file) {
     }
     if (CLASS.test(text)) {
       const known = own.map(decorator);
-      const unknown = known.some(name => !PLAIN_DECORATORS.has(name ?? '') && !FIELDS_DECORATORS.has(name ?? ''));
+      const unknown = known.some(name => !CLASS_DECORATORS.has(name ?? ''));
       const bases = basesOf(file, statement).map(base => names.origin(base) ?? '');
       const fields = [...known, ...bases].some(
         name => FIELDS_DECORATORS.has(name ?? '') || FIELDS_BASES.has(name ?? ''),
@@ -816,7 +831,13 @@ function typesIn(file) {
         more ? inFunction && !/\..*\./.test(more) && takesSelf(name, statements[parent].text) : harmless(name, index)
       )
         edits.push({ from: start, to: end, by: '' });
-    }
+    } else if (
+      !SUITE.test(text) &&
+      !text.trimEnd().endsWith(':') &&
+      [...outside(bare, ends, start, end)].some(i => bare[i] === ':')
+    )
+      // items["price"]: Decimal = 1, or a lambda.
+      kept = true;
   }
   return { edits, imports, kept };
 
@@ -987,13 +1008,15 @@ function basesOf({ bare, ends }, { start, end }) {
   );
 }
 
-/** The names that a text uses in its code, in f-strings, and in strings that are a name, as those of __all__ are. */
+/** The names that a text uses in its code, in f-strings, and in strings that can be a name or a type, such as those of __all__ and
+ * "ClassVar[int]": without a space but around commas and the like, which a sentence has. */
 function namesIn(source) {
   const { bare, ends } = blanked(source);
   const names = new Set(bare.match(WORD));
   for (const [from, end] of ends) {
     const string = source.slice(from, end);
-    if (isFormatted(source, from) || /^(["'])[\p{L}\p{N}_.]+\1$/u.test(string))
+    const dense = string.replace(/\s*([,|[\]])\s*/g, '$1');
+    if (isFormatted(source, from) || /^[\p{L}\p{N}_.,|[\]"'-]+$/u.test(dense))
       for (const name of string.match(WORD) ?? []) names.add(name);
   }
   return names;

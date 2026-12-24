@@ -744,6 +744,71 @@ const CHANGED = [
     'import io, contextlib\ndef f(x: int): ...\nout = io.StringIO()\nwith contextlib.redirect_stdout(out): help(f)\n',
     'import io, contextlib\ndef f(x: str): ...\nout = io.StringIO()\nwith contextlib.redirect_stdout(out): help(f)\n',
   ],
+  [
+    'import behind a quoted dataclass field',
+    'from dataclasses import dataclass\nfrom typing import ClassVar\n@dataclass\nclass Cart:\n    limit: "ClassVar[int]" = 3\n',
+    'from dataclasses import dataclass\n@dataclass\nclass Cart:\n    limit: "ClassVar[int]" = 3\n',
+  ],
+  [
+    'saved register method',
+    'from functools import singledispatch\n@singledispatch\ndef f(x): return 0\ndef handle(x: int): return 1\nregister = f.register\nregister(handle)\n',
+    'from functools import singledispatch\n@singledispatch\ndef f(x): return 0\ndef handle(x: str): return 1\nregister = f.register\nregister(handle)\n',
+  ],
+  [
+    'module exports through a helper parameter',
+    'from typing import Any\nx = 1\n',
+    'x = 1\n',
+    {
+      'user.py':
+        "import cart\ndef public(mod):\n    return sorted(k for k in vars(mod) if not k.startswith('_'))\nnames = public(cart)\n",
+    },
+  ],
+  [
+    'import order during a cycle',
+    'from typing import Mapping\nimport user\n',
+    'import user\nfrom typing import Mapping\n',
+    { 'user.py': 'from cart import Mapping\nok = isinstance({}, Mapping)\n' },
+  ],
+  [
+    'project typing.py',
+    'def f(x): return x\n',
+    'from typing import Any\ndef f(x: Any): return x\n',
+    { 'typing.py': 'Id = int\n' },
+  ],
+  [
+    'cached class in a union',
+    'from functools import cache\n@cache\nclass Settings: pass\ndef f(x): return x\n',
+    'from functools import cache\n@cache\nclass Settings: pass\ndef f(x: Settings | None): return x\n',
+  ],
+  [
+    'deferred subscript target',
+    'from __future__ import annotations\nitems = {}\nitems["price"]: Decimal = 1\n',
+    'items = {}\nitems["price"]: Decimal = 1\n',
+  ],
+  ['unclosed forward reference', 'x = 1\nlabel: "Item"\n', 'x = 1\nlabel: "Item\n'],
+  [
+    'lazy import check',
+    'from typing import Any\nx = 1\n',
+    'x = 1\n',
+    { 'user.py': "import sys\nimport cart\nloaded = 'typing' in sys.modules\n" },
+  ],
+  [
+    'autospec signature',
+    'from unittest.mock import create_autospec\ndef f(x: int): pass\ns = str(create_autospec(f).__signature__)\n',
+    'from unittest.mock import create_autospec\ndef f(x: str): pass\ns = str(create_autospec(f).__signature__)\n',
+  ],
+  [
+    'quoted field of more than one name',
+    "from dataclasses import dataclass\nimport typing as t\n@dataclass\nclass A:\n    a: 't.ClassVar[dict[str, int]]' = 1\n",
+    "from dataclasses import dataclass\n@dataclass\nclass A:\n    a: 't.ClassVar[dict[str, int]]' = 1\n",
+  ],
+  ['escaped end of a forward reference', 'x = 1\nlabel: "Item"\n', 'x = 1\nlabel: "Item\\"\n'],
+  [
+    'module looked through by a helper with getattr',
+    'from typing import Any\n',
+    '',
+    { 'user.py': "import cart\ndef has(mod, name): return hasattr(mod, name)\nx = has(cart, 'A' + 'ny')\n" },
+  ],
 ];
 test('a change that looks like one to types but is felt when the program runs is behavior', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-types-')));
