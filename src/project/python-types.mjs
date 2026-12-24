@@ -374,7 +374,7 @@ function namesOf({ bare, ends, statements }) {
     const over = loop && /\bin\b/.exec(text);
     if (loop && over) targets(start + loop[0].length, start + over.index, index);
     const annotated = ANNOTATED.exec(text);
-    if (annotated && !KEYWORDS.has(annotated[1])) {
+    if (annotated && !annotated[0].match(WORD)?.some(name => NO_NAME.has(name))) {
       if (!annotated[2] && assignment(bare, ends, start + annotated[0].length, end) >= 0)
         bind(annotated[1], index, null);
       else unclear.add(annotated[1]);
@@ -496,8 +496,7 @@ function typeAt({ source, bare, ends }, from, to) {
     if (name && ends.has(i)) return null;
     if (name) {
       const parts = name.replace(/\s/g, '').split('.');
-      if (parts.some(part => KEYWORDS.has(part)) || (parts.length > 1 && /^(?:None|True|False)$/.test(parts[0])))
-        return null;
+      if (parts.some(part => (parts.length > 1 ? NO_NAME : KEYWORDS).has(part))) return null;
       tokens.push(parts.join('.'));
     } else if (number ?? dots ?? mark) tokens.push(number ?? dots ?? mark);
   }
@@ -713,7 +712,7 @@ function typesIn(file) {
     }
     if (text.includes(';')) continue;
     const annotated = ANNOTATED.exec(text);
-    if (annotated && !KEYWORDS.has(annotated[1])) {
+    if (annotated && !annotated[0].match(WORD)?.some(name => NO_NAME.has(name))) {
       const [, name, more] = annotated;
       const colon = start + annotated[0].length - 1;
       const equals = assignment(bare, ends, colon + 1, end);

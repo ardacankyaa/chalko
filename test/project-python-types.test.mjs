@@ -192,6 +192,15 @@ test('an overload that Python cannot read stays', () => {
     apart(load('def load() -> int'), load(stub), stub);
 });
 
+test('None, True and False are no names', () => {
+  const file = (type, line = '') => `import typing as t\ndef f(self, a${type}):\n    ${line}return a\n`;
+  alike(file(''), file(': t.Any', 'self.b: int\n    '));
+  apart(file(''), file(': t.None[int]'));
+  apart(file(''), file('', 'None: int\n    '));
+  apart(file(''), file('', 'self.True: int\n    '));
+  apart('x = 1\n', 'None: int\nx = 1\n');
+});
+
 test('a type that raises when Python evaluates it stays, unless it is kept as text', () => {
   const file = (type, future = '') =>
     `${future}import decimal\nimport typing as t\nfrom .money import Money\nsize = 1\nclass Box: ...\ndef f(a${type}): ...\n`;
