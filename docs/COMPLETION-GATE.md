@@ -300,7 +300,8 @@ evaluates most annotations when it loads the file, and programs can read them, s
   later in the file, `"Item" | None`, or an attribute of a module other than `typing`. Under
   `from __future__ import annotations` this does not matter;
 - when it changes which names are local to a function: `x: int` without a value, or an import under `if TYPE_CHECKING:`, in one;
-- when a name the file no longer imports, or now does, is taken from it by another file of the project;
+- when a name the file no longer imports, or now does, is taken from it by another file of the project, or may be looked up as
+  text, as `eval` and `globals()` can;
 - anywhere, when a Python file of the project imports a library that reads annotations, such as pydantic, FastAPI, SQLAlchemy or
   Typer, or uses `get_type_hints`, `__annotations__` or the like, or when the project is compiled with mypyc or Cython;
 - in a file over 256 KiB, or one whose structure Chalko cannot tell.

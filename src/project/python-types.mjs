@@ -115,17 +115,27 @@ const READS = new RegExp(
     ')\\b',
   'mu',
 );
+const DISPATCHES = new RegExp(`\\.register[ \\t]*\\(\\s*${DOTTED}\\s*\\)`, 'u');
 const COMPILES = /\b(?:mypyc|cython)\b/i;
+
+// Code that can find an imported name without writing it as code.
+const LOOKS_UP = /\b(?:eval|exec|globals)\b|\b(?:vars|dir|locals)[ \t]*\(\s*\)|\bsys\s*\.\s*modules\b/;
 
 /** Whether a file of a project, Python or pyproject.toml, names something that reads annotations while the program runs. */
 export function readsAnnotations(text, path) {
   if (!/\.py$/i.test(path)) return COMPILES.test(text);
-  return READS.test(text) || (/\bdataclasses\b/.test(text) && /\bfields\b/.test(text) && /\.type\b/.test(text));
+  return (
+    READS.test(text) ||
+    (/\bdataclasses\b/.test(text) && /\bfields\b/.test(text) && /\.type\b/.test(text)) ||
+    // show.register(one) takes the class to dispatch on from the annotation in one. As a decorator it is one Chalko does not know.
+    (/\bsingledispatch(?:method)?\b/.test(text) && DISPATCHES.test(text))
+  );
 }
 
 /** Whether a Python file may take a name from another module of the project than the one the name comes from: by an import, as an
- * attribute, in a text such as the target of a mock, or with a star. */
+ * attribute, in a text such as the target of a mock or a name given to getattr, or with a star. */
 export function takesName(text, name) {
+  if (new RegExp(`(["'])${name}\\1`, 'u').test(text)) return true;
   const type = /^(?:typing|typing_extensions|collections(?:\.abc)?|types)$/;
   for (const [, module, list] of text.matchAll(
     /\bfrom[ \t]+([\w. \t]+?)[ \t]+import\b[ \t]*(\([^)]*\)|(?:[^\n\\]|\\[^])*)/g,
@@ -274,10 +284,11 @@ function withoutTypes(text, path) {
   const rest = edited(source, [...edits, ...imports.map(({ start, end }) => ({ from: start, to: end, by: '' }))]);
   const used = namesIn(rest);
   const unused = new Set();
+  const looksUp = LOOKS_UP.test(bare);
   const needed = imports.map(statement => ({
     from: statement.start,
     to: statement.end,
-    by: usedImport(statement.text, used, kept, unused),
+    by: usedImport(statement.text, used, kept, unused, looksUp),
   }));
   return { code: behaviorText(edited(source, [...edits, ...needed]), path), unused };
 }
@@ -593,10 +604,21 @@ function typesIn(file) {
 
   if (late) return null;
 
+  // What a function says is not its own. Python lets such a name have no annotation, nor be in one before it says so.
+  /** @type {Map<number, Set<string>>} */
+  const elsewhere = new Map();
+  for (const { text, parent } of statements)
+    if (/^[ \t]*(?:global|nonlocal)\b/.test(text))
+      elsewhere.set(parent, new Set([...(elsewhere.get(parent) ?? []), ...(text.match(WORD) ?? [])]));
+  const declared = (name, index) => elsewhere.get(statements[index].parent)?.has(name) === true;
+
   /** Whether the type in a part of the text can be left out. evaluated says that Python runs it when it loads the file. */
   const plain = (from, to, index, evaluated, parameters = []) => {
     const type = typeAt(file, from, to);
-    const good = type !== null && (!evaluated || deferred || loads(type, index, parameters, 'top'));
+    const good =
+      type !== null &&
+      !namesOfType(type).some(name => declared(name.split('.')[0], index)) &&
+      (!evaluated || deferred || loads(type, index, parameters, 'top'));
     if (!good) kept = true;
     return good;
   };
@@ -722,19 +744,12 @@ function typesIn(file) {
   function takesSelf(name, header) {
     return /^(?:self|cls)$/.test(name) && new RegExp(`^[^(]*\\(\\s*${name}\\s*[,)]`).test(header);
   }
-  /** Whether a function says that a name is not its own, which Python does not let have an annotation. */
-  function declared(name, index) {
-    return statements.some(
-      ({ text, parent }) =>
-        parent === statements[index].parent &&
-        /^[ \t]*(?:global|nonlocal)\b/.test(text) &&
-        text.match(WORD)?.includes(name),
-    );
-  }
   function isField(from, to) {
     const type = typeAt(file, from, to);
     return (
       type !== null &&
+      // A list or a number is a type to none of the classes that have fields.
+      /^(?:name|of|or)$/.test(type.kind) &&
       namesOfType(type).every(name => FIELD_TYPES.has(names.origin(name) ?? '')) &&
       !/["']/.test(bare.slice(from, to))
     );
@@ -944,7 +959,7 @@ function namesIn(source) {
 /** An import statement with those of its type names that the code uses, or that are there for others: X as X. The ones left out go
  * to unused. The switch that keeps annotations as text goes too, unless one was kept, since what reads that one then reads
  * something else. */
-function usedImport(text, used, kept, unused) {
+function usedImport(text, used, kept, unused, looksUp) {
   const statement = importOf(text);
   if (!statement) return text;
   const { indent, module, items } = statement;
@@ -953,7 +968,7 @@ function usedImport(text, used, kept, unused) {
     if (module === '__future__') return kept || name !== 'annotations';
     const local = alias ?? name.split('.')[0];
     const plain = module === null ? Object.hasOwn(TYPE_MODULES, name) : TYPE_MODULES[module]?.has(name);
-    if (!plain || alias === name || used.has(local)) return true;
+    if (!plain || alias === name || looksUp || used.has(local)) return true;
     unused.add(local + '=' + (module === null ? name : canonical(module + '.' + name)));
     return false;
   });

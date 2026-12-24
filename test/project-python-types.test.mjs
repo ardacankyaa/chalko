@@ -276,6 +276,7 @@ test('a project that reads its types is told by what it names', () => {
     'from dataclasses import fields\nkinds = [f.type for f in fields(A)]\n',
     'from mypyc.build import mypycify\n',
     'import torch\nfast = torch.jit.script(net)\n',
+    'from functools import singledispatch\nshow.register(one)\n',
   ])
     assert.equal(readsAnnotations(text, 'a.py'), true, text);
   assert.equal(readsAnnotations('requires = ["hatchling", "hatch-mypyc"]\n', 'pyproject.toml'), true);
@@ -450,6 +451,46 @@ const CHANGED = [
     'import dataclasses\nclass A:\n    a: int = 1\nA = dataclasses.dataclass(A)\n',
   ],
   ['annotated attribute of a missing name', 'x = 1\n', 'x = 1\nnope.a: int\n'],
+  [
+    'type that singledispatch reads by a call',
+    "from functools import singledispatch\n@singledispatch\ndef show(a): return 'any'\ndef one(a: int): return 'one'\nshow.register(one)\n",
+    "from functools import singledispatch\n@singledispatch\ndef show(a): return 'any'\ndef one(a: str): return 'one'\nshow.register(one)\n",
+  ],
+  [
+    'the same, in another module',
+    "def one(a: int): return 'one'\n",
+    "def one(a: str): return 'one'\n",
+    {
+      'user.py':
+        "from functools import singledispatch\n@singledispatch\ndef show(a): return 'any'\nimport cart\nshow.register(cart.one)\n",
+    },
+  ],
+  [
+    'import that evaluated text uses',
+    'from typing import Any, List\nA = eval("List[int]")\n',
+    'from typing import Any\nA = eval("List[int]")\n',
+  ],
+  [
+    'type of a field that quotes ClassVar',
+    'from __future__ import annotations\nfrom dataclasses import dataclass\nfrom typing import ClassVar\n@dataclass\nclass A:\n    a: int = 1\n',
+    'from __future__ import annotations\nfrom dataclasses import dataclass\nfrom typing import ClassVar\n@dataclass\nclass A:\n    a: ClassVar[int] = 1\n',
+  ],
+  [
+    'type that a signature shows',
+    'import inspect\ndef f(a: int): ...\nx = inspect.signature(f)\n',
+    'import inspect\ndef f(a: str): ...\nx = inspect.signature(f)\n',
+  ],
+  [
+    'import looked up by name',
+    'from typing import Any\ndef has(name): return name in globals()\n',
+    'def has(name): return name in globals()\n',
+  ],
+  ['import taken by getattr', 'from typing import Any\n', '', { 'user.py': "import cart\nx = getattr(cart, 'Any')\n" }],
+  [
+    'type that uses a name before it is said to be global',
+    'x = int\ndef f():\n    global x\n    return x\n',
+    'x = int\ndef f():\n    n: x\n    global x\n    return x\n',
+  ],
 ];
 test('a change that looks like one to types but is felt when the program runs is behavior', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-types-')));
