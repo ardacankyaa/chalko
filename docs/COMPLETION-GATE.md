@@ -290,10 +290,8 @@ hold only imports, and names imported from `typing`, `collections.abc` or `types
 annotations when it loads the file, and programs can read them. Chalko leaves a type out only where the file shows that nothing
 can feel it, so a type still counts:
 
-- in the body of a class with a base or a decorator Chalko does not know to leave it alone, such as a model or an enum. Of a
-  dataclass, `NamedTuple`, `TypedDict` or `Protocol` it counts which fields have an annotation, but not the type where the old
-  and the new one are built-in types or common ones of `typing`, whatever is in their brackets. `ClassVar`, `InitVar`, and a name
-  that may stand for one of them, count;
+- in the body of a class that makes fields of its annotations, such as a dataclass, `NamedTuple`, `TypedDict` or `Protocol`, or
+  that has a base or a decorator Chalko does not know to leave them alone, such as a model or an enum;
 - on a function with a decorator that may read it, such as `@app.get("/")`. `@property`, `@lru_cache` and other common ones of
   the standard library do not, when the file imports them from there;
 - when it runs something, as `Annotated[int, Gt(1)]` does;
@@ -306,17 +304,18 @@ can feel it, so a type still counts:
 - when a name the file no longer imports, or now does, is taken from it by another file of the project, or may be looked up
   without being written, as `eval`, `globals()` and `vars(module)` can;
 - anywhere, when a Python file of the project imports a library that reads annotations, such as pydantic, FastAPI, SQLAlchemy or
-  Typer, uses `get_type_hints`, `__annotations__` or the like, prints the docstring of a dataclass, dispatches with `singledispatch` on functions registered by a call,
-  or sets `TYPE_CHECKING`, or when the project is compiled with mypyc or Cython;
+  Typer, uses `get_type_hints`, `__annotations__`, `inspect.signature`, `help` or the like, calls `dataclass` other than as a
+  decorator, dispatches with `singledispatch` on functions registered by a call, or sets `TYPE_CHECKING`, or when the project is
+  compiled with mypyc or Cython;
 - in a file over 256 KiB, or one whose structure Chalko cannot tell.
 
 An added or removed `@overload` stub, `Generic` base, `TypeVar` or `cast` is code and counts, as do brackets that a formatter adds
 around a value because its type made the line long.
 
 Chalko reads the files and runs nothing, so some cases stay out of its sight. A library it does not know can read the
-annotations of a plain function passed to it. And it takes types as Python 3.10 and later do: `int | None` fails to load in 3.9
-without the import from `__future__`. A type that fails when the file is loaded shows in any check that loads the file. A test
-file changed in its types alone is no new test.
+annotations of a plain function passed to it, and code can list all that a class has. And it takes types as Python 3.10 and
+later do: `int | None` fails to load in 3.9 without the import from `__future__`. A type that fails when the file is loaded
+shows in any check that loads the file. A test file changed in its types alone is no new test.
 
 Turn the rule off with `--allow-untested`, or exempt paths in `regressionTests.exempt`.
 

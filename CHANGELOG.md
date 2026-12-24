@@ -6,7 +6,7 @@
 
 - A change to the types of a Python file alone needs no test, as with TypeScript since 2.1.0: annotations, imports under
   `if TYPE_CHECKING:`, and imports from `typing` and `collections.abc` that no code uses. It still does unless the files show
-  that the program cannot feel the types when it runs: in a model class, under an unknown decorator such as a route's, for a
+  that the program cannot feel the types when it runs: in a dataclass or a model, under an unknown decorator such as a route's, for a
   type that Python may fail to evaluate, a name that becomes local to a function, an import another file takes, or anywhere in
   a project that uses a library such as pydantic, FastAPI or SQLAlchemy, or that is compiled with mypyc. See
   [Regression rule](docs/COMPLETION-GATE.md#regression-rule) for the whole list.

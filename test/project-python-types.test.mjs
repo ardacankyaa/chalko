@@ -180,9 +180,14 @@ test('types of more forms are no behavior', () => {
       `from typing import AsyncGenerator, Dict, List, Literal\nclass Item: ...\ndef f(a: ${type}): ...\n`,
       type,
     );
-  const node = type => `from dataclasses import dataclass\n@dataclass\nclass Node:\n    children: ${type}\n`;
-  alike(node('list'), node('list["Node"]'), 'a dataclass looks at the outermost name');
-  apart(node('list'), node('"list[Node]"'), 'a text may name what it does look at');
+});
+
+test('a file with a string whose end Chalko cannot tell is compared whole', () => {
+  const file = string => `import typing\nd = {}\ns = ${string}\n`;
+  for (const string of ['f"{d["a"]}"', 'f"{f"{d}"}"', "f'''{'''a'''}'''"])
+    apart(file(string), file(string).replace('import typing\n', ''), string);
+  for (const string of ['f"{d}"', 'f"{{{d:{d}}}}"', 'f"{{"', 'f\'{d["a"]}\''])
+    alike(file(string), file(string).replace('import typing\n', ''), string);
 });
 
 test('None, True and False are no names', () => {
@@ -235,16 +240,15 @@ test('types that a class or a decorator can read while the program runs are beha
     apart(model(head, 'int'), model(head, 'str'), head);
   for (const head of ['class A:', 'class A(object):', 'class A(ValueError):', 'class A(t.Generic[T], abc.ABC):'])
     alike(model(head, 'int'), model(head, 'str'), head);
-  // Which fields a dataclass has is what its annotations say; their types it leaves alone, but for the few it knows.
+  // These make fields of the annotations. Those of the methods they leave alone.
   for (const head of [
     '@dataclass\nclass A:',
     '@dataclasses.dataclass(frozen=True)\nclass A:',
     'class A(NamedTuple):',
+    'class A(t.Protocol):',
   ]) {
-    alike(model(head, 'int'), model(head, 'str'), head);
-    apart(model(head, 'int'), model(head, 'int').replace('a: int = 1', 'a = 1'), head);
-    apart(model(head, 'int'), model(head, 'ClassVar[int]'), head);
-    apart(model(head, 'int'), model(head, '"ClassVar[int]"'), head);
+    apart(model(head, 'int'), model(head, 'str'), head);
+    alike(model(head, 'int'), model(head, 'int').replace('b: int', 'b: str'), head);
   }
   const route = (decorator, type) => `${imports}${decorator}\ndef show(id: ${type}) -> ${type}:\n    return id\n`;
   for (const decorator of ['@app.get("/")', '@inject', '@show.register', '@property\n@tool'])
@@ -281,13 +285,21 @@ test('a project that reads its types is told by what it names', () => {
     'hints = typing.get_type_hints(f)\n',
     'print(f.__annotations__)\n',
     'kind = parameter.annotation\n',
-    'from dataclasses import fields\nkinds = [f.type for f in fields(A)]\n',
+    'from dataclasses import dataclass\nA = dataclass(A)\n',
+    'from dataclasses import dataclass as record\n@record\nclass A:\n    a: int\n',
+    'from inspect import (\n    signature,\n)\n',
+    'help(f)\n',
     'from mypyc.build import mypycify\n',
     'import torch\nfast = torch.jit.script(net)\n',
     'from functools import singledispatch\nshow.register(one)\n',
   ])
     assert.equal(reads(text), true, text);
   assert.equal(reads('requires = ["hatchling", "hatch-mypyc"]\n', 'pyproject.toml'), true);
+  for (const text of [
+    'from dataclasses import dataclass\n@dataclass(frozen=True)\nclass A: ...\n',
+    'parser.print_help()\n',
+  ])
+    assert.equal(reads(text), false, text);
   for (const text of ['import os\n', '# like pydantic\n', 'from __future__ import annotations\n', 'x.type\n'])
     assert.equal(reads(text), false, text);
   assert.equal(reads('dependencies = ["requests"]\n', 'pyproject.toml'), false);
@@ -663,6 +675,74 @@ const CHANGED = [
     'from dataclasses import dataclass\n@dataclass\nclass Item:\n    price: int\n',
     'from dataclasses import dataclass\n@dataclass\nclass Item:\n    price: float\n',
     { 'user.py': 'import cart\nx = cart.Item.__doc__\n' },
+  ],
+  [
+    'unloaded submodule in annotation',
+    'import collections\ndef size(items): return len(items)\n',
+    'import collections\ndef size(items: collections.abc.Sized): return len(items)\n',
+  ],
+  [
+    'field metadata passed to consumer',
+    'from dataclasses import dataclass, fields\n@dataclass\nclass Item:\n    qty: int\nschema = fields(Item)\n',
+    'from dataclasses import dataclass, fields\n@dataclass\nclass Item:\n    qty: str\nschema = fields(Item)\n',
+    { 'user.py': "from cart import schema\nvalue = schema[0].type('3')\n" },
+  ],
+  [
+    'signature factory',
+    'from inspect import Signature\ndef f(x: int): pass\ns = str(Signature.from_callable(f))\n',
+    'from inspect import Signature\ndef f(x: str): pass\ns = str(Signature.from_callable(f))\n',
+  ],
+  [
+    'quote reuse in formatted expression',
+    'from collections.abc import Mapping\ndata = {"id": 7, "value": {}}\ns = f"{data["id"]}: {isinstance(data["value"], Mapping)}"\n',
+    'data = {"id": 7, "value": {}}\ns = f"{data["id"]}: {isinstance(data["value"], Mapping)}"\n',
+  ],
+  [
+    'import moved to function',
+    'from typing import Any\ndef wrap(x):\n    y: Any = x\n    return y\n',
+    'def wrap(x):\n    from typing import Any\n    y: Any = x\n    return y\n',
+    { 'user.py': 'from cart import Any\nvalue: Any = 1\n' },
+  ],
+  [
+    'stored dataclass decorator',
+    'from dataclasses import dataclass\nrecord = dataclass(frozen=True)\nclass Item:\n    qty = 1\nItem = record(Item)\n',
+    'from dataclasses import dataclass\nrecord = dataclass(frozen=True)\nclass Item:\n    qty: int = 1\nItem = record(Item)\n',
+  ],
+  [
+    'future flag and inline class suite',
+    'from __future__ import annotations\nclass Node: parent: Node | None = None\n',
+    'class Node: parent: Node | None = None\n',
+  ],
+  [
+    'mapping pattern captures builtin',
+    'def parse(data):\n    match data:\n        case {"type": type}:\n            return type\n    def fallback(cls): return cls()\n    return fallback(int)\n',
+    'def parse(data):\n    match data:\n        case {"type": type}:\n            return type\n    def fallback(cls: type): return cls()\n    return fallback(int)\n',
+  ],
+  [
+    'future flag clobbers wildcard consumer',
+    'def f(x): return x\n',
+    'from __future__ import annotations\ndef f(x): return x\n',
+    { 'user.py': 'annotations = {"a": "A"}\nfrom cart import *\nlabels = list(annotations)\n' },
+  ],
+  [
+    'hash through nested generic',
+    'from typing import Optional\nlog = []\nclass Meta(type):\n    def __hash__(cls):\n        log.append(1)\n        return 1\nclass Model(metaclass=Meta): pass\ndef f(x): pass\n',
+    'from typing import Optional\nlog = []\nclass Meta(type):\n    def __hash__(cls):\n        log.append(1)\n        return 1\nclass Model(metaclass=Meta): pass\ndef f(x: Optional[list[Model]]): pass\n',
+  ],
+  [
+    'dataclass made through map',
+    'from dataclasses import dataclass\nclass A:\n    a = 1\nlist(map(dataclass, [A]))\n',
+    'from dataclasses import dataclass\nclass A:\n    a: int = 1\nlist(map(dataclass, [A]))\n',
+  ],
+  [
+    'dataclass under another name',
+    'from dataclasses import dataclass\nrecord = dataclass\n@record\nclass A:\n    a = 1\n',
+    'from dataclasses import dataclass\nrecord = dataclass\n@record\nclass A:\n    a: int = 1\n',
+  ],
+  [
+    'help on a function',
+    'import io, contextlib\ndef f(x: int): ...\nout = io.StringIO()\nwith contextlib.redirect_stdout(out): help(f)\n',
+    'import io, contextlib\ndef f(x: str): ...\nout = io.StringIO()\nwith contextlib.redirect_stdout(out): help(f)\n',
   ],
 ];
 test('a change that looks like one to types but is felt when the program runs is behavior', async t => {
