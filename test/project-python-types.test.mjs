@@ -834,6 +834,80 @@ const CHANGED = [
     'from dataclasses import dataclass\nclass Base:\n    def __init__(self, a): self.a = a\n@dataclass(init=False)\nclass A(Base):\n    a: int\nd = A.__doc__\n',
     'from dataclasses import dataclass\nclass Base:\n    def __init__(self, a: str): self.a = a\n@dataclass(init=False)\nclass A(Base):\n    a: int\nd = A.__doc__\n',
   ],
+  [
+    'signature read through a compatibility module',
+    'def load(item: int): return item\n',
+    'def load(item: str): return item\n',
+    {
+      'consumer.py': 'import cart\nimport compat\nlabel = str(compat.inspect.signature(cart.load))\n',
+      'compat.py': 'import inspect\n',
+    },
+  ],
+  [
+    'feature detection after an indirect collections.abc import',
+    'from typing import Any\nflag = True\n',
+    'flag = True\n',
+    { 'consumer.py': "import collections\nimport cart\navailable = hasattr(collections, 'abc')\n" },
+  ],
+  [
+    'an explicit import after a feature check',
+    'from typing import Any\nflag = True\n',
+    'flag = True\n',
+    {
+      'consumer.py':
+        'import collections\nimport cart\ntry:\n    kind = collections.abc.Mapping\n    available = True\nexcept AttributeError:\n    available = False\n    import collections.abc\n',
+    },
+  ],
+  [
+    'an exported mapping moved under a version check',
+    'import sys\nfrom typing import Mapping\nif sys.version_info < (3, 9):\n    legacy = True\n',
+    'import sys\nif sys.version_info < (3, 9):\n    from typing import Mapping\n    legacy = True\n',
+    { 'consumer.py': "import cart\navailable = hasattr(cart,'Mapping')\n" },
+  ],
+  [
+    'competing re-exports bind the public name in different orders',
+    'from typing import Mapping\nfrom collections.abc import Mapping\n',
+    'from collections.abc import Mapping\nfrom typing import Mapping\n',
+    { 'consumer.py': 'from cart import Mapping\nlabel = Mapping.__module__\n' },
+  ],
+  [
+    'dataclass options supplied as a dictionary',
+    'from dataclasses import dataclass\nclass Base:\n    def __init__(self, count: int): pass\nOPTIONS = dict(init=False)\n@dataclass(**OPTIONS)\nclass Cart(Base):\n    pass\nlabel = Cart.__doc__\n',
+    'from dataclasses import dataclass\nclass Base:\n    def __init__(self, count: str): pass\nOPTIONS = dict(init=False)\n@dataclass(**OPTIONS)\nclass Cart(Base):\n    pass\nlabel = Cart.__doc__\n',
+  ],
+  [
+    'a module registry queried through an alias',
+    'from typing import List\ndef run(): return 2\n',
+    'def run(): return 2\n',
+    { 'consumer.py': "import cart\nimport sys as system\navailable = 'typing' in system.modules\n" },
+  ],
+  [
+    'a bare attribute annotation reads a deleted method parameter',
+    'class Cart:\n    def load(self):\n        del self\n        return 1\nvalue = Cart().load()\n',
+    'class Cart:\n    def load(self):\n        del self\n        self.rate: int\n        return 1\nvalue = Cart().load()\n',
+  ],
+  [
+    'import moved to the other branch',
+    'import sys\nif sys.version_info < (3, 9):\n    from typing import List\n    old = 1\nelse:\n    old = 0\n',
+    'import sys\nif sys.version_info < (3, 9):\n    old = 1\nelse:\n    from typing import List\n    old = 0\n',
+    { 'user.py': "import cart\nx = hasattr(cart, 'List')\n" },
+  ],
+  [
+    'import moved below one that another file waits for',
+    'from typing import Any\nimport user\nx = 1\n',
+    'import user\nfrom typing import Any\nx = 1\n',
+    { 'user.py': "import cart\nok = hasattr(cart, 'Any')\n" },
+  ],
+  [
+    'constructor of a made dataclass',
+    'from dataclasses import make_dataclass\nclass Base:\n    def __init__(self, a: int): ...\nA = make_dataclass("A", [], bases=(Base,), init=False)\nx = A.__doc__\n',
+    'from dataclasses import make_dataclass\nclass Base:\n    def __init__(self, a: str): ...\nA = make_dataclass("A", [], bases=(Base,), init=False)\nx = A.__doc__\n',
+  ],
+  [
+    'object of a method given another value',
+    'class A:\n    def f(self):\n        for self in (): pass\n        self = None if 0 else 1\n        del self\n        return 1\n',
+    'class A:\n    def f(self):\n        for self in (): pass\n        self = None if 0 else 1\n        del self\n        self.a: int\n        return 1\n',
+  ],
 ];
 test('a change that looks like one to types but is felt when the program runs is behavior', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-types-')));

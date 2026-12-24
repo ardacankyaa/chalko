@@ -127,12 +127,17 @@ const READS = new RegExp(
 );
 const DISPATCHES = /(?<!@[\w. \t]*)\.\s*register\b|@[\w. \t]*\.[ \t]*register[ \t]*(?:#[^\n]*)?\n\s*(?:#[^\n]*\n\s*)*@/;
 // A dataclass without a constructor of its own has in its docstring the types of the one it inherits.
-const INHERITS = /\bdataclass\s*\([^)]*\binit\s*=\s*False\b/;
+const INHERITS = /\bmake_dataclass\b|\bdataclass\s*\([^)]*(?:\binit\s*=|\*\*)/;
 const COMPILES = /\b(?:mypyc|cython)\b/i;
 
 // Code that can find an imported name without writing it as code.
 const COMPILES_TEXT = /\b(?:eval|exec)\b|(?<![.\w])compile\b/;
-const LOOKS_UP = /\b(?:eval|exec|globals)\b|\b(?:vars|dir|locals)[ \t]*\(\s*\)|\bsys\s*\.\s*modules\b/;
+const LOOKS_UP = /\b(?:eval|exec|globals)\b|\b(?:vars|dir|locals)[ \t]*\(\s*\)/;
+
+const importsInspect = bare => /\b(?:from|import)\b[^\n]*\binspect\b/.test(bare);
+/** Whether code asks which modules are loaded. A file's own entry, sys.modules[__name__], tells nothing of the others. */
+const seesModules = bare =>
+  /\bsys\b/.test(bare) && /\.\s*modules\b(?!\s*\[\s*__name__\s*\])|\bimport\b[^\n]*\bmodules\b/.test(bare);
 
 /** Whether a file of a project, Python or pyproject.toml, names something that reads annotations while the program runs, or that
  * runs what is only for type checkers. */
@@ -142,7 +147,8 @@ function readsTypes(text, path) {
   // A docstring can have these words too.
   const { bare } = blankPython(text);
   if (/(?<!\bdef[ \t]+)(?<![.\w])help[ \t]*\(/.test(bare)) return true;
-  if (/\b(?:from|import)\b[^\n]*\binspect\b/.test(bare) && /\b[sS]ignature\b/.test(text)) return true;
+  if (/\binspect\s*\.\s*[sS]ignature\b/.test(text) || (importsInspect(bare) && /\b[sS]ignature\b/.test(text)))
+    return true;
   // Used as a value, or by another name, it can make a dataclass of a class this takes for a plain one.
   const imported = /\bimport\b[ \t]*(?:\([^)]*\)|[^\n]*)/g;
   return (
@@ -161,11 +167,17 @@ function takesName(text, name) {
   const type = /^(?:typing|typing_extensions|collections(?:\.abc)?|types)$/;
   const code = blankPython(text).bare;
   // Any import of these modules loads collections.abc, which a file that imports collections alone may count on.
-  if (name === ABC)
-    return (
-      /\.\s*abc\b/.test(code.replace(/^[ \t]*(?:from|import)\b[^\n]*/gm, '')) &&
-      !/\bimport[ \t]+[^\n]*\bcollections\.abc\b/.test(code)
+  if (name === ABC) {
+    const own =
+      /^(?:import[ \t]+[^\n]*\bcollections\.abc\b|from[ \t]+collections(?:\.abc[ \t]+import\b|[ \t]+import[^\n]*\babc\b))/m;
+    const uses = blanked(text).bare.replace(/^[ \t]*(?:from|import)\b[^\n]*/gm, line => ' '.repeat(line.length));
+    const use = Math.min(
+      ...[...uses.matchAll(/\.\s*abc\b/g)].map(({ index }) => index),
+      ...[...text.matchAll(/["']abc["']/g)].map(({ index }) => index),
     );
+    // Its own import counts from where it stands, and only when nothing decides whether it runs.
+    return /\bcollections\b/.test(code) && use < (own.exec(code)?.index ?? Infinity);
+  }
   // The names that stand for a module of types here: by import typing as t, and unless import cart as types says otherwise.
   const modules = new Set(['typing', 'typing_extensions', 'abc', 'types', 'collections']);
   const others = new Set();
@@ -186,7 +198,7 @@ function takesName(text, name) {
   // module under any name, but for the object of a method. sys.modules says whether typing was loaded.
   if (/\b(?:vars|dir|getmembers)[ \t]*\((?!\s*(?:(?:self|cls)\s*)?\))/.test(code)) return true;
   if (/\b(?:getattr|hasattr)[ \t]*\((?!\s*(?:self|cls)\s*,)[^,]*,(?!\s*["']\s*["']?\s*[,)])/.test(code)) return true;
-  if (/(?<!\b(?:self|cls)\s*)\.\s*__dict__\b|\bsys\s*\.\s*modules\b(?!\s*\[\s*__name__\s*\])/.test(code)) return true;
+  if (/(?<!\b(?:self|cls)\s*)\.\s*__dict__\b/.test(code) || seesModules(code)) return true;
   // In a string only without a space, as patch("cart.Any") has it: a sentence can end before a word that is such a name too.
   const end = `${name}(?![\\p{L}\\p{N}_])`;
   const spaced = code.matchAll(new RegExp(`(\\w*)\\s*\\.\\s*${end}`, 'gu'));
@@ -211,6 +223,9 @@ export function feltElsewhere(sources, path, names) {
   const python = files.filter(([file]) => isPython(file));
   return (
     files.some(([file, text]) => readsTypes(text, file) || shadows(file, sources)) ||
+    // inspect may come from another file of the project: compat.inspect.signature, or compat.signature.
+    (python.some(([, text]) => importsInspect(blankPython(text).bare)) &&
+      python.some(([, text]) => /\.\s*[sS]ignature\s*\(/.test(blankPython(text).bare))) ||
     (python.some(([, text]) => INHERITS.test(text)) &&
       python.some(([, text]) => /\.\s*__doc__\b|\bgetdoc\b/.test(text))) ||
     // show.register(one) takes the class to dispatch on from the annotation in one, under any name that show.register is given, and
@@ -231,11 +246,8 @@ export function feltElsewhere(sources, path, names) {
 export function typeChange(before, now, path) {
   const [old, current] = [withoutTypes(before, path), withoutTypes(now, path)];
   if (!old || !current || old.code !== current.code) return null;
-  const differ = [...old.unused].filter(name => !current.unused.has(name));
-  differ.push(...[...current.unused].filter(name => !old.unused.has(name)));
-  const names = new Set(differ.map(name => name.split('=')[0]));
-  if (differ.some(name => /=(?:typing|collections)\b/.test(name))) names.add(ABC);
-  return { names: [...names] };
+  const names = [...new Set([...old.dropped, ...current.dropped].map(({ name }) => name))];
+  return { names: names.filter(name => old.placed(name) !== current.placed(name)) };
 }
 
 /** @typedef {{ start: number, end: number, indent: number, text: string, parent: number }} Statement a statement, or the header of
@@ -391,21 +403,38 @@ function withoutTypes(text, path) {
   const kept = types.kept || COMPILES_TEXT.test(bare);
   const rest = edited(source, [...edits, ...imports.map(({ start, end }) => ({ from: start, to: end, by: '' }))]);
   const used = namesIn(rest);
-  const unused = new Set();
-  const looksUp = LOOKS_UP.test(bare);
+  const looksUp = LOOKS_UP.test(bare) || seesModules(bare);
   const abc = /\.\s*abc\b/.test(blanked(rest).bare);
-  // With each name goes how many imports come before it: in a cycle, one of those may already take the name from here. What a
-  // function imports is in no module for others to take.
-  let before = 0;
+  /** @type {{ name: string, origin: string, from: number, indent: string }[]} */
+  const dropped = [];
   const needed = imports.map(({ start, end, text, parent }) => {
-    /** @type {Set<string>} */
-    const dropped = new Set();
-    const by = usedImport(text, used, kept, dropped, looksUp, abc);
-    if (parent < 0) for (const name of dropped) unused.add(name + '@' + before);
-    if (by) before++;
+    /** @type {[string, string][]} */
+    const unused = [];
+    const by = usedImport(text, used, kept, unused, looksUp, abc);
+    const indent = /^[ \t]*/.exec(text)?.[0] ?? '';
+    // What a function imports is in no module for others to take.
+    if (parent < 0)
+      for (const [name, origin] of unused) {
+        dropped.push({ name, origin, from: start, indent });
+        // Any import of these modules loads collections.abc.
+        if (/^(?:typing|collections)\b/.test(origin)) dropped.push({ name: ABC, origin: ABC, from: start, indent });
+      }
     return { from: start, to: end, by };
   });
-  return { code: behaviorText(edited(source, [...edits, ...needed]), path), unused };
+  const codeWith = more => {
+    const marks = new Map();
+    for (const { from, origin, indent } of more) marks.set(from, `${marks.get(from) ?? ''}${indent}import ${origin}\n`);
+    return behaviorText(
+      edited(source, [...edits, ...needed.map(edit => ({ ...edit, by: (marks.get(edit.from) ?? '') + edit.by }))]),
+      path,
+    );
+  };
+  return {
+    code: codeWith([]),
+    dropped,
+    /** The code with the imports that give one name: another file may find that name only where, and when, they run. */
+    placed: name => codeWith(dropped.filter(one => one.name === name)),
+  };
 }
 
 /** @param {string} source @param {Edit[]} edits none inside another */
@@ -853,9 +882,7 @@ function typesIn(file) {
         continue;
       }
       if (equals >= 0) edits.push({ from: colon, to: equals, by: '' });
-      else if (
-        more ? inFunction && !/\..*\./.test(more) && takesSelf(name, statements[parent].text) : harmless(name, index)
-      )
+      else if (more ? inFunction && !/\..*\./.test(more) && takesSelf(name, parent) : harmless(name, index))
         edits.push({ from: start, to: end, by: '' });
     } else if (
       !SUITE.test(text) &&
@@ -878,9 +905,13 @@ function typesIn(file) {
   function loadsAbc({ index }) {
     return importOf(statements[index].text)?.items.some(({ name }) => name === 'collections.abc') === true;
   }
-  /** Whether a name is the object a method is of. An annotation of its attribute reads that name. */
-  function takesSelf(name, header) {
-    return /^(?:self|cls)$/.test(name) && new RegExp(`^[^(]*\\(\\s*${name}\\s*[,)]`).test(header);
+  /** Whether a name is the object a method is of, and stays that. An annotation of its attribute reads that name, so nothing in the
+   * method may take it away; each use there is of an attribute. */
+  function takesSelf(name, method) {
+    if (!/^(?:self|cls)$/.test(name) || !new RegExp(`^[^(]*\\(\\s*${name}\\s*[,)]`).test(statements[method].text))
+      return false;
+    const body = bare.slice(statements[method].end, startOf(names.blockEnd(method)));
+    return !new RegExp(`(?<![\\p{L}\\p{N}_.])${name}(?![\\p{L}\\p{N}_])(?!\\s*\\.)`, 'u').test(body);
   }
   /** Whether a name stands for a class of the file without anything unknown in it, or for a type variable. | and typing take these,
    * while another value, or a metaclass, can do anything. */
@@ -1060,14 +1091,14 @@ function usedImport(text, used, kept, unused, looksUp, abc) {
     const local = alias ?? name.split('.')[0];
     if (module === '__future__') {
       if (kept || looksUp || used.has(local) || name !== 'annotations') return true;
-      unused.add(local + '=' + name);
+      unused.push([local, '__future__.' + name]);
       return false;
     }
     const plain = module === null ? Object.hasOwn(TYPE_MODULES, name) : TYPE_MODULES[module]?.has(name);
     // The import also loads collections.abc, which import collections alone does not.
     const loads = abc || (module === 'collections.abc' && used.has('collections'));
     if (!plain || loads || alias === name || looksUp || used.has(local)) return true;
-    unused.add(local + '=' + (module === null ? name : canonical(module + '.' + name)));
+    unused.push([local, module === null ? name : canonical(module + '.' + name)]);
     return false;
   });
   if (!needed.length) return '';

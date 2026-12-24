@@ -302,8 +302,8 @@ can feel it, so a type still counts:
   `from __future__ import annotations` this does not matter;
 - when it changes which names are local to a function, or taken from one around it: `x: int` without a value, or an import under
   `if TYPE_CHECKING:`, in one;
-- when a name the file no longer imports, or now does, is taken from it by another file of the project, or may be looked up
-  without being written, as `eval`, `globals()` and `vars(module)` can;
+- when a name the file no longer imports, now does, or imports in another place, such as under an `if`, is taken from it by
+  another file of the project, or may be looked up without being written, as `eval`, `globals()` and `vars(module)` can;
 - anywhere, when a Python file of the project imports a library that reads annotations, such as pydantic, FastAPI, SQLAlchemy or
   Typer, uses `get_type_hints`, `__annotations__`, `inspect.signature`, `help` or the like, calls `dataclass` other than as a
   decorator, dispatches with `singledispatch` on functions registered by a call, or sets `TYPE_CHECKING`, or when the project is
@@ -313,10 +313,18 @@ can feel it, so a type still counts:
 An added or removed `@overload` stub, `Generic` base, `TypeVar` or `cast` is code and counts, as do brackets that a formatter adds
 around a value because its type made the line long.
 
-Chalko reads the files and runs nothing, so some cases stay out of its sight. A library it does not know can read the
-annotations of a plain function passed to it, and code can list all that a class has. And it takes types as Python 3.10 and
-later do: `int | None` fails to load in 3.9 without the import from `__future__`. A type that fails when the file is loaded
-shows in any check that loads the file. A test file changed in its types alone is no new test.
+Chalko reads the files and runs nothing, so some changes to types that a program can feel need no test all the same:
+
+- a library Chalko does not know reads the annotations of a plain function passed to it;
+- code reads them, or a name of another module, in an indirect way: through a list of all that a class or an object has, or a
+  name put together while the program runs;
+- something inside Python differs: `typing` remembers the types it made, so after `List[Literal["b", "a"]]` in an annotation a
+  later `List[Literal["a", "b"]]` shows its choices in the first order;
+- the type fails to load in an old Python only. Chalko takes types as Python 3.10 and later do: `int | None` fails in 3.9
+  without the import from `__future__`.
+
+A type that fails when the file is loaded shows in any check that loads the file. A test file changed in its types alone is no
+new test.
 
 Turn the rule off with `--allow-untested`, or exempt paths in `regressionTests.exempt`.
 
