@@ -1068,17 +1068,12 @@ function basesOf({ bare, ends }, { start, end }) {
   );
 }
 
-/** The names that a text uses in its code, in f-strings, and in strings that can be a name or a type, such as those of __all__ and
- * "ClassVar[int]": without a space but around commas and the like, which a sentence has. */
+/** The names that a text uses in its code, and every word of its strings: one can be a type, a name in __all__ or an expression, and
+ * a word that is none of these only keeps an import. */
 function namesIn(source) {
   const { bare, ends } = blanked(source);
   const names = new Set(bare.match(WORD));
-  for (const [from, end] of ends) {
-    const string = source.slice(from, end);
-    const dense = string.replace(/\s*([,|[\]])\s*/g, '$1');
-    if (isFormatted(source, from) || /^[\p{L}\p{N}_.,|[\]"'-]+$/u.test(dense))
-      for (const name of string.match(WORD) ?? []) names.add(name);
-  }
+  for (const [from, end] of ends) for (const name of source.slice(from, end).match(WORD) ?? []) names.add(name);
   return names;
 }
 

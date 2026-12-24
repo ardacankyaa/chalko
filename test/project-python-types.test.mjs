@@ -938,6 +938,16 @@ const CHANGED = [
     'import collections as c\nfrom typing import Any\nx = hasattr(c, "abc")\n',
     'import collections as c\nx = hasattr(c, "abc")\n',
   ],
+  [
+    'moving quoted classvar imports shifts the positional status argument',
+    'from dataclasses import dataclass\nfrom typing import ClassVar, Literal\n\n@dataclass\nclass JsonResponse:\n    body: str\n    content_type: "ClassVar[Literal[\'application/json\']]" = "application/json"\n    status: int = 200\n',
+    'from dataclasses import dataclass\nfrom typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from typing import ClassVar, Literal\n\n@dataclass\nclass JsonResponse:\n    body: str\n    content_type: "ClassVar[Literal[\'application/json\']]" = "application/json"\n    status: int = 200\n',
+  ],
+  [
+    'quoted field with a sentence in it',
+    'from dataclasses import dataclass\nfrom typing import ClassVar, Literal\n@dataclass\nclass A:\n    a: "ClassVar[Literal[\'two words: ok?\']]" = 1\n',
+    'from dataclasses import dataclass\n@dataclass\nclass A:\n    a: "ClassVar[Literal[\'two words: ok?\']]" = 1\n',
+  ],
 ];
 test('a change that looks like one to types but is felt when the program runs is behavior', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'chalko-types-')));
