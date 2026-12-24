@@ -116,7 +116,7 @@ const ELSE = /^[ \t]*(?:else|elif)\b/;
 const READS = new RegExp(
   '\\b(?:__annotations__|__annotate__|__signature__|__args__|get_args|annotationlib|get_type_hints|get_annotations|get_overloads|getfullargspec|pydoc)\\b' +
     '|\\.[ \\t]*TYPE_CHECKING[ \\t]*=(?!=)|["\'](?:typing\\.)?TYPE_CHECKING["\']' +
-    '|\\.(?:return_)?annotation\\b|\\btorch\\.jit\\b|(?<!\\bdef[ \\t]+)(?<![.\\w])help[ \\t]*\\(' +
+    '|\\.(?:return_)?annotation\\b|\\btorch\\.jit\\b' +
     '|^[ \\t]*(?:from|import)[ \\t]+(?:[^#\\n]*[ \\t,])?(?:' +
     'pydantic\\w*|fastapi\\w*|typer|sqlalchemy|sqlmodel|beartype|typeguard|msgspec|cattrs?|marshmallow_dataclass|dacite|mashumaro' +
     '|serde|dataclasses_json|strawberry|ninja\\w*|litestar|starlite|blacksheep|injector|punq|lagom|wireup|dishka' +
@@ -138,10 +138,12 @@ const LOOKS_UP = /\b(?:eval|exec|globals)\b|\b(?:vars|dir|locals)[ \t]*\(\s*\)|\
  * runs what is only for type checkers. */
 function readsTypes(text, path) {
   if (!isPython(path)) return COMPILES.test(text);
-  if (READS.test(text) || (/\binspect\b/.test(text) && /\b[sS]ignature\b/.test(text))) return true;
-  if (!/\bdataclass\b/.test(text)) return false;
-  // Used as a value, or by another name, it can make a dataclass of a class this takes for a plain one.
+  if (READS.test(text)) return true;
+  // A docstring can have these words too.
   const { bare } = blankPython(text);
+  if (/(?<!\bdef[ \t]+)(?<![.\w])help[ \t]*\(/.test(bare)) return true;
+  if (/\b(?:from|import)\b[^\n]*\binspect\b/.test(bare) && /\b[sS]ignature\b/.test(text)) return true;
+  // Used as a value, or by another name, it can make a dataclass of a class this takes for a plain one.
   const imported = /\bimport\b[ \t]*(?:\([^)]*\)|[^\n]*)/g;
   return (
     /\bdataclass\s+as\b/.test(bare) ||
@@ -159,7 +161,11 @@ function takesName(text, name) {
   const type = /^(?:typing|typing_extensions|collections(?:\.abc)?|types)$/;
   const code = blankPython(text).bare;
   // Any import of these modules loads collections.abc, which a file that imports collections alone may count on.
-  if (name === ABC) return /\.\s*abc\b/.test(code);
+  if (name === ABC)
+    return (
+      /\.\s*abc\b/.test(code.replace(/^[ \t]*(?:from|import)\b[^\n]*/gm, '')) &&
+      !/\bimport[ \t]+[^\n]*\bcollections\.abc\b/.test(code)
+    );
   // The names that stand for a module of types here: by import typing as t, and unless import cart as types says otherwise.
   const modules = new Set(['typing', 'typing_extensions', 'abc', 'types', 'collections']);
   const others = new Set();
@@ -178,8 +184,8 @@ function takesName(text, name) {
     }
   // vars(cart), getattr(cart, some) and cart.__dict__ find a name that this file does not write, and what they are given may be a
   // module under any name, but for the object of a method. sys.modules says whether typing was loaded.
-  if (/\b(?:vars|dir|getmembers)[ \t]*\(\s*(?!(?:self|cls)\s*\)|\))/.test(code)) return true;
-  if (/\b(?:getattr|hasattr)[ \t]*\(\s*(?!(?:self|cls)\s*,)[^,]*,\s*(?!["'])/.test(code)) return true;
+  if (/\b(?:vars|dir|getmembers)[ \t]*\((?!\s*(?:(?:self|cls)\s*)?\))/.test(code)) return true;
+  if (/\b(?:getattr|hasattr)[ \t]*\((?!\s*(?:self|cls)\s*,)[^,]*,(?!\s*["']\s*["']?\s*[,)])/.test(code)) return true;
   if (/(?<!\b(?:self|cls)\s*)\.\s*__dict__\b|\bsys\s*\.\s*modules\b(?!\s*\[\s*__name__\s*\])/.test(code)) return true;
   // In a string only without a space, as patch("cart.Any") has it: a sentence can end before a word that is such a name too.
   const end = `${name}(?![\\p{L}\\p{N}_])`;

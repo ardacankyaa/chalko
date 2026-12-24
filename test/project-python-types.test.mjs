@@ -853,6 +853,30 @@ test('a change that looks like one to types but is felt when the program runs is
     assert.deepEqual(await behavior(before, now, { 'user.py': other }), [], other);
 });
 
+test('words in a text, and what a file does with names of its own, are no use of another one', () => {
+  for (const text of [
+    'class BadSignature(Exception):\n    """The signature. Inspect it, or call help (see below)."""\n    # inspect the signature\n',
+    'import inspect\nsource = inspect.getsource(f)\n',
+  ])
+    assert.equal(reads(text), false, text);
+  for (const text of [
+    'from collections.abc import Sized\n',
+    'import collections.abc\nx = collections.abc.Sized\n',
+    'zone = getattr(local, "zone", None)\n',
+    'zone = getattr(self, name)\nall = vars(self), dir()\n',
+    'this = sys.modules[__name__]\n',
+  ])
+    for (const name of ['Any', 'collections.abc']) assert.equal(takes(text, name), false, text);
+  assert.equal(takes('import collections\nx = collections.abc.Sized\n', 'collections.abc'), true);
+  for (const text of [
+    'x = getattr(cart, name)\n',
+    'x = getattr( cart , some, None)\n',
+    'x = vars( cart )\n',
+    'x = "typing" in sys.modules\n',
+  ])
+    assert.equal(takes(text, 'Any'), true, text);
+});
+
 test('a name can be taken from a module in more than one way', () => {
   for (const text of [
     'from cart import (\n    x,\n    Any,\n)\n',
