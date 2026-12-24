@@ -204,7 +204,7 @@ exercises the file, not proof.
 
 A test that uses a package through its public entry references every module the entry loads: `require('../')` or
 `import { Cart } from 'shop'` in JavaScript and TypeScript, where the entry is what `package.json` names under `exports`,
-`main` or `module`, or else the package's index file, and `import shop` in Python, where it is the package's `__init__.py`.
+`main` or `module`, or else the package's index file, as it is when that names a build's output, and `import shop` in Python, where it is the package's `__init__.py`.
 Where `exports` tells `import` from `require`, the one the test uses decides, by the conditions Node.js takes, and a folder, as
 in `require('../')`, is its `main`. The entry's imports are followed through the project's files, comments aside. A Python name
 is looked up beside the importing package, in the project's root or `src`, and in any folder with a `pyproject.toml`, `setup.py`
@@ -243,7 +243,8 @@ were is not new evidence: a test renamed, emptied, reordered or reformatted, cop
 another test file, a call or an item deleted from it, and a test file renamed or moved, do not count for a behavior
 change, wherever on its line the deleted code was. So of two calls of `total([1, 2])`, one cut down to `total([1])`,
 removed or moved adds nothing. In JavaScript, TypeScript and Python, new code that names nothing adds nothing either, such
-as an empty test, whatever its parameters are called, or `assert.ok(true)`. Only those files are compared, so a test copied from a test file the session left
+as an empty test or `assert.ok(true)`. A test's options and the names and types of its parameters are no code of its own; what a
+parameter defaults to is. Only those files are compared, so a test copied from a test file the session left
 unchanged counts as new.
 A relative path is read as the file it names, so an import that follows a moved test file to its new folder is not new.
 A new assertion, input, expectation or call, and a new test, count, in an existing test file or a new one, and so does
