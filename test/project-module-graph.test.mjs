@@ -324,6 +324,79 @@ test('a test whose new code names nothing is no evidence', async t => {
   );
 });
 
+test('importing a test library, or calling it by another name, is no evidence', async t => {
+  const files = {
+    'src/total.js': 'export const total = 1;\n',
+    'test/a.test.js':
+      "import { total } from '../src/total.js';\nimport a, { ok, equal as same } from 'node:assert/strict';\n" +
+      "import * as chai from 'chai';\nconst { deepEqual: like } = require('assert').strict;\n\n" +
+      "test('a', () => {\n  ok(total);\n});\n",
+    'src/tax.py': 'RATE = 1\n',
+    'tests/test_tax.py':
+      'import unittest as u\nfrom unittest import (\n    TestCase,\n    mock,\n)\nfrom tax import RATE\n\n\n' +
+      'def test_a():\n    assert RATE == 1\n',
+  };
+  const { root, write } = await project(t, files);
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' }).toString().trim();
+  git('init', '-q');
+  git('add', '.');
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'base');
+  const base = git('rev-parse', 'HEAD');
+  await write({ 'src/total.js': 'export const total = 2;\n', 'src/tax.py': 'RATE = 2\n' });
+  const counts = async (path, text) => {
+    await write({ [path]: text });
+    const result = await regressionCoverage(root, { base });
+    await write({ [path]: files[path] });
+    return result.uncovered.length < 2;
+  };
+  const js = body => files['test/a.test.js'] + `\ntest('b', () => {\n  ${body}\n});\n`;
+  for (const body of [
+    "require('assert').ok(true);",
+    "require('node:assert/strict').equal(1, 1);",
+    'ok(true);',
+    'a.equal(1, 1);',
+    'same(1, 1);',
+    'like([1], [1]);',
+    'chai.expect(1).to.equal(1);',
+  ])
+    assert.equal(await counts('test/a.test.js', js(body)), false, body);
+  for (const line of [
+    "import { test, expect } from 'vitest';",
+    "import {\n  mock,\n} from 'node:test';",
+    "const check = require('node:assert');",
+    "import type { Mock } from 'vitest';",
+  ])
+    assert.equal(await counts('test/a.test.js', line + '\n' + js('expect(true).toBe(true);')), false, line);
+  for (const body of [
+    'ok(total + 1);',
+    "require('assert').ok(run());",
+    'same(total, 2);',
+    'result.ok(true);',
+    'chai.expect(total).to.equal(2);',
+    'const rows = [1];',
+  ])
+    assert.equal(await counts('test/a.test.js', js(body)), true, body);
+  for (const line of ["import { ok as fine } from './check.js';", "const add = require('../src/add.js');"])
+    assert.equal(await counts('test/a.test.js', line + '\n' + files['test/a.test.js']), true, line);
+
+  const py = (body, line = '') => line + files['tests/test_tax.py'] + `\n\n${body}\n`;
+  for (const [body, line] of [
+    ['def test_b():\n    assert True', 'import pytest\n'],
+    ['def test_b():\n    assert True', 'from unittest import IsolatedAsyncioTestCase\n'],
+    ['class TestMore(TestCase):\n    def test_b(self):\n        self.assertTrue(True)'],
+    ['class TestMore(u.TestCase):\n    def test_b(self):\n        assert True'],
+    ['class TestMore:\n    def test_b(self):\n        assert True'],
+  ])
+    assert.equal(await counts('tests/test_tax.py', py(body, line)), false, line + body);
+  for (const [body, line] of [
+    ['def test_b():\n    assert True', 'import pytest, tax\n'],
+    ['class TestMore(TaxCase):\n    def test_b(self):\n        assert True'],
+    ['def test_b():\n    with mock.patch("tax.RATE", 3):\n        assert True'],
+    ['@pytest.mark.parametrize("rate", [2])\ndef test_b(rate):\n    assert True', 'import pytest\n'],
+  ])
+    assert.equal(await counts('tests/test_tax.py', py(body, line)), true, line + body);
+});
+
 test('a test renamed is no evidence, and what its parameters default to is', async t => {
   const old = {
     'a.js': 'exports.x = 1;\n',

@@ -200,6 +200,100 @@ test('the same holds in Python', async t => {
     assert.deepEqual(await weakened(t, { 'test_cart.py': PY }, { 'test_cart.py': inTotal(make) }), [], name);
 });
 
+test('a Python header broken over lines is part of its block', async t => {
+  const file = 'test_cart.py';
+  const old = [
+    'import contextlib',
+    'import pytest',
+    'from cart import total, warm',
+    '',
+    '',
+    'def test_total(',
+    '    cart: list[int],',
+    '    expected: int,',
+    ') -> None:',
+    '    assert total(cart) == expected',
+    '',
+    '',
+    'def test_warm(',
+    '    cart,',
+    '):',
+    '    warm(cart)',
+    '',
+    '',
+    'def test_loop():',
+    '    for cart, expected in [',
+    '        ([1], 1),',
+    '        ([2], 2),',
+    '    ]:',
+    '        assert total(cart) == expected',
+    '',
+  ].join('\n');
+  const edit = (from, to) => weakened(t, { [file]: old }, { [file]: old.replace(from, () => to) });
+  const check = '    assert total(cart) == expected\n\n\ndef test_warm';
+  assert.deepEqual(await edit(check, '    return\n' + check), report(file, { disabled: 1 }), 'a return');
+  assert.deepEqual(
+    await edit(check, '    with contextlib.suppress(\n        AssertionError,\n    ):\n    ' + check),
+    report(file, { disabled: 1 }),
+    'a failure suppressed',
+  );
+  assert.deepEqual(await edit('    warm(cart)\n', '    pass\n'), report(file, { emptied: 1 }), 'emptied');
+  assert.deepEqual(
+    await edit('    warm(cart)\n', '    return\n    warm(cart)\n'),
+    report(file, { emptied: 1 }),
+    'a return before a call',
+  );
+  assert.deepEqual(await edit('        ([2], 2),\n', ''), report(file, { cases: 1 }), 'a case of a loop');
+  assert.deepEqual(
+    await edit('    cart: list[int],\n', '    cart: list[int],\n    warm_up: bool,\n'),
+    [],
+    'another parameter',
+  );
+  const joined = old.replace('(\n    cart: list[int],\n    expected: int,\n)', '(cart: list[int], expected: int)');
+  assert.deepEqual(await weakened(t, { [file]: old }, { [file]: joined }), [], 'the header on one line');
+});
+
+test('a Python string over several lines is one value, and what is written in it is no code', async t => {
+  const file = 'test_page.py';
+  const old = [
+    'from page import render, warm',
+    '',
+    '',
+    'def test_page():',
+    '    """Renders.',
+    '',
+    '    assert that it is a page.',
+    '    """',
+    '    assert render("a") == """',
+    '# Title',
+    'two  words',
+    '"""',
+    '',
+    '',
+    'def test_warm(pytester):',
+    '    """Warms.',
+    '',
+    '    More than once.',
+    '    """',
+    "    pytester.makepyfile('''",
+    '        def test_inner():',
+    '            assert 1',
+    "    ''')",
+    '    warm()',
+    '',
+  ].join('\n');
+  const edit = (from, to) => weakened(t, { [file]: old }, { [file]: old.replaceAll(from, () => to) });
+  const changed = report(file, { removed: 1 });
+  assert.deepEqual(await edit('# Title', '# Other'), changed, 'a line that starts with #');
+  assert.deepEqual(await edit('two  words', 'two words'), changed, 'a space');
+  assert.deepEqual(await edit('two  words\n', ''), changed, 'a line');
+  assert.deepEqual(await edit('    assert that it is a page.\n', '    It is a page.\n'), [], 'a docstring');
+  assert.deepEqual(await edit("'''", '"""'), [], 'other quotes');
+  assert.deepEqual(await edit('            assert 1\n', '            pass\n'), [], 'a file the test writes');
+  assert.deepEqual(await edit('\n', '\r\n'), [], 'other line breaks');
+  assert.deepEqual(await edit('    pytester', '    return\n    pytester'), report(file, { emptied: 1 }), 'a return');
+});
+
 test('a case taken out of a table, or changed, is reported whatever form the table has', async t => {
   const js = body => "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\n" + body;
   for (const [name, path, text, row, by = ''] of [
