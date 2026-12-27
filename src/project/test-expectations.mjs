@@ -671,13 +671,13 @@ function isLiteral(bare) {
 /**
  * The constants of a file that assertions may compare with: a function that gives the normalized value a name has at an offset, or
  * null. In Python a name counts when the file defines it once. Elsewhere each test can have its own const expected, so the one of
- * the innermost block that declares the name does, unless that block has two. A name that is given another value later, as
- * let context = {} is in a callback, is no constant.
+ * the innermost block that declares the name does, unless that block has two. From where a name is given another value on, as
+ * let context = {} is in a callback, it is no constant; setting let calls = 0 back to 0 changes nothing.
  */
 function literalConstants(code, bare, path, quotes) {
   const python = syntaxOf(path).hashOnly;
   const around = python ? () => null : blocksOf(bare);
-  /** @type {Map<string, Map<any, { value: string | null, fixed: boolean }[]>>} each name's definitions, by the block they are in */
+  /** @type {Map<string, Map<any, { value: string | null, fixed: boolean, until: number }[]>>} each name's definitions, by the block they are in */
   const found = new Map();
   const declaredIn = (name, block) => {
     if (!found.has(name)) found.set(name, new Map());
@@ -694,6 +694,7 @@ function literalConstants(code, bare, path, quotes) {
     declaredIn(match[1], around(match.index)).push({
       value: literal ? normalize(code.slice(start, end), { quotes }) : null,
       fixed: python || /\bconst\b/.test(match[0]),
+      until: Infinity,
     });
   }
   if (!literals) return () => null;
@@ -708,23 +709,36 @@ function literalConstants(code, bare, path, quotes) {
     while (block && !blocks.has(block)) block = block.parent;
     return blocks.get(block) ?? null;
   };
-  for (const { index, 1: name } of python ? [] : bare.matchAll(ASSIGNED)) {
+  for (const {
+    0: { length },
+    index,
+    1: name,
+  } of python ? [] : bare.matchAll(ASSIGNED)) {
     if (
       !found.has(name) ||
       /(?:[(,]|(?<![\w$.])(?:const|let|var))\s*$/.test(bare.slice(Math.max(0, index - 100), index))
     )
       continue;
-    for (const definition of definitionsAt(name, index) ?? []) if (!definition.fixed) definition.value = null;
+    for (const definition of definitionsAt(name, index) ?? []) {
+      if (definition.fixed || definition.value === null || definition.until < index) continue;
+      const start = index + length;
+      if (normalize(code.slice(start, statementEnd(bare, start)), { quotes }) !== definition.value)
+        definition.until = index;
+    }
   }
   return (name, at) => {
     const own = definitionsAt(name, at);
-    return own?.length === 1 ? own[0].value : null;
+    return own?.length === 1 && at < own[0].until ? own[0].value : null;
   };
 }
 
+// The name of a property or an argument, as in { name: 'Save' }. In Python a name before a colon there is read.
+const KEY = /(?<=[{(,]\s*)[A-Za-z_$][\w$]*(?=\s*:(?!:))/g;
+
 /** What the assertion in [start, end) reads of the file's constants, added to its statement so a change to one is a change to it. */
-function constantsUsed(bare, start, end, constantAt) {
-  return [...new Set(bare.slice(start, end).match(NAME) ?? [])]
+function constantsUsed(bare, start, end, constantAt, python) {
+  const statement = bare.slice(start, end);
+  return [...new Set((python ? statement : statement.replace(KEY, '')).match(NAME) ?? [])]
     .sort()
     .map(name => ({ name, value: constantAt(name, start) }))
     .filter(({ value }) => value !== null)
@@ -825,7 +839,7 @@ function readTestFile(text, path, { checking = false } = {}) {
     }
     positions.push(at);
     const end = assertionEnd(bare, at);
-    const statement = normalize(code.slice(at, end), { quotes }) + constantsUsed(bare, at, end, constantAt);
+    const statement = normalize(code.slice(at, end), { quotes }) + constantsUsed(bare, at, end, constantAt, python);
     const within = region => at >= region[0] && at <= region[1];
     const skippedHere = regions.some(within);
     const idleHere = isIdle(at) !== null;

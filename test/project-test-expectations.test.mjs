@@ -1753,6 +1753,21 @@ test('each test can have a constant of the same name', () => {
   assert.equal(of(shared(20) + local)[0], of(shared(20))[0], 'a variable of another test');
   assert.notEqual(of(shared(4) + local)[0], of(shared(20) + local)[0]);
   assert.equal(of(shared(20) + local)[1], 'assert.ok(expected)', 'its own variable, not the shared one');
+  const twice = max =>
+    "test('a', () => {\n  let max = " +
+    max +
+    ';\n  assert.ok(a() <= max);\n  max = 500;\n  assert.ok(b() <= max);\n});\n';
+  assert.notEqual(of(twice(100))[0], of(twice(500))[0], 'a value read before another is given');
+  const calls = 'let calls = 0;\n';
+  const reset = "test('b', () => {\n  calls = 0;\n  b();\n  assert.equal(calls, 0);\n});\n";
+  const save = "test('a', () => {\n  a();\n  assert.equal(calls, 1);\n});\n";
+  assert.equal(of(calls + save + reset)[0], of(calls + save)[0], 'a counter set back in a later test');
+  assert.equal(of(calls + reset + save)[1], of(calls + save)[0], 'and in an earlier one');
+  const keyed = (name, use) =>
+    "test('a', () => {\n  const name = '" + name + "';\n  assert.ok(find({ role: 1, " + use + ' }));\n});\n';
+  assert.equal(of(keyed('Ann', 'name: 2'))[0], of(keyed('Bob', 'name: 2'))[0], 'a key is not the constant');
+  for (const use of ['name', 'name: name', '[name]: 2', 'is: a ? name : b'])
+    assert.notEqual(of(keyed('Ann', use))[0], of(keyed('Bob', use))[0], use);
   // Which of two in one block it is depends on what runs.
   assert.equal(
     of('var expected = 1;\nvar expected = 2;\nassert.equal(a(), expected);\n')[0],
