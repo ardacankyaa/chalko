@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.1.4 (2026-12-24)
+## 2.1.4 (2026-12-27)
 
 ### Upgrading during a session
 
@@ -24,6 +24,8 @@ compare. See [Upgrading during a session](docs/COMPLETION-GATE.md#upgrading-duri
   `os._exit(0)` in Python. Node.js counts such a file as passed, whatever its tests found.
 - A `skip` or `todo` option whose value is not written as `true` or a text is a new skip, as `test.skipIf(…)` is:
   `test('a', { skip: onWindows }, …)` and `{ skip }`. Before, it was seen only when no test passed at all.
+- A skip under a condition made one without it, as `test.skipIf(windows)` made `test.skip` or pytest's `skipif` made `skip`, is a
+  new skip.
 - In JavaScript and TypeScript, a quote or a bracket in a regular expression, as in `/['"]/`, no longer opens a string or a
   bracket. An assertion with one was read past its end, so moving it, or adding a test after it, could be reported as an
   assertion removed or changed.

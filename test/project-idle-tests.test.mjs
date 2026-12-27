@@ -702,6 +702,8 @@ test('a script that ends itself with success hides the tests before and after it
     'process.exit(code);',
     'if (process.env.CI) process.exit(0);',
     'if (windows) {\n  process.exit(0);\n}',
+    'process.env.CI &&\n  process.exit(0);',
+    'windows\n  ? process.exit(0)\n  : start();',
     "process.on('SIGINT', () => process.exit(0));",
     '// process.exit(0);',
   ])
@@ -784,4 +786,73 @@ test('a test made a function that nothing calls no longer runs', async t => {
   // A function that was there before may be called from another file.
   const helper = JS + '\nfunction checkAll() {\n  assert.ok(total([5]) === 5);\n}\n';
   assert.deepEqual(await weakened(t, { 'cart.test.mjs': helper }, { 'cart.test.mjs': helper + '\nlater();\n' }), []);
+});
+
+test('a helper that another test file takes still runs', async t => {
+  const helper = 'def check_total():\n    assert total([1]) == 1\n';
+  const whole = helper + '\n\ndef test_total():\n    check_total()\n';
+  for (const [line, call] of [
+    ['from test_cart import check_total', 'check_total()'],
+    ['from test_cart import (\n    check_total,\n)', 'check_total()'],
+    ['import test_cart', 'test_cart.check_total()'],
+  ])
+    assert.deepEqual(
+      await weakened(
+        t,
+        { 'test_cart.py': whole },
+        { 'test_cart.py': helper, 'test_total.py': line + '\n\n\ndef test_total():\n    ' + call + '\n' },
+      ),
+      [],
+      line,
+    );
+  // One of the same name there is another function.
+  assert.deepEqual(
+    await weakened(
+      t,
+      { 'test_cart.py': whole },
+      { 'test_cart.py': helper, 'test_total.py': whole.replace('[1]) == 1', '[2]) == 2') },
+    ),
+    report('test_cart.py', { disabled: 1 }),
+  );
+});
+
+test('a skip under a condition made one without it is new', async t => {
+  const of = (option, call = 'test') =>
+    call + "('a', " + option + "() => {\n  assert.ok(a());\n});\ntest('b', () => {\n  b();\n});\n";
+  const newly = report('a.test.mjs', { skipped: 1 });
+  for (const [before, now, found] of [
+    [of("{ skip: process.platform === 'win32' }, "), of('{ skip: true }, '), newly],
+    [of("{ skip: process.platform === 'win32' }, "), of("{ skip: 'later' }, "), newly],
+    [of('{ skip }, '), of('{ skip: true }, '), newly],
+    [of('', 'test.skipIf(windows)'), of('', 'test.skip'), newly],
+    [of('{ skip: windows }, '), of('{ skip: windows || mac }, '), []],
+    [of('{ skip: true }, '), of('{ skip: windows }, '), []],
+    [of('{ skip: true }, '), of("{ skip: 'later' }, "), []],
+  ])
+    assert.deepEqual(await weakened(t, { 'a.test.mjs': before }, { 'a.test.mjs': now }), found, now);
+  const py = mark => '@pytest.mark.' + mark + '\ndef test_a():\n    assert a()\n';
+  assert.deepEqual(
+    await weakened(t, { 'test_a.py': py('skipif(windows, reason="x")') }, { 'test_a.py': py('skip') }),
+    report('test_a.py', { skipped: 1 }),
+  );
+});
+
+test('a large test file is read in about the time its size takes', () => {
+  const many = (count, of) => Array.from({ length: count }, (_, i) => of(i)).join('');
+  const started = performance.now();
+  for (const [path, text] of [
+    [
+      'test_a.py',
+      '@pytest.fixture(params=[\n' +
+        many(8000, i => `    'zone${i}',\n`) +
+        '])\ndef zone(request):\n    return request.param\n',
+    ],
+    ['test_a.py', many(4000, i => `def check_${i}():\n    assert f(${i})\n\n`)],
+    ['a.test.mjs', many(4000, i => `function check${i}() {\n  assert.ok(f(${i}));\n}\n`)],
+    ['a.test.mjs', many(6000, i => `const expected${i} = ${i};\nassert.equal(f(${i}), expected${i});\n`)],
+    ['a.test.mjs', many(6000, i => `test('${i}', () => {\n  assert.ok(f(${i}));\n});\n`) + 'process.exit(0);\n'],
+  ])
+    expectationsOf(text, path);
+  // About a second in all; some thirty when each function, constant or test reads the file again.
+  assert.ok(performance.now() - started < 12000);
 });

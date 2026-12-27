@@ -12,7 +12,7 @@ import { readProjectFile } from '../platform/files.mjs';
 import { blobAt, deletedSince, git, presentAt } from '../platform/git.mjs';
 import { isTestFile, TEST_FILE } from './test-files.mjs';
 import { casesOf } from './test-cases.mjs';
-import { idleRegions, uncalledRegions, without } from './test-idle.mjs';
+import { idleRegions, regionsAt, uncalledRegions, without } from './test-idle.mjs';
 import { testRuns } from './test-runs.mjs';
 import {
   assertionEnd,
@@ -139,6 +139,10 @@ const RUBY_SKIP = [
   /(?<![^\n])[ \t]*(?:skip|pending)\b(?![ \t]*[=.,:)\]}&|?<>+*/%])/,
   /(?<![^\n])[ \t]*(?:RSpec\.)?(?:it|describe|context|specify|example|feature|scenario|test)\b[^\n]*?[,(][ \t]*(?::(?:skip|pending)\b|(?:skip|pending):)/,
 ];
+// A skip that depends on something: skipIf(…), skipif, XCTSkipUnless(…), @DisabledOnOs, assumeTrue(…), { skip: onWindows }.
+const DEPENDS =
+  /(?:[sS]kip|run|todo)(?:If|if|Unless)|importorskip|(?:Dis|En)abled(?:If|On|For|In)|IgnoreIf|assum(?:e|ing)/;
+const OPTION_VALUE = /^(?:skip|todo)\s*(?::(?!\s*(?:true(?![\w$])|['"`]))|[,}])/;
 const skipForms = path =>
   RUBY.test(path)
     ? RUBY_SKIP
@@ -662,7 +666,7 @@ function isLiteral(bare) {
  */
 function literalConstants(code, bare, path, quotes) {
   const python = syntaxOf(path).hashOnly;
-  /** @type {Map<string, { at: number, value: string | null, typed: boolean, block?: number[] }[]>} */
+  /** @type {Map<string, { at: number, value: string | null, fixed: boolean, block?: number[] }[]>} */
   const found = new Map();
   for (const match of bare.matchAll(python ? MODULE_DEFINITION : DEFINITION)) {
     const start = match.index + match[0].length;
@@ -670,7 +674,7 @@ function literalConstants(code, bare, path, quotes) {
     const literal = isLiteral(bare.slice(start, end)) && !code.slice(start, end).includes('${');
     if (!found.has(match[1])) found.set(match[1], []);
     const value = literal ? normalize(code.slice(start, end), { quotes }) : null;
-    found.get(match[1]).push({ at: match.index, value, typed: /:/.test(match[0]) });
+    found.get(match[1]).push({ at: match.index, value, fixed: python || /\bconst\b/.test(match[0]) });
   }
   const blockOf = definition => {
     if (!definition.block) {
@@ -679,25 +683,32 @@ function literalConstants(code, bare, path, quotes) {
     }
     return definition.block;
   };
-  const assigned = new Map();
-  const isAssigned = (name, definitions) => {
-    if (!assigned.has(name)) {
-      const set = new RegExp('(?<![\\w$.])' + name.replaceAll('$', '\\$') + '\\s*=(?![=>])', 'g');
-      // A definition with a type, let total: number = 1, is none of these.
-      const own = definitions.filter(({ typed }) => !typed).length;
-      assigned.set(name, (bare.match(set) ?? []).length > own);
+  // Where each name is given a value other than by a definition or as a parameter's default.
+  /** @type {Map<string, number[]> | null} */
+  let assignments = null;
+  const isAssigned = (name, definition) => {
+    if (definition.fixed) return false;
+    if (!assignments) {
+      assignments = new Map();
+      for (const { index, 1: given } of bare.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*=(?![=>])/g)) {
+        if (/(?:[(,]|(?<![\w$.])(?:const|let|var))\s*$/.test(bare.slice(Math.max(0, index - 100), index))) continue;
+        if (!assignments.has(given)) assignments.set(given, []);
+        assignments.get(given).push(index);
+      }
     }
-    return assigned.get(name);
+    const given = assignments.get(name);
+    return given !== undefined && given.some(at => blockOf(definition)[0] < at && blockOf(definition)[1] > at);
   };
   return (name, at) => {
     const all = found.get(name);
-    if (!all || all.every(({ value }) => value === null) || (!python && isAssigned(name, all))) return null;
-    if (all.length === 1) return all[0].value;
+    if (!all || all.every(({ value }) => value === null)) return null;
+    const valueOf = definition => (definition.value === null || isAssigned(name, definition) ? null : definition.value);
+    if (all.length === 1) return valueOf(all[0]);
     if (python) return null;
     const around = all.filter(definition => blockOf(definition)[0] < at && blockOf(definition)[1] > at);
     const inner = Math.max(...around.map(definition => blockOf(definition)[0]));
     const own = around.filter(definition => blockOf(definition)[0] === inner);
-    return own.length === 1 ? own[0].value : null;
+    return own.length === 1 ? valueOf(own[0]) : null;
   };
 }
 
@@ -740,6 +751,11 @@ function readTestFile(text, path, { checking = false } = {}) {
   const quotes = SAME_QUOTES.test(path);
   const python = PYTHON.test(path);
   const script = SCRIPT.test(path);
+  const depends = markers.map(({ at }) => {
+    const text = bare.slice(at, at + 200);
+    if (/^(?:skip|todo)\b/.test(text)) return OPTION_VALUE.test(text);
+    return DEPENDS.test(text.match(skipsIn(path))?.[0] ?? '');
+  });
   const skipped = markers.map(({ at, region }) => {
     const [start, end] = region ?? [at, code.indexOf('\n', at) < 0 ? code.length : code.indexOf('\n', at)];
     return normalize(code.slice(Math.min(start, at), end + 1), { quotes });
@@ -761,6 +777,7 @@ function readTestFile(text, path, { checking = false } = {}) {
   const spans = declarationSpans(code, bare, path);
   const idleAt = idleRegions(bare, path, [...spans.map(({ body }) => body).filter(Boolean), ...tableBodies(bare)]);
   const uncalled = uncalledRegions(code, bare, path);
+  const isIdle = regionsAt(idleAt);
   const assertions = [];
   const hidden = [];
   const idle = [];
@@ -795,11 +812,14 @@ function readTestFile(text, path, { checking = false } = {}) {
     positions.push(at);
     const end = assertionEnd(bare, at);
     const statement = normalize(code.slice(at, end), { quotes }) + constantsUsed(bare, at, end, constantAt);
-    const within = ([start, end]) => at >= start && at <= end;
+    const within = region => at >= region[0] && at <= region[1];
     const skippedHere = regions.some(within);
-    const idleHere = idleAt.some(within);
+    const idleHere = isIdle(at) !== null;
     if (!skippedHere && idleHere) idle.push(statement);
-    else if (!skippedHere && uncalled.some(within)) loose.push(statement);
+    else if (!skippedHere) {
+      const inside = uncalled.find(within);
+      if (inside) loose.push({ statement, name: inside[2] });
+    }
     (skippedHere || idleHere ? hidden : assertions).push(statement);
     from = Math.max(end, at + match[0].length);
   }
@@ -844,6 +864,7 @@ function readTestFile(text, path, { checking = false } = {}) {
     tables,
     inheriting,
     skips: markers.length,
+    depends,
     skipped,
     names,
     titles,
@@ -1298,7 +1319,7 @@ const RECORD_FORMAT = 13;
 
 /**
  * What is kept of a test file between evaluations: digests, so the record stays small. idle holds the hidden assertions that no
- * skip hides but that cannot fail (test-idle.mjs), loose those of assertions in a function nothing in the file calls, and cases the rows of its tables, which tables counts (test-cases.mjs). inheriting names the Python test classes that
+ * skip hides but that cannot fail (test-idle.mjs), loose those of assertions in a function nothing in the file calls and looseIn that function's name for each, and cases the rows of its tables, which tables counts (test-cases.mjs). inheriting names the Python test classes that
  * inherit tests. tests holds each declared test's title
  * and code, with plain, skipped and empty only when true. tokens holds the digests of the file's tokens, one after another, and
  * pieces the file's statements in order, a statement as often as the file has it, each token as its index in tokens
@@ -1316,6 +1337,7 @@ const recorded = (text, path, runByCheck = new Set()) => {
     tables,
     inheriting,
     skips,
+    depends,
     skipped,
     names,
     titles,
@@ -1336,12 +1358,15 @@ const recorded = (text, path, runByCheck = new Set()) => {
     assertions: assertions.map(digest),
     hidden: hidden.map(digest),
     ...(idle.length ? { idle: idle.map(digest) } : {}),
-    ...(loose.length ? { loose: loose.map(digest) } : {}),
+    ...(loose.length
+      ? { loose: loose.map(({ statement }) => digest(statement)), looseIn: loose.map(({ name }) => name) }
+      : {}),
     ...(cases.length ? { cases: cases.map(digest), tables } : {}),
     ...(inheriting.length ? { inheriting: inheriting.map(digest) } : {}),
     skips,
     skipped: skipped.map(digest),
     names: names.map(digest),
+    ...(depends.some(Boolean) ? { depends } : {}),
     ...(titles.some(Boolean) ? { titles: titles.map(text => text && digest(text)) } : {}),
     ...(given.some(Boolean) ? { given: given.map(text => text && digest(text)) } : {}),
     ...(untitled.some(Boolean) ? { untitled: untitled.map(text => text && digest(text)) } : {}),
@@ -1364,7 +1389,7 @@ const recorded = (text, path, runByCheck = new Set()) => {
  * @param {string} root
  * @param {{ files?: string[] }} manifest
  * @returns {Promise<{ format: number, files: Record<string, { assertions: string[], hidden: string[], skips: number,
- *   skipped: string[], names: string[], titles?: (string | null)[], untitled?: (string | null)[], given?: (string | null)[], idle?: string[], loose?: string[], cases?: string[], tables?: number, inheriting?: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean,
+ *   skipped: string[], names: string[], titles?: (string | null)[], untitled?: (string | null)[], given?: (string | null)[], idle?: string[], loose?: string[], looseIn?: string[], cases?: string[], tables?: number, inheriting?: string[], tests: { name: string, body: string, plain?: boolean, skipped?: boolean,
  *   empty?: boolean }[], tokens: string, pieces: string }>, unrecorded: number }>}
  */
 export async function recordTestExpectations(root, manifest, { runByCheck = new Set() } = {}) {
@@ -1530,11 +1555,15 @@ export async function weakenedTests(
 
   // An assertion moved to another changed or new test file is kept.
   const now = new Map();
+  const texts = new Map();
   for (const path of touched) {
     if (!Object.hasOwn(hashes, path)) continue;
     const read = await readProjectFile(root, path, { maxBytes: MAX_FILE_BYTES });
-    if (read.bytes) now.set(path, recorded(read.bytes.toString('utf8'), path, runByCheck));
-    else if (before.has(path)) unread.push(path);
+    if (read.bytes) {
+      const text = read.bytes.toString('utf8');
+      now.set(path, recorded(text, path, runByCheck));
+      if (/\.py$/i.test(path)) texts.set(path, text);
+    } else if (before.has(path)) unread.push(path);
   }
   // A file whose name a test can have but that is not one, before or now, such as a test-helpers.mjs module, checks nothing. A
   // record entry is a test, since only tests are recorded.
@@ -1586,6 +1615,7 @@ export async function weakenedTests(
           title: entry.titles?.[i] ?? null,
           code: entry.untitled?.[i] ?? null,
           given: entry.given?.[i] ?? null,
+          depends: entry.depends?.[i] ?? false,
         }))
       : [];
   const titlesOf = entry => new Set([...(entry?.tests ?? []).map(({ name }) => name), ...(entry?.titles ?? [])]);
@@ -1594,7 +1624,11 @@ export async function weakenedTests(
     const gone = [...earlier];
     const pass = (list, key, renamed = false) =>
       list.filter(item => {
-        const fits = old => old[key] === item[key] && (!renamed || (!today.has(old.title) && !then.has(item.title)));
+        // A skip that depended on something and no longer does skips the test where it ran.
+        const fits = old =>
+          old[key] === item[key] &&
+          (key === 'text' || item.depends || !old.depends) &&
+          (!renamed || (!today.has(old.title) && !then.has(item.title)));
         const i = item[key] === null ? -1 : gone.findIndex(fits);
         if (i >= 0) gone.splice(i, 1);
         return i < 0;
@@ -1632,9 +1666,24 @@ export async function weakenedTests(
       for (const statement of entry.assertions) add(shown, statement);
       for (const statement of entry.hidden ?? []) add(hiddenAway, statement);
     }
+  // A Python test file can take a function from another, as from test_cart import check_total; in JavaScript it is exported then.
+  const takenBy = (file, name) =>
+    [...texts].some(
+      ([other, text]) =>
+        other !== file &&
+        new RegExp(
+          '^[ \\t]*from\\b[^\\n]*\\bimport\\b(?:[^\\n(]*|[ \\t]*\\([^)]*)\\b' +
+            name +
+            '\\b|\\w[ \\t]*\\.[ \\t]*' +
+            name +
+            '\\b',
+          'm',
+        ).test(text),
+    );
   const newlyLoose = file => {
     const then = counts(before.get(file)?.loose);
-    return (now.get(file)?.loose ?? []).filter(statement => !take(then, statement));
+    const { loose = [], looseIn = [] } = now.get(file) ?? {};
+    return loose.filter((statement, i) => !take(then, statement) && !(texts.has(file) && takenBy(file, looseIn[i])));
   };
   const missing = new Map();
   for (const [file, earlier] of compared) {

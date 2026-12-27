@@ -103,6 +103,14 @@ const statementFrom = (bare, at) => assertionEnd(bare, at + /^\s*/.exec(bare.sli
 const EXIT = /(?<![\w$.])process\s*\.\s*exit\s*\(\s*(?:0\s*)?\)/g;
 const PY_EXIT = /^os\._exit\([ \t]*0[ \t]*\)/m;
 
+/** Whether a statement starts at index: after another, or on a line of its own where the one before does not go on. */
+function startsStatement(bare, index) {
+  let end = index;
+  while (end > 0 && /\s/.test(bare[end - 1])) end--;
+  if (!end || ';}'.includes(bare[end - 1])) return true;
+  return /[\w$)\]'"`]/.test(bare[end - 1]) && bare.slice(end, index).includes('\n');
+}
+
 /**
  * What does not count when a script ends itself outside any block and condition: what comes after, and its tests before.
  * @param {string} bare
@@ -111,7 +119,7 @@ const PY_EXIT = /^os\._exit\([ \t]*0[ \t]*\)/m;
  */
 function afterExit(bare, bodies) {
   for (const { index } of bare.matchAll(EXIT))
-    if (/(?:^|[;}\n])\s*$/.test(bare.slice(0, index)) && innermost(bare, index) < 0 && !conditional(bare, index))
+    if (startsStatement(bare, index) && innermost(bare, index) < 0 && !conditional(bare, index))
       return [[index, bare.length], ...bodies.filter(([start]) => start < index)];
   return [];
 }
@@ -210,14 +218,31 @@ const PY_PLAIN_BASES = /^\s*(?:object\s*)?$/;
 const JS_FUNCTION =
   /^(?:(?:async[ \t]+)?function\b[ \t]*\*?[ \t]*([\w$]+)|(?:const|let|var)[ \t]+([\w$]+)[ \t]*(?::[^=\n]*)?=[ \t]*(?:async\b[ \t]*)?(?:function\b|[\w$]+[ \t]*=>|(?=\()))/gm;
 
+/** Tells of an offset whether a bracket is open there, from one reading of the text. */
+function bracketsOf(bare) {
+  /** @type {Int32Array | null} */
+  let depths = null;
+  return index => {
+    if (!depths) {
+      depths = new Int32Array(bare.length + 1);
+      for (let i = 0, depth = 0; i < bare.length; i++) {
+        if ('([{'.includes(bare[i])) depth++;
+        else if (')]}'.includes(bare[i])) depth = Math.max(0, depth - 1);
+        depths[i + 1] = depth;
+      }
+    }
+    return depths[index] > 0;
+  };
+}
+
 /** Whether the lines above a Python definition have a decorator that may call it or register it. */
-function handedOn(bare, index) {
+function handedOn(bare, index, inBracket) {
   for (let end = index; end > 0;) {
     const start = lineStartOf(bare, end - 1);
     const line = bare.slice(start, end);
     if (/^[ \t]*@/.test(line)) {
       if (!PY_PLAIN_DECORATOR.test(line)) return true;
-    } else if (!/^[ \t]*[)\]}]/.test(line) && innermost(bare, start) < 0) return false;
+    } else if (!/^[ \t]*[)\]}]/.test(line) && !inBracket(start)) return false;
     end = start;
   }
   return false;
@@ -230,7 +255,7 @@ function handedOn(bare, index) {
  * @param {string} code the text without comments
  * @param {string} bare the same with its strings blanked
  * @param {string} path
- * @returns {[number, number][]}
+ * @returns {[number, number, string][]} each with the function's name
  */
 export function uncalledRegions(code, bare, path) {
   const python = syntaxOf(path).hashOnly;
@@ -245,17 +270,18 @@ export function uncalledRegions(code, bare, path) {
     }
     return (uses.get(name) ?? 0) > 1;
   };
-  /** @type {[number, number][]} */
+  const inBracket = bracketsOf(bare);
+  /** @type {[number, number, string][]} */
   const regions = [];
   if (!python) {
     for (const match of bare.matchAll(JS_FUNCTION)) {
       const [, declared, given] = match;
       const at = match.index + match[0].length;
-      if (named(declared ?? given) || innermost(bare, match.index) >= 0) continue;
+      if (named(declared ?? given) || inBracket(match.index)) continue;
       const parameters = given && bare[at] === '(' ? closing(bare, at) + 1 : at;
       if (parameters > at && !/^\s*(?::[^={]*)?=>/.test(bare.slice(parameters, parameters + 200))) continue;
       const open = declared ? bare.indexOf('{', closing(bare, bare.indexOf('(', at))) : -1;
-      regions.push([match.index, open >= 0 ? closing(bare, open) : assertionEnd(bare, at)]);
+      regions.push([match.index, open >= 0 ? closing(bare, open) : assertionEnd(bare, at), declared ?? given]);
     }
     return regions;
   }
@@ -268,17 +294,46 @@ export function uncalledRegions(code, bare, path) {
     const plain = type !== undefined && PY_PLAIN_BASES.test(bases ?? '');
     const looked = !inside || inside.open;
     const own = name ? !PY_CALLED.test(name) : plain && !/^Test/.test(type);
-    const uncalled = looked && own && !named(name ?? type) && !handedOn(bare, index);
-    if (uncalled) regions.push([index, blockEnd(bare, index, indent)]);
+    const uncalled = looked && own && !named(name ?? type) && !handedOn(bare, index, inBracket);
+    if (uncalled) regions.push([index, blockEnd(bare, index, indent), name ?? type]);
     around.push({ indent, open: looked && !uncalled && type !== undefined && (plain || /TestCase\s*$/.test(bases)) });
   }
   return regions;
 }
 
+/** Regions in order, those that overlap made one. */
+function joined(regions) {
+  /** @type {[number, number][]} */
+  const out = [];
+  for (const [start, end] of [...regions].sort((a, b) => a[0] - b[0])) {
+    const last = out.at(-1);
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else out.push([start, end]);
+  }
+  return out;
+}
+
+/** Finds the region an offset is in, both ends included, or null. */
+export function regionsAt(regions) {
+  const all = joined(regions);
+  return at => {
+    let [low, high] = [0, all.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (all[middle][0] <= at) low = middle + 1;
+      else high = middle;
+    }
+    return low && all[low - 1][1] >= at ? all[low - 1] : null;
+  };
+}
+
 /** The text with these regions blanked, line breaks kept. */
 export function without(text, regions) {
-  let out = text;
-  for (const [start, end] of regions)
-    out = out.slice(0, start) + out.slice(start, end).replace(/[^\n]/g, ' ') + out.slice(end);
-  return out;
+  let out = '';
+  let from = 0;
+  for (const [start, end] of joined(regions)) {
+    out += text.slice(from, start) + text.slice(start, end).replace(/[^\n]/g, ' ');
+    from = end;
+  }
+  return out + text.slice(from);
 }

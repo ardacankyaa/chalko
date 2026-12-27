@@ -191,6 +191,7 @@ A skipped test that leaves one test file and appears in another word for word, a
 a renamed file or a skipped test moved to another file, is not newly skipped either. Nothing else stands in for a skip: a
 test unskipped and another skipped, in the same file or a different one, are two changes, and the new skip is reported
 even though the total number of skips is unchanged. A skipped test whose text changed as it moved is a new skip.
+So is a skip that depended on something and no longer does, as `{ skip: onWindows }` made `{ skip: true }` or `skipif` made `skip`.
 
 A file is a test by its name: a `test/`, `tests/`, `__tests__/` or `spec/` folder, `*.test.*`, `*.spec.*`, `test_*.py`,
 `*_test.go`. Node's runner also runs `test.mjs`, `test-*.mjs`, `*-test.mjs` and `*_test.mjs` by default; a file with one of

@@ -1742,6 +1742,12 @@ test('each test can have a constant of the same name', () => {
   // A name that gets another value later is no constant.
   const callback = value => 'let seen' + value + ';\non(x => {\n  seen = x;\n});\nassert.equal(seen, 1);\n';
   assert.deepEqual(of(callback(' = {}')), of(callback('')));
+  // A parameter of that name, or an assignment to another variable, does not touch it.
+  for (const other of [
+    'function query(expected = 5) {}\n',
+    "test('c', () => {\n  let expected;\n  expected = 3;\n});\n",
+  ])
+    assert.equal(of(one('a', 20) + other)[0], first, other);
   // Which of two in one block it is depends on what runs.
   assert.equal(
     of('var expected = 1;\nvar expected = 2;\nassert.equal(a(), expected);\n')[0],
