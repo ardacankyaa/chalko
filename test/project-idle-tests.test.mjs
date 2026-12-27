@@ -850,9 +850,61 @@ test('a large test file is read in about the time its size takes', () => {
     ['test_a.py', many(4000, i => `def check_${i}():\n    assert f(${i})\n\n`)],
     ['a.test.mjs', many(4000, i => `function check${i}() {\n  assert.ok(f(${i}));\n}\n`)],
     ['a.test.mjs', many(6000, i => `const expected${i} = ${i};\nassert.equal(f(${i}), expected${i});\n`)],
+    [
+      'a.test.mjs',
+      "test('a', () => {\n" + many(6000, i => `  let a${i} = null;\n  a${i} = f();\n  assert.ok(a${i});\n`) + '});\n',
+    ],
     ['a.test.mjs', many(6000, i => `test('${i}', () => {\n  assert.ok(f(${i}));\n});\n`) + 'process.exit(0);\n'],
   ])
     expectationsOf(text, path);
   // About a second in all; some thirty when each function, constant or test reads the file again.
   assert.ok(performance.now() - started < 12000);
+});
+
+test('a test with a skip option under a condition is followed as one that runs', async t => {
+  for (const [call, options] of [
+    ['test', "{ skip: process.platform === 'win32' }, "],
+    ['test', '{ skip }, '],
+  ]) {
+    const text = JS.replace("test('totals', ", call + "('totals', " + options).replace(
+      "test('an empty cart', ",
+      call + "('an empty cart', " + options,
+    );
+    const back = text.replace('  const sum', '  return;\n  const sum');
+    assert.deepEqual(
+      await weakened(t, { 'cart.test.mjs': text }, { 'cart.test.mjs': back }),
+      report('cart.test.mjs', { disabled: 2 }),
+      call,
+    );
+    const gone = text.slice(0, text.lastIndexOf(call));
+    assert.deepEqual(
+      await weakened(t, { 'cart.test.mjs': text }, { 'cart.test.mjs': gone }),
+      report('cart.test.mjs', { tests: 1 }),
+      call,
+    );
+  }
+});
+
+test('many assertions in a function that nothing calls, or one with a long name, are compared quickly', async t => {
+  const body = '    assert foo()\n'.repeat(4000);
+  const other = 'def test_other():\n' + '    assert cart.total(1) == 1\n'.repeat(16000);
+  const started = performance.now();
+  assert.deepEqual(
+    await weakened(
+      t,
+      { 'test_a.py': 'def test_all():\n' + body },
+      { 'test_a.py': 'def check_all():\n' + body, 'test_b.py': other },
+    ),
+    report('test_a.py', { disabled: 4000 }),
+  );
+  assert.ok(performance.now() - started < 20000);
+  const long = 'c'.repeat(40000);
+  assert.deepEqual(
+    await weakened(
+      t,
+      { 'test_a.py': 'def test_' + long + '():\n    assert ok()\n' },
+      { 'test_a.py': 'def ' + long + '():\n    assert ok()\n', 'test_b.py': 'def test_b():\n    assert b()\n' },
+    ),
+    report('test_a.py', { disabled: 1 }),
+  );
 });

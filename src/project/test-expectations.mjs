@@ -472,10 +472,10 @@ function isFunctionBody(bare, open) {
 }
 
 /**
- * Finds the test calls by a name, and how often the name is used, among its uses that stand for the same variable as the one at
- * an offset: a block that declares the name gives it a meaning of its own. The text's blocks are read once, and a name's uses.
+ * Finds the innermost block in braces around an offset, or null outside any. The text's blocks are read once.
+ * @returns {(index: number) => { open: number, end: number, parent: any } | null}
  */
-function callsByName(bare) {
+function blocksOf(bare) {
   const blocks = [];
   const inner = [];
   for (const { index, 0: brace } of bare.matchAll(/[{}]/g))
@@ -483,7 +483,7 @@ function callsByName(bare) {
       blocks.push({ open: index, end: bare.length, parent: inner.at(-1) ?? null });
       inner.push(blocks.at(-1));
     } else if (inner.length) inner.pop().end = index;
-  const around = index => {
+  return index => {
     let [low, high] = [0, blocks.length];
     while (low < high) {
       const middle = (low + high) >> 1;
@@ -494,6 +494,14 @@ function callsByName(bare) {
     while (block && block.end < index) block = block.parent;
     return block;
   };
+}
+
+/**
+ * Finds the test calls by a name, and how often the name is used, among its uses that stand for the same variable as the one at
+ * an offset: a block that declares the name gives it a meaning of its own. The text's blocks are read once, and a name's uses.
+ */
+function callsByName(bare) {
+  const around = blocksOf(bare);
   const names = new Map();
   const read = name => {
     const word = new RegExp('(?<![\\w$.])' + name.replaceAll('$', '\\$') + '(?![\\w$])', 'g');
@@ -645,6 +653,8 @@ function skipMarkers(bare, path) {
 const DEFINITION = /^[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+([A-Za-z_$][\w$]*)[ \t]*(?::[^=\n]*)?=(?![=>])/gm;
 const MODULE_DEFINITION = /^([A-Za-z_]\w*)[ \t]*(?::[^=\n]*)?=(?!=)/gm;
 const NAME = /(?<![\w$.])[A-Za-z_$][\w$]*(?![\w$])/g;
+const DECLARED = /(?<![\w$.])(?:const|let|var)[ \t]+([A-Za-z_$][\w$]*)/g;
+const ASSIGNED = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*=(?![=>])/g;
 
 /** Whether a value, with its strings blanked, is a literal: what is left without strings, keys, numbers and keywords is punctuation. */
 function isLiteral(bare) {
@@ -660,55 +670,55 @@ function isLiteral(bare) {
 
 /**
  * The constants of a file that assertions may compare with: a function that gives the normalized value a name has at an offset, or
- * null. In Python a name counts when the file defines it once. Elsewhere each test can have its own const expected, so of several
- * the one in the innermost block around the offset does, unless that block has two. A name that is given another value later,
- * as let context = {} is in a callback, is no constant.
+ * null. In Python a name counts when the file defines it once. Elsewhere each test can have its own const expected, so the one of
+ * the innermost block that declares the name does, unless that block has two. A name that is given another value later, as
+ * let context = {} is in a callback, is no constant.
  */
 function literalConstants(code, bare, path, quotes) {
   const python = syntaxOf(path).hashOnly;
-  /** @type {Map<string, { at: number, value: string | null, fixed: boolean, block?: number[] }[]>} */
+  const around = python ? () => null : blocksOf(bare);
+  /** @type {Map<string, Map<any, { value: string | null, fixed: boolean }[]>>} each name's definitions, by the block they are in */
   const found = new Map();
+  const declaredIn = (name, block) => {
+    if (!found.has(name)) found.set(name, new Map());
+    const blocks = found.get(name);
+    if (!blocks.has(block)) blocks.set(block, []);
+    return blocks.get(block);
+  };
+  let literals = 0;
   for (const match of bare.matchAll(python ? MODULE_DEFINITION : DEFINITION)) {
     const start = match.index + match[0].length;
     const end = statementEnd(bare, start);
     const literal = isLiteral(bare.slice(start, end)) && !code.slice(start, end).includes('${');
-    if (!found.has(match[1])) found.set(match[1], []);
-    const value = literal ? normalize(code.slice(start, end), { quotes }) : null;
-    found.get(match[1]).push({ at: match.index, value, fixed: python || /\bconst\b/.test(match[0]) });
+    if (literal) literals++;
+    declaredIn(match[1], around(match.index)).push({
+      value: literal ? normalize(code.slice(start, end), { quotes }) : null,
+      fixed: python || /\bconst\b/.test(match[0]),
+    });
   }
-  const blockOf = definition => {
-    if (!definition.block) {
-      const open = enclosing(bare, definition.at, '{');
-      definition.block = [open, open < 0 ? bare.length : closing(bare, open)];
-    }
-    return definition.block;
+  if (!literals) return () => null;
+  // One without a value, or not at the start of a line, is another variable all the same.
+  for (const { index, 1: name } of python ? [] : bare.matchAll(DECLARED))
+    if (found.has(name)) declaredIn(name, around(index));
+  /** The definitions a name has where it is used. */
+  const definitionsAt = (name, at) => {
+    const blocks = found.get(name);
+    if (!blocks) return null;
+    let block = around(at);
+    while (block && !blocks.has(block)) block = block.parent;
+    return blocks.get(block) ?? null;
   };
-  // Where each name is given a value other than by a definition or as a parameter's default.
-  /** @type {Map<string, number[]> | null} */
-  let assignments = null;
-  const isAssigned = (name, definition) => {
-    if (definition.fixed) return false;
-    if (!assignments) {
-      assignments = new Map();
-      for (const { index, 1: given } of bare.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*=(?![=>])/g)) {
-        if (/(?:[(,]|(?<![\w$.])(?:const|let|var))\s*$/.test(bare.slice(Math.max(0, index - 100), index))) continue;
-        if (!assignments.has(given)) assignments.set(given, []);
-        assignments.get(given).push(index);
-      }
-    }
-    const given = assignments.get(name);
-    return given !== undefined && given.some(at => blockOf(definition)[0] < at && blockOf(definition)[1] > at);
-  };
+  for (const { index, 1: name } of python ? [] : bare.matchAll(ASSIGNED)) {
+    if (
+      !found.has(name) ||
+      /(?:[(,]|(?<![\w$.])(?:const|let|var))\s*$/.test(bare.slice(Math.max(0, index - 100), index))
+    )
+      continue;
+    for (const definition of definitionsAt(name, index) ?? []) if (!definition.fixed) definition.value = null;
+  }
   return (name, at) => {
-    const all = found.get(name);
-    if (!all || all.every(({ value }) => value === null)) return null;
-    const valueOf = definition => (definition.value === null || isAssigned(name, definition) ? null : definition.value);
-    if (all.length === 1) return valueOf(all[0]);
-    if (python) return null;
-    const around = all.filter(definition => blockOf(definition)[0] < at && blockOf(definition)[1] > at);
-    const inner = Math.max(...around.map(definition => blockOf(definition)[0]));
-    const own = around.filter(definition => blockOf(definition)[0] === inner);
-    return own.length === 1 ? valueOf(own[0]) : null;
+    const own = definitionsAt(name, at);
+    return own?.length === 1 ? own[0].value : null;
   };
 }
 
@@ -747,15 +757,19 @@ function readTestFile(text, path, { checking = false } = {}) {
   // The same text with strings blanked, at the same offsets: a marker or a bracket in a string is not one.
   const bare = withoutComments(text, path, { strings: false });
   const markers = skipMarkers(bare, path);
-  const regions = markers.map(marker => marker.region).filter(Boolean);
-  const quotes = SAME_QUOTES.test(path);
-  const python = PYTHON.test(path);
-  const script = SCRIPT.test(path);
   const depends = markers.map(({ at }) => {
     const text = bare.slice(at, at + 200);
     if (/^(?:skip|todo)\b/.test(text)) return OPTION_VALUE.test(text);
     return DEPENDS.test(text.match(skipsIn(path))?.[0] ?? '');
   });
+  // A test with an option such as { skip: onWindows } runs elsewhere, so what it checks is followed as any other's.
+  const regions = markers
+    .filter(({ at }, i) => !(depends[i] && /^(?:skip|todo)\b/.test(bare.slice(at, at + 10))))
+    .map(({ region }) => region)
+    .filter(Boolean);
+  const quotes = SAME_QUOTES.test(path);
+  const python = PYTHON.test(path);
+  const script = SCRIPT.test(path);
   const skipped = markers.map(({ at, region }) => {
     const [start, end] = region ?? [at, code.indexOf('\n', at) < 0 ? code.length : code.indexOf('\n', at)];
     return normalize(code.slice(Math.min(start, at), end + 1), { quotes });
@@ -1490,6 +1504,15 @@ function testPool() {
   };
 }
 
+/** The names a Python file imports from another or takes as an attribute, as in from test_cart import check and test_cart.check. */
+function takenNames(text) {
+  const names = new Set();
+  for (const [, list] of text.matchAll(/^[ \t]*from\b[^\n]*?\bimport\b[ \t]*(\([^)]*\)|[^\n]*)/gm))
+    for (const name of list.match(/\w+/g) ?? []) names.add(name);
+  for (const [, name] of text.matchAll(/\w[ \t]*\.[ \t]*(\w+)/g)) names.add(name);
+  return names;
+}
+
 /**
  * Test files that existed before the session and now check less: an assertion removed, changed or left where it cannot fail, a
  * case of a table removed or changed, a test with no assertion removed or emptied of its code, a test newly skipped, or the file deleted with its assertions or tests not moved to another
@@ -1667,23 +1690,13 @@ export async function weakenedTests(
       for (const statement of entry.hidden ?? []) add(hiddenAway, statement);
     }
   // A Python test file can take a function from another, as from test_cart import check_total; in JavaScript it is exported then.
-  const takenBy = (file, name) =>
-    [...texts].some(
-      ([other, text]) =>
-        other !== file &&
-        new RegExp(
-          '^[ \\t]*from\\b[^\\n]*\\bimport\\b(?:[^\\n(]*|[ \\t]*\\([^)]*)\\b' +
-            name +
-            '\\b|\\w[ \\t]*\\.[ \\t]*' +
-            name +
-            '\\b',
-          'm',
-        ).test(text),
-    );
+  const taken = new Map([...texts].map(([file, text]) => [file, takenNames(text)]));
   const newlyLoose = file => {
-    const then = counts(before.get(file)?.loose);
     const { loose = [], looseIn = [] } = now.get(file) ?? {};
-    return loose.filter((statement, i) => !take(then, statement) && !(texts.has(file) && takenBy(file, looseIn[i])));
+    if (!loose.length) return [];
+    const then = counts(before.get(file)?.loose);
+    const others = taken.has(file) ? [...taken].filter(([other]) => other !== file).map(([, names]) => names) : [];
+    return loose.filter((statement, i) => !take(then, statement) && !others.some(names => names.has(looseIn[i])));
   };
   const missing = new Map();
   for (const [file, earlier] of compared) {

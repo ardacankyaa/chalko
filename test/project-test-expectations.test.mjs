@@ -1748,6 +1748,11 @@ test('each test can have a constant of the same name', () => {
     "test('c', () => {\n  let expected;\n  expected = 3;\n});\n",
   ])
     assert.equal(of(one('a', 20) + other)[0], first, other);
+  const shared = value => 'let expected = ' + value + ";\ntest('a', () => {\n  assert.equal(a(), expected);\n});\n";
+  const local = "test('b', () => {\n  let expected;\n  expected = compute();\n  assert.ok(expected);\n});\n";
+  assert.equal(of(shared(20) + local)[0], of(shared(20))[0], 'a variable of another test');
+  assert.notEqual(of(shared(4) + local)[0], of(shared(20) + local)[0]);
+  assert.equal(of(shared(20) + local)[1], 'assert.ok(expected)', 'its own variable, not the shared one');
   // Which of two in one block it is depends on what runs.
   assert.equal(
     of('var expected = 1;\nvar expected = 2;\nassert.equal(a(), expected);\n')[0],
