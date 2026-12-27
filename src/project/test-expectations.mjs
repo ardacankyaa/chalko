@@ -722,8 +722,8 @@ function literalConstants(code, bare, path, quotes) {
     for (const definition of definitionsAt(name, index) ?? []) {
       if (definition.fixed || definition.value === null || definition.until < index) continue;
       const start = index + length;
-      if (normalize(code.slice(start, statementEnd(bare, start)), { quotes }) !== definition.value)
-        definition.until = index;
+      const [given] = bare.slice(start, statementEnd(bare, start)).split(';', 1);
+      if (normalize(code.slice(start, start + given.length), { quotes }) !== definition.value) definition.until = index;
     }
   }
   return (name, at) => {
@@ -732,13 +732,14 @@ function literalConstants(code, bare, path, quotes) {
   };
 }
 
-// The name of a property or an argument, as in { name: 'Save' }. In Python a name before a colon there is read.
-const KEY = /(?<=[{(,]\s*)[A-Za-z_$][\w$]*(?=\s*:(?!:))/g;
+// The name of a property or an argument, as in { name: 'Save' }. A name before a colon there is read in Python and in a Go map.
+const KEY = /([{(,]\s*)[A-Za-z_$][\w$]*(?=\s*:(?!:))/g;
+const READS_KEYS = /\.(?:pyi?|go)$/i;
 
 /** What the assertion in [start, end) reads of the file's constants, added to its statement so a change to one is a change to it. */
-function constantsUsed(bare, start, end, constantAt, python) {
+function constantsUsed(bare, start, end, constantAt, readsKeys) {
   const statement = bare.slice(start, end);
-  return [...new Set((python ? statement : statement.replace(KEY, '')).match(NAME) ?? [])]
+  return [...new Set((readsKeys ? statement : statement.replace(KEY, '$1')).match(NAME) ?? [])]
     .sort()
     .map(name => ({ name, value: constantAt(name, start) }))
     .filter(({ value }) => value !== null)
@@ -784,6 +785,7 @@ function readTestFile(text, path, { checking = false } = {}) {
   const quotes = SAME_QUOTES.test(path);
   const python = PYTHON.test(path);
   const script = SCRIPT.test(path);
+  const readsKeys = READS_KEYS.test(path);
   const skipped = markers.map(({ at, region }) => {
     const [start, end] = region ?? [at, code.indexOf('\n', at) < 0 ? code.length : code.indexOf('\n', at)];
     return normalize(code.slice(Math.min(start, at), end + 1), { quotes });
@@ -839,7 +841,7 @@ function readTestFile(text, path, { checking = false } = {}) {
     }
     positions.push(at);
     const end = assertionEnd(bare, at);
-    const statement = normalize(code.slice(at, end), { quotes }) + constantsUsed(bare, at, end, constantAt, python);
+    const statement = normalize(code.slice(at, end), { quotes }) + constantsUsed(bare, at, end, constantAt, readsKeys);
     const within = region => at >= region[0] && at <= region[1];
     const skippedHere = regions.some(within);
     const idleHere = isIdle(at) !== null;

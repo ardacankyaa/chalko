@@ -1763,6 +1763,11 @@ test('each test can have a constant of the same name', () => {
   const save = "test('a', () => {\n  a();\n  assert.equal(calls, 1);\n});\n";
   assert.equal(of(calls + save + reset)[0], of(calls + save)[0], 'a counter set back in a later test');
   assert.equal(of(calls + reset + save)[1], of(calls + save)[0], 'and in an earlier one');
+  const line = "test('b', () => { calls = 0; b(); });\n";
+  assert.equal(of(calls + line + save)[0], of(calls + save)[0], 'on a line with other statements');
+  const go = key =>
+    'const key = "' + key + '"\nfunc TestA(t *testing.T) {\n\tassert.Equal(t, map[string]int{key: 1}, a())\n}\n';
+  assert.notDeepEqual(expectationsOf(go('a'), 'a_test.go').assertions, expectationsOf(go('b'), 'a_test.go').assertions);
   const keyed = (name, use) =>
     "test('a', () => {\n  const name = '" + name + "';\n  assert.ok(find({ role: 1, " + use + ' }));\n});\n';
   assert.equal(of(keyed('Ann', 'name: 2'))[0], of(keyed('Bob', 'name: 2'))[0], 'a key is not the constant');

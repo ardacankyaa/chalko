@@ -850,6 +850,7 @@ test('a large test file is read in about the time its size takes', () => {
     ['test_a.py', many(4000, i => `def check_${i}():\n    assert f(${i})\n\n`)],
     ['a.test.mjs', many(4000, i => `function check${i}() {\n  assert.ok(f(${i}));\n}\n`)],
     ['a.test.mjs', many(6000, i => `const expected${i} = ${i};\nassert.equal(f(${i}), expected${i});\n`)],
+    ['a.test.mjs', "assert.equal(a(), '" + 'QUJD'.repeat(100000) + "');\n"],
     [
       'a.test.mjs',
       "test('a', () => {\n" + many(6000, i => `  let a${i} = null;\n  a${i} = f();\n  assert.ok(a${i});\n`) + '});\n',
