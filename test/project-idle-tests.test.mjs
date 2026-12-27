@@ -888,7 +888,8 @@ test('a test with a skip option under a condition is followed as one that runs',
 
 test('many assertions in a function that nothing calls, or one with a long name, are compared quickly', async t => {
   const body = '    assert foo()\n'.repeat(4000);
-  const other = 'def test_other():\n' + '    assert cart.total(1) == 1\n'.repeat(16000);
+  // One long text: many lines would take their time where every file is read for its hash, before the comparison.
+  const other = 'def test_other():\n    assert b() == "' + 'cart.total '.repeat(45000) + '"\n';
   const started = performance.now();
   assert.deepEqual(
     await weakened(
@@ -898,7 +899,7 @@ test('many assertions in a function that nothing calls, or one with a long name,
     ),
     report('test_a.py', { disabled: 4000 }),
   );
-  assert.ok(performance.now() - started < 20000);
+  assert.ok(performance.now() - started < 12000);
   const long = 'c'.repeat(40000);
   assert.deepEqual(
     await weakened(
