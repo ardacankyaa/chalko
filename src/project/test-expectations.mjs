@@ -93,7 +93,8 @@ const SKIP = [
   // value may be computed as the condition of skipIf is.
   /(?<![\w$.])(?:t|ctx|this|testInfo)\.(?:skip|todo)\s*\(/,
   /\b(?:skip|todo)\s*:(?!\s*(?:false|undefined|null|0|!1|!true)\s*[,}])(?=\s*\S)/,
-  /(?<=[{,]\s*)(?:skip|todo)(?=\s*[,}])/,
+  // The word comes first: looking back from every space takes long in a file with a long text, which is blanked here.
+  /\b(?:skip|todo)(?=\s*[,}])(?<=[{,]\s*(?:skip|todo))/,
   // pytest and unittest, whose marks also stand without a decorator: pytestmark = pytest.mark.skip.
   /@?\bpytest\.mark\.(?:skip|skipif|xfail)\b/,
   /@(?:unittest\.)?(?:skip\w*|expectedFailure\b)/,
