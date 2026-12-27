@@ -345,6 +345,17 @@ test('it needs one where a file of the project reads types', async t => {
   assert.deepEqual(await edit(CART + '# Why.\n'), []);
 });
 
+test('a compiler named only in pyproject.toml makes Python annotation changes require a test', async t => {
+  for (const compiler of [false, true]) {
+    const requires = compiler ? '["hatchling", "hatch-mypyc"]' : '["hatchling"]';
+    const edit = await project(t, {
+      'cart.py': CART,
+      'pyproject.toml': '[build-system]\nrequires = ' + requires + '\n',
+    });
+    assert.deepEqual(await edit(TYPED), compiler ? ['cart.py'] : [], requires);
+  }
+});
+
 test('a test changed in its types alone is no new test', async t => {
   const own =
     'from cart import load\n\n\ndef rate(value):\n    return load(value).rate\n\n\ndef test_load():\n    assert rate("1") == 1\n';
