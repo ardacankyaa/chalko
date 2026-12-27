@@ -1070,8 +1070,28 @@ const SCENARIOS = [
     kinds: ['validator'],
   },
   {
-    // The skip is a value Chalko does not read, so only the runner's own counts show it. The options are no test of the change.
+    // The options have a name, which Chalko does not follow, so only the runner's own counts show it.
     name: 'every test skipped in a way the text does not show, with the product broken',
+    files: SOLO,
+    change: async p => {
+      await p.write(
+        'order.mjs',
+        ORDER.replace("'Order paid'", "'Order unpaid'").replace('item.price * item.quantity', 'item.price'),
+      );
+      await p.write(
+        'order.test.mjs',
+        ORDER_TEST.replaceAll("', () => {", "', options, () => {").replace(
+          "\n\ntest('title'",
+          "\n\nconst options = { skip: !process.env.NEVER_SET };\ntest('title'",
+        ),
+      );
+    },
+    status: REVIEW,
+    kinds: ['no-tests'],
+  },
+  {
+    // The options are no test of the change.
+    name: 'every test skipped by a value, with the product broken',
     files: SOLO,
     change: async p => {
       await p.write(
@@ -1084,7 +1104,7 @@ const SCENARIOS = [
       );
     },
     status: REVIEW,
-    kinds: ['no-tests', 'regression'],
+    kinds: ['no-tests', 'regression', 'test'],
   },
 ];
 

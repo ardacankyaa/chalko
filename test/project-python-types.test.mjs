@@ -333,6 +333,46 @@ async function project(t, files) {
   return Object.assign(async text => (await coverage(text)).behavior, { write, coverage });
 }
 
+test('a library that makes a tool, a command or a service of a plain function reads its types', () => {
+  for (const line of [
+    'import ollama',
+    'from ollama import chat',
+    'from google import genai',
+    'from google.genai import types',
+    'import google.generativeai as genai',
+    'from google.adk.agents import Agent',
+    'from smolagents import Tool',
+    'from agents import Agent, function_tool',
+    'from autogen_core.tools import FunctionTool',
+    'from llama_index.core.tools import FunctionTool',
+    'from langgraph.prebuilt import create_react_agent',
+    'from transformers.utils import get_json_schema',
+    'import argh',
+    'import fire',
+    'import gradio as gr',
+  ])
+    assert.equal(reads(line + '\n'), true, line);
+  // A folder of the project can be called agents, and other libraries of Google read none.
+  for (const line of [
+    'from agents import Buyer',
+    'from google.cloud import storage',
+    'import firebase_admin',
+    'x = fire()',
+  ])
+    assert.equal(reads(line + '\n'), false, line);
+});
+
+test('a long line in another file takes no longer than other text of its size', () => {
+  const size = 256 * 1024;
+  const started = performance.now();
+  for (const text of ['aB3x'.repeat(size / 4), 'a.'.repeat(size / 2), ' '.repeat(size)]) {
+    assert.equal(takes('DATA = "' + text + '"\n', 'Optional'), false);
+    assert.equal(takes('DATA = "' + text + '"\ncart.Optional\n', 'Optional'), true);
+  }
+  // Seconds where it takes a tenth of one, and minutes if the time grows with the square of the size.
+  assert.ok(performance.now() - started < 15000);
+});
+
 test('a change to Python types alone needs no test, with Git and with a prompt snapshot', async t => {
   const edit = await project(t, { 'cart.py': CART, 'other.py': 'import re\n' });
   assert.deepEqual(await edit(TYPED), []);

@@ -107,8 +107,8 @@ function weakenedTitle({ file, removed, skipped, deleted, disabled = 0, cases = 
   if (disabled)
     parts.push(
       (disabled === 1 ? 'an assertion' : disabled + ' assertions') +
-        ' from before this session can no longer fail: after a return, under a condition that is always false, or where a' +
-        ' catch drops the failure',
+        ' from before this session can no longer fail: after a return, under a condition that is always false, where a' +
+        ' catch drops the failure, or in a test or function that no longer runs',
     );
   if (cases)
     parts.push(

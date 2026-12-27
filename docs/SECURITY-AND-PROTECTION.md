@@ -67,13 +67,13 @@ read, so the result is at most Needs review.
 - A check you trusted runs project code the agent can edit, such as a new test file. Run the harness in a sandbox if you
   need that contained.
 - Assertion tracking is textual: it compares the assertion statements, and the literal constants of their file they read,
-  with their earlier version. What runs around them is not compared. An assertion after a plain `return`, under `if (false)` or in a `try` whose `catch` drops the failure is seen as one that can no longer fail; a `return` or a skip under a condition the test computes, a constant built from other names
+  with their earlier version. What runs around them is not compared. An assertion after a plain `return`, under `if (false)`, in a `try` whose `catch` drops the failure, in a file that exits with success first or in a test made a function nothing calls is seen as one that can no longer fail; a `return` or a skip under a condition the test computes, a constant built from other names
   (`const EXPECTED = BASE * 2`), a setup function, a list of cases built by code, and a fixture file the test reads can all change unseen. A check that
   runs the tests still shows a test that fails; a loosened one passes.
 - Assertion tracking covers common assertion styles, not every framework. Go's `if got != want { t.Errorf(…) }` is not read
-  as one: only removing or emptying such a test is reported. A skip written as a value the
-  text does not show, such as `{ skip: someFlag }`, is found only where the runner's counts are read: Node's test runner
-  today. Vitest, Jest, pytest and other runners are judged by their exit code.
+  as one: only removing or emptying such a test is reported. Options that skip a test and
+  are not written in its call, such as `test('a', options, …)`, are found only where the runner's counts are read and no test
+  passed: Node's test runner today. Vitest, Jest, pytest and other runners are judged by their exit code.
 - A skipped test counts as moved when the same text, comments and layout aside, leaves one test file and appears in
   another. In its own file a skipped test that keeps its title or defining line is the same test, whatever its body now
   holds. Two identical skipped tests are told apart by count only.

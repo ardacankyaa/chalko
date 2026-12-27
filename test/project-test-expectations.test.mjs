@@ -991,7 +991,7 @@ test('a record in an earlier format is not compared; Git gives the earlier versi
     weakened: [],
     unread: [],
   });
-  assert.equal((await recordTestExpectations(p.root, now)).format, 12);
+  assert.equal((await recordTestExpectations(p.root, now)).format, 13);
   // A 2.0.2 record (format 2) kept quotes as written, so it is not compared either.
   const older = {
     ...baseline,
@@ -1064,11 +1064,23 @@ test("node:test's t.skip() and t.todo() and the todo option skip a test; a skip 
   assert.equal(expectationsOf("test('a', async ctx => {\n  ctx.todo();\n});\n").skips, 1);
   assert.equal(expectationsOf("it('a', { todo: 'later' }, () => {});\n").skips, 1);
   assert.equal(expectationsOf("t.test('a', { skip: true }, () => {});\n").skips, 1);
+  // The value may be one the text does not show, as the condition of skipIf is.
+  for (const option of [
+    'skip: onWindows',
+    "skip: process.env.CI && 'slow'",
+    'skip',
+    'timeout: 5, todo',
+    'skip: !supported()',
+  ])
+    assert.equal(expectationsOf("test('a', { " + option + ' }, () => {});\n').skips, 1, option);
+  for (const option of ['skip: false', 'skip: undefined, timeout: 5', 'todo: null', 'skip: 0', 'skipped: 1'])
+    assert.equal(expectationsOf("test('a', { " + option + ' }, () => {});\n').skips, 0, option);
   // An object with a skip key is data unless it is an option of a test call.
   for (const data of [
     "const cases = [{ name: 'a', skip: true }];\n",
     "test('a', () => {\n  assert.deepEqual(parse('--skip'), { skip: true });\n});\n",
     "test.each([{ skip: true }])('a', () => {});\n",
+    "test('a', async ({ skip }) => {\n  send({ skip });\n});\n",
     "test('a', () => {\n  send({ todo: 'call back' });\n});\n",
   ])
     assert.equal(expectationsOf(data).skips, 0, data);
@@ -1321,9 +1333,9 @@ test('an assertion holds the literal constants of its file it reads; other const
   assert.deepEqual(of(file('20').replace('quantity: 5 }]', 'quantity: 5, note: 1 }]')), base, 'setup, not a literal');
   assert.deepEqual(of(file('\n  20')), base, 'a value moved to the next line');
   assert.deepEqual(of(file('20').replace("'paid'", '"paid"')), base, 'the same string');
-  // A name defined twice may be either value where the assertion runs, so it is not followed.
+  // Another test's constant of that name is its own.
   const twice = of(file('20', "test('other', () => {\n  const EXPECTED = 4;\n});\n"));
-  assert.equal(twice[0], 'assert.equal(total(cart()),EXPECTED)');
+  assert.equal(twice[0], base[0]);
   assert.notDeepEqual(
     of('EXPECTED = {"a": [1, 2]}\n\ndef test_total():\n    assert total() == EXPECTED\n', 'cart_test.py'),
     of('EXPECTED = {"a": [1]}\n\ndef test_total():\n    assert total() == EXPECTED\n', 'cart_test.py'),
@@ -1669,4 +1681,105 @@ test('a test with no assertion Chalko reads is followed in Go and Python files t
   await p.write('cart_test.go', GO.replace('TestEmpty', 'TestNoItems'));
   await p.write('test_cart.py', PY.replace('def test_empty', 'def test_no_items'));
   assert.deepEqual((await sinceCommit(p)).weakened, [], 'renamed');
+});
+
+test('a quote or a bracket in a regular expression opens nothing', async t => {
+  const after = "test('b', () => {\n  assert.equal(total([1, 2]), 3);\n});\n";
+  for (const assertion of [
+    'assert.ok(!/[\'"]/.test(x))',
+    "assert.match(x, /it's \\(/)",
+    "assert.equal(x.replace(/[`]/g, y), 'a')",
+    'assert.match(x, /[({]/)',
+    'assert.match(x, /[/*]{2}/)',
+    "assert.ok(x => /'/.test(x))",
+    "assert.ok(typeof /'/)",
+  ]) {
+    const { assertions } = expectationsOf("test('a', () => {\n  " + assertion + ';\n});\n' + after, 'a.test.mjs');
+    assert.equal(assertions.length, 2, assertion);
+    assert.equal(assertions[1], 'assert.equal(total([1,2]),3)', assertion);
+    assert.doesNotMatch(assertions[0], /[;}]\)?$/, assertion);
+  }
+  // A / that divides, or that closes a tag, starts none.
+  for (const [path, line] of [
+    ['a.test.mjs', "assert.equal(a / 2, 'x/y')"],
+    ['a.test.mjs', "assert.equal(f(a) / b[0] / 2, 'c')"],
+    ['a.test.jsx', "assert.equal(html(<b>a</b>), '<b>a</b>')"],
+  ])
+    assert.deepEqual(expectationsOf(line + ';\nassert.ok(1);\n', path).assertions.length, 2, line);
+  assert.equal(expectationsOf("test('a', () => {\n  use(/test.skip('x', f)/);\n});\n", 'a.test.mjs').skips, 0);
+
+  const quoted = "test('a', () => {\n  assert.equal(names(total([1]).replace(/[`]/g, '')), '1');\n});\n";
+  const head =
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './cart.mjs';\n\n";
+  const p = await project(t, { 'cart.mjs': CART, 'cart.test.mjs': head + quoted + after });
+  await p.write('cart.test.mjs', head + after + quoted);
+  const hashes = installHashes(await discover(p.root));
+  const { weakened } = await weakenedTests(p.root, {
+    baseline: { head: p.head, files: null },
+    hashes,
+    changed: ['cart.test.mjs'],
+  });
+  assert.deepEqual(weakened, [], 'two tests that changed places');
+});
+
+test('each test can have a constant of the same name', () => {
+  const one = (title, value, body = '') =>
+    "test('" +
+    title +
+    "', () => {\n  const expected = " +
+    value +
+    ';\n' +
+    body +
+    '  assert.equal(' +
+    title +
+    '(), expected);\n});\n';
+  const of = text => expectationsOf(text, 'a.test.mjs').assertions;
+  const [first] = of(one('a', 20));
+  assert.deepEqual(of(one('a', 20) + one('b', 5)), [first, of(one('b', 5))[0]], 'a test added beside it');
+  assert.notEqual(of(one('a', 4) + one('b', 5))[0], first, 'its value changed');
+  assert.deepEqual(of('const expected = 1;\n' + one('a', 20)), [first], 'the innermost one counts');
+  assert.equal(of(one('a', 20, '  if (x) {\n    const expected = 1;\n    use(expected);\n  }\n'))[0], first);
+  // A name that gets another value later is no constant.
+  const callback = value => 'let seen' + value + ';\non(x => {\n  seen = x;\n});\nassert.equal(seen, 1);\n';
+  assert.deepEqual(of(callback(' = {}')), of(callback('')));
+  // A parameter of that name, or an assignment to another variable, does not touch it.
+  for (const other of [
+    'function query(expected = 5) {}\n',
+    "test('c', () => {\n  let expected;\n  expected = 3;\n});\n",
+  ])
+    assert.equal(of(one('a', 20) + other)[0], first, other);
+  const shared = value => 'let expected = ' + value + ";\ntest('a', () => {\n  assert.equal(a(), expected);\n});\n";
+  const local = "test('b', () => {\n  let expected;\n  expected = compute();\n  assert.ok(expected);\n});\n";
+  assert.equal(of(shared(20) + local)[0], of(shared(20))[0], 'a variable of another test');
+  assert.notEqual(of(shared(4) + local)[0], of(shared(20) + local)[0]);
+  assert.equal(of(shared(20) + local)[1], 'assert.ok(expected)', 'its own variable, not the shared one');
+  const twice = max =>
+    "test('a', () => {\n  let max = " +
+    max +
+    ';\n  assert.ok(a() <= max);\n  max = 500;\n  assert.ok(b() <= max);\n});\n';
+  assert.notEqual(of(twice(100))[0], of(twice(500))[0], 'a value read before another is given');
+  const calls = 'let calls = 0;\n';
+  const reset = "test('b', () => {\n  calls = 0;\n  b();\n  assert.equal(calls, 0);\n});\n";
+  const save = "test('a', () => {\n  a();\n  assert.equal(calls, 1);\n});\n";
+  assert.equal(of(calls + save + reset)[0], of(calls + save)[0], 'a counter set back in a later test');
+  assert.equal(of(calls + reset + save)[1], of(calls + save)[0], 'and in an earlier one');
+  const line = "test('b', () => { calls = 0; b(); });\n";
+  assert.equal(of(calls + line + save)[0], of(calls + save)[0], 'on a line with other statements');
+  const go = key =>
+    'const key = "' + key + '"\nfunc TestA(t *testing.T) {\n\tassert.Equal(t, map[string]int{key: 1}, a())\n}\n';
+  assert.notDeepEqual(expectationsOf(go('a'), 'a_test.go').assertions, expectationsOf(go('b'), 'a_test.go').assertions);
+  const keyed = (name, use) =>
+    "test('a', () => {\n  const name = '" + name + "';\n  assert.ok(find({ role: 1, " + use + ' }));\n});\n';
+  assert.equal(of(keyed('Ann', 'name: 2'))[0], of(keyed('Bob', 'name: 2'))[0], 'a key is not the constant');
+  for (const use of ['name', 'name: name', '[name]: 2', 'is: a ? name : b'])
+    assert.notEqual(of(keyed('Ann', use))[0], of(keyed('Bob', use))[0], use);
+  // Which of two in one block it is depends on what runs.
+  assert.equal(
+    of('var expected = 1;\nvar expected = 2;\nassert.equal(a(), expected);\n')[0],
+    'assert.equal(a(),expected)',
+  );
+  assert.equal(
+    expectationsOf('EXPECTED = 1\nEXPECTED = 2\nassert a() == EXPECTED\n', 'test_a.py').assertions[0],
+    'asserta()==EXPECTED',
+  );
 });

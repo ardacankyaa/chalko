@@ -1,5 +1,38 @@
 # Changelog
 
+## 2.1.4 (2026-12-27)
+
+### Upgrading during a session
+
+As with 2.1.1, a prompt snapshot or hold taken by an earlier version records test files in a format this version does not
+compare. See [Upgrading during a session](docs/COMPLETION-GATE.md#upgrading-during-a-session).
+
+### Fixed
+
+- A check no longer takes minutes after a change to the types of a Python file, such as an import of `Optional` taken out, in a
+  project where another Python file has a very long line, such as data kept in a string. With a line of 256 KB it took about a
+  minute with 2.1.3, and the time grew with the square of the length.
+- A change to Python types needs a test again in projects that import a library that makes a tool for a language model, a
+  command or a service of a plain function and reads its types: Ollama, `google.genai`, `google.generativeai`, Google's ADK,
+  Vertex AI, smolagents, AutoGen, LlamaIndex, LangGraph, CrewAI, Agno, DSPy, Semantic Kernel, Haystack, Strands, LiteLLM,
+  Microsoft's Agent Framework, Gradio, Argh, Plac, Fire, Rodi, svcs, FastDepends and aioinject, or that use `function_tool` of
+  the OpenAI Agents SDK or the chat templates of transformers. 2.1.3 left such a change out.
+- A test made a function that no runner collects and nothing in the file calls is reported in Python, JavaScript and TypeScript:
+  `test_total` renamed `check_total`, `class TestCart` renamed `CartChecks`, or `test('total', …)` made `function total()`.
+  Before, its assertions read as unchanged and the result could be Verified, though the test no longer ran.
+- A test file that ends the runner with success is reported: `process.exit(0)` or `process.exit()` outside any block, and
+  `os._exit(0)` in Python. Node.js counts such a file as passed, whatever its tests found.
+- A `skip` or `todo` option whose value is not written as `true` or a text is a new skip, as `test.skipIf(…)` is:
+  `test('a', { skip: onWindows }, …)` and `{ skip }`. Before, it was seen only when no test passed at all.
+- A skip under a condition made one without it, as `test.skipIf(windows)` made `test.skip` or pytest's `skipif` made `skip`, is a
+  new skip.
+- In JavaScript and TypeScript, a quote or a bracket in a regular expression, as in `/['"]/`, no longer opens a string or a
+  bracket. An assertion with one was read past its end, so moving it, or adding a test after it, could be reported as an
+  assertion removed or changed.
+- Two tests can each have a constant of the same name, such as `const expected = 20`. Adding the second was reported as a changed
+  assertion of the first, and changing the value in one of the two was not reported. Each assertion now goes with the constant
+  of its own block, in languages with braces.
+
 ## 2.1.3 (2026-12-24)
 
 ### Fixed
